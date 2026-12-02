@@ -120,6 +120,8 @@ wiki, and two community guide sites. `DATA_LICENSE.md` lists exactly what is bun
 per-domain breakdown — how it is used, and how to have an entry removed. An Issue template exists for
 that; removal comes first, discussion later, no legal paperwork required.
 
+The unreleased seed additionally includes a linked, AI-written summary of the [November 26 CN maintenance notice](https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html). The dates and times describe the announced schedule, not verified live game status.
+
 Upstream dependency licences are listed per package in `THIRD_PARTY_NOTICES.md`.
 If you fork this project and want to avoid the question entirely, delete `seed/seed_kb.json`. The app
 starts fine without it and simply begins with an empty knowledge base.

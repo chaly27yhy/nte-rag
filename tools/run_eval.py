@@ -194,6 +194,13 @@ def read_items(path: Path, *, reviewed_only: bool = False, include_pending: bool
             urls = item.get(field, [])
             if not isinstance(urls, list) or any(not isinstance(url, str) or source_key(url) is None for url in urls):
                 raise ValueError(f"{path.name} 的 {item['id']} 包含无效的 {field}")
+        evidence_text = item.get("required_evidence_text", {})
+        if not isinstance(evidence_text, dict) or any(
+            source_key(url) is None or not isinstance(terms, list) or not terms
+            or any(not isinstance(term, str) or not term.strip() for term in terms)
+            for url, terms in evidence_text.items()
+        ):
+            raise ValueError(f"{path.name} 的 {item['id']} 包含无效的 required_evidence_text")
         seen.add(item["id"])
         selected.append(item)
     return selected
@@ -268,16 +275,23 @@ def run_retrieval(
                     })
                     continue
                 retrieval = engine.retrieve(item["question"])
-                evidence = describe_evidence(engine.build_evidence(retrieval))
+                evidence = engine.build_evidence(retrieval)
                 urls = [entry["url"] for entry in evidence if entry["url"]]
                 expected = item["expected_sources"]
                 missing = missing_sources(item.get("required_evidence_sources", []), urls)
-                passed = bool(source_hit(expected, urls)) and not missing
+                # 同一公告有多段；仅命中链接不代表实际选中了回答所需的段落。
+                missing_text = {
+                    url: terms for url, terms in item.get("required_evidence_text", {}).items()
+                    if not any(source_key(entry["url"]) == source_key(url)
+                               and all(term in entry["text"] for term in terms) for entry in evidence)
+                }
+                passed = bool(source_hit(expected, urls)) and not missing and not missing_text
                 rows.append({
                     "dataset": dataset, "id": item["id"], "question": item["question"],
                     "review_status": item["review"]["status"],
                     "passed": passed, "expected_sources": expected, "missing_required_sources": missing,
-                    "best_score": retrieval["best_score"], "evidence": evidence,
+                    "missing_evidence_text": missing_text,
+                    "best_score": retrieval["best_score"], "evidence": describe_evidence(evidence),
                 })
                 if not passed:
                     print(f"未命中 [{dataset}/{item['id']}] {item['question']}")
