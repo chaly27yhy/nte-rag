@@ -5,6 +5,10 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [未发布]
+
+- 提高 `regex` 的安全版本下限；为 Windows / Python 3.12 更新精确锁与 `proxy_tools` 元数据例外说明。
+
 ## [1.1.0] - 2026-11-20
 
 - 改进日期和版本问题的证据核对，分开记录原文入库与后续抽取是否完成。
