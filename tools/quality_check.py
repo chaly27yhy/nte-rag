@@ -783,12 +783,20 @@ def test_ui() -> None:
 def test_trust() -> None:
     print("\n【9】可信度派生（来源 / 提取方式 / 一致性 / 时效 四因子）")
 
+    from datetime import datetime, timedelta, timezone
+
     from app.core import trust
     from app.core.ingest import MULTI_SOURCE_BONUS, _credit_multi_source, store_api_facts
     from app.core import wiki_api
 
+    # 固定 UTC 时钟：让样本的年龄不受自检运行日期影响。
+    now = datetime(2026, 12, 3, tzinfo=timezone.utc)
+
+    def published_at(days: int, seconds: int = 0) -> str:
+        return (now - timedelta(days=days, seconds=seconds)).isoformat(timespec="seconds")
+
     api_recent = trust.compute_trust(
-        source_type="official", extraction="api", published_at="2026-09-01"
+        source_type="official", extraction="api", published_at=published_at(30), now=now
     )
     check("官方来源 + 结构化接口 = 最高档", api_recent >= 0.9, f"{api_recent}")
     check(
@@ -809,9 +817,16 @@ def test_trust() -> None:
         > trust.compute_trust(source_type="wiki", extraction="table", sources=1)
         > trust.compute_trust(source_type="wiki", extraction="table", conflict=True),
     )
-    fresh_recent = trust.compute_trust(source_type="wiki", extraction="llm", published_at="2026-09-01")
-    fresh_year = trust.compute_trust(source_type="wiki", extraction="llm", published_at="2025-12-01")
-    fresh_old = trust.compute_trust(source_type="wiki", extraction="llm", published_at="2024-01-01")
+    for days, in_range, outside in ((183, 1.0, 0.7), (365, 0.7, 0.4)):
+        scores = tuple(trust.freshness_score(published_at(days, seconds), now=now)
+                       for seconds in (-1, 0, 1))
+        check(f"{days} 天边界：少 1 秒及正好等于仍在原档，多 1 秒进入下一档",
+              scores == (in_range, in_range, outside), str(scores))
+
+    fresh_recent, fresh_year, fresh_old = (
+        trust.compute_trust(source_type="wiki", extraction="llm", published_at=published_at(days), now=now)
+        for days in (183, 365, 366)
+    )
     check("时效越旧分越低（半年 / 一年 / 更久）", fresh_recent > fresh_year > fresh_old,
           f"{fresh_recent} / {fresh_year} / {fresh_old}")
     volatile = trust.compute_trust(
@@ -822,7 +837,7 @@ def test_trust() -> None:
     )
     check("没有日期的时效敏感条目会被额外扣分", volatile < stable, f"{volatile} < {stable}")
 
-    detail = trust.trust_breakdown(source_type="wiki", extraction="table", published_at="2026-01-01")
+    detail = trust.trust_breakdown(source_type="wiki", extraction="table", published_at=published_at(90), now=now)
     tag = trust.trust_tag(detail, "table")
     check("明细可解释（四个因子都在）", all(key in detail for key in ("source", "extraction", "consistency", "freshness", "total")))
     check("标记串写清了提取方式与四个因子",
