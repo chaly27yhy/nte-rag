@@ -4,11 +4,11 @@
 
 **[下载 Windows 便携版（ZIP）](https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip)** · [发行说明与单文件版](https://github.com/chaly27yhy/nte-rag/releases/latest) · [项目主页](https://chaly27yhy.github.io/nte-rag/) · [English](README.en.md)
 
-适用于 Windows 10 / 11，无需另装 Python。完整解压后得到 `NTE-RAG\` 文件夹，保留其中的 `_internal`，双击同一文件夹里的 `NTE-RAG.exe` 即可运行。
+适用于 Windows 10 / 11，无需另装 Python。完整解压后得到 `NTE-RAG\` 文件夹，保留其中的 `_internal`，双击同一文件夹中带书页与环轨图标的 `NTE-RAG.exe` 即可运行。
 
 第一次打开时，在向导中选「先用内置资料（离线）」。无需填写 Key，问答补查和定时更新默认关闭。问一句「薄荷的生日是哪天？」，第一条本地资料就会显示「6 月 1 日」。打开下方来源卡片里的网址，就能核对角色图鉴。
 
-![v1.2.0 问答页。未配置模型、关闭联网补查时，第一条结果显示薄荷的生日为 6 月 1 日，并列出图鉴网址。](docs/screenshots/02-chat-dark.png)
+![v1.2.1 问答页。未配置模型、关闭联网补查时，第一条结果显示薄荷的生日为 6 月 1 日，并列出图鉴网址。](docs/screenshots/02-chat-dark.png)
 
 <details>
 <summary>查看更多界面截图</summary>
@@ -49,7 +49,7 @@
 
 ## 数据来源
 
-v1.2.0 Windows 发行包包含 **37 篇资料、266 条结构化事实**，首次运行会导入本地库。资料来自国服官网、公开角色图鉴、游戏社区及维护者复核记录。其中，2026 年 11 月 26 日国服维护公告以附有原文链接的 AI 摘要收录，时间以公告当时的安排为准。各版本的收录范围和逐站署名见[内置资料说明](DATA_LICENSE.md)。
+v1.2.1 Windows 发行包包含 **37 篇资料、266 条结构化事实**，首次运行会导入本地库。资料来自国服官网、公开角色图鉴、游戏社区及维护者复核记录。其中，2026 年 11 月 26 日国服维护公告以附有原文链接的 AI 摘要收录，时间以公告当时的安排为准。各版本的收录范围和逐站署名见[内置资料说明](DATA_LICENSE.md)。
 
 BWIKI 异环专区已暂停采集和引用，相关历史记录保存在仓库审计档案中。游侠网用于生日、异能等字段的第三方抽查，不做全量来源。角色初始数值的口径、来源之间的分歧及人工核对依据见[数据源清单](docs/data_sources_cn.md)和[来源复核记录](docs/consistency_review.md)。
 

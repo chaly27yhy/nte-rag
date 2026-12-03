@@ -658,9 +658,9 @@ def test_ui() -> None:
           "更新主题" in html and "手动添加" in html
           and "/api/topics" in js and "/api/kb/facts" in js and "def kb_add_fact" in api)
 
-    # 合规：分发包不得含官方美术素材（官方派生作品指引禁止「直接复制使用官方素材」）
-    art = [p.name for p in web.iterdir() if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif"}]
-    check("分发包内没有官方美术素材（只有代码生成的图标）", not art, str(art) if art else "app/web 无位图")
+    check("浏览器页签与应用页头使用同一张本地图标",
+          (web / "icon.png").is_file() and 'href="/icon.png"' in html
+          and 'src="/icon.png"' in html and '@app.get("/icon.png")' in api)
     check("关于页写明非官方性质与免责声明（含「以官方为准」「不含官方素材」「不上传壁纸」）",
           'class="card disclaimer"' in html and "非官方" in html
           and "以游戏内与官方公告为准" in html and "不包含任何官方美术素材" in html
@@ -3953,9 +3953,10 @@ def test_fixes_round3() -> None:
           "news.17173.com" in notices and "kamigame.jp" in notices)
     check("第三方声明给出逐依赖许可名（含 Apache-2.0 与 PyInstaller 打包例外）",
           "Apache-2.0" in notices and "GPL-2.0" in notices and "WebView2" in notices)
-    web_images = [item.name for item in (root / "app" / "web").iterdir()
-                  if item.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico")]
-    check("界面目录里没有任何图片文件（「不含美术素材」是可核对的）", not web_images, f"{web_images}")
+    web_dir = root / "app" / "web"
+    web_images = {item.relative_to(web_dir).as_posix() for item in web_dir.rglob("*")
+                  if item.is_file() and item.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico")}
+    check("界面目录内的图片仅含本项目的应用图标", web_images == {"icon.png"}, str(sorted(web_images)))
 
     # ---- 静态钉子 ----
     check("流式调用也会对 LLMError 重试（原来只捕 httpx.HTTPError，retries 形同虚设）",

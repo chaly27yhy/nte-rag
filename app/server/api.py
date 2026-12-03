@@ -325,6 +325,10 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     def app_js() -> Response:
         return _static("app.js", "application/javascript; charset=utf-8")
 
+    @app.get("/icon.png")
+    def app_icon() -> Response:
+        return _static("icon.png", "image/png")
+
     @app.get("/style.css")
     def style_css() -> Response:
         return _static("style.css", "text/css; charset=utf-8")
@@ -338,7 +342,7 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     # ------------------------------------------------------------------
     # 界面壁纸（用户自备图片，仅在本机渲染）
     # ------------------------------------------------------------------
-    # 分发包内不包含任何美术素材；这里只负责把用户自己导入的图片
+    # 应用壁纸由用户自备；这里只负责把用户自己导入的图片
     # 存在数据目录并回传。接口不接受任意路径，只认数据目录下 wallpaper.<ext>。
 
     def _wallpaper_target() -> Optional[Path]:
