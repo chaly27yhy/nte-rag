@@ -18,6 +18,7 @@
 | `grading_regressions.json` | 保存实际模型的标题与正文矛盾错答，以及区分两个生效日期的对照答法 |
 | `real_snapshot_cases.json` | 12 道基于 2026-09-22 种子快照的真实资料题，带来源、原文锚点和判分边界。维护者已复核 3 道，另外 9 道标为 `pending` |
 | `real_snapshot_grading_regressions.json` | 真实资料错答与对照答法，覆盖折后实际售价、逐项资格判断、撤回来源及缺少依据的归因 |
+| `first_run_cases.json` | 无模型首次提问的短问回归，检查维护补偿的可见出处，以及薄荷生日能否保持首条命中 |
 | `kb_report.json` | 2026-09-21 原始种子的历史体检报告。当前资料用下方的 `tools/kb_report.py` 重算。 |
 | `report-*.json` | 运行产物，不提交（`.gitignore` 已忽略）。每次跑评测都会新生成一份，文件名含时间戳，`--tag` 可加自定义标记 |
 
@@ -88,6 +89,8 @@ CI 读取三份既有题集中已审核、可回答且有预期来源的 82 道�
 [国服 11 月 26 日维护公告](cn_maintenance_20261126.json)有 9 道独立回归题，使用完整内置种子，不自带资料。`review.status=ok` 表示题目已对照官网并纳入回归，不表示 AI 摘要经过逐项人工复核。
 题目的 `required_evidence_text` 可按 URL 指定文字片段：同一条最终证据必须来自该页并包含所列片段；只有同页链接、未选中具体时段或条件不算命中。
 
+题集或单题可用 `visible_top_k` 指定检查本地直出的前几条摘要，取值 1 至 5。公告专项在前三条内核对具体时间、资格等文字，首次提问专项还要求薄荷生日的来源和日期出现在第一条。
+
 ~~~powershell
 # 离线验收有可用来源的基线题，并单列依赖暂停来源的历史题
 .venv\Scripts\python.exe tools\run_eval.py --retrieval-only
@@ -100,6 +103,7 @@ CI 读取三份既有题集中已审核、可回答且有预期来源的 82 道�
 
 # 国服 11 月 26 日公告：在完整种子中核对来源及对应证据段落
 .venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/cn_maintenance_20261126.json --tag cn1126
+.venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/first_run_cases.json --tag first-run
 ~~~
 
 模型评测也默认创建全新的临时库。请在 `.env` 配置模型，或者用 `--data-dir` 指向带 `config.json`

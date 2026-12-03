@@ -111,6 +111,7 @@ function describeError(error) {
  * 原来每个 loader 各写一遍 `const rows = await api(...)` 再直接渲染，
  * 快速连打搜索框时先发的慢响应会盖住后发的快响应，界面显示与输入不匹配。
  */
+let nextLoadSequence = 0;
 const LOAD_SEQ = new Map();
 
 /**
@@ -129,7 +130,7 @@ function latestOnly(key, run, onError, options) {
   if (opts.priority === 'low' && LOAD_SEQ.get(key)) {
     return Promise.resolve(undefined);
   }
-  const seq = (LOAD_SEQ.get(key) || 0) + 1;
+  const seq = ++nextLoadSequence;
   LOAD_SEQ.set(key, seq);
   const isStale = () => LOAD_SEQ.get(key) !== seq;
   return Promise.resolve()
@@ -444,13 +445,13 @@ function renderStatusPills() {
     { text: '条目 ' + (stats.facts || 0), cls: '' },
     { text: '资料 ' + (stats.documents || 0) + ' 篇 / ' + (stats.chunks || 0) + ' 段', cls: '' },
     { text: stats.conflicts ? ('冲突 ' + stats.conflicts) : '无冲突', cls: stats.conflicts ? 'warn' : 'ok' },
-    { text: APP_STATE.llm_ready ? '模型已配置' : '模型未配置', cls: APP_STATE.llm_ready ? 'ok' : 'warn' },
+    { text: APP_STATE.llm_ready ? '模型已配置' : '资料检索', cls: APP_STATE.llm_ready ? 'ok' : '' },
     { text: APP_STATE.paths && APP_STATE.paths.portable ? '便携模式' : '用户目录模式', cls: '' }
   ];
   $('status-pills').innerHTML = pills.map((p) => '<span class="pill ' + p.cls + '">' + esc(p.text) + '</span>').join('');
-  $('version-line').textContent = 'v' + APP_STATE.version + ' · 本地知识库 · 自动联网更新';
+  $('version-line').textContent = 'v' + APP_STATE.version + ' · 本地知识库';
   if (!APP_STATE.llm_ready) {
-    $('first-run-hint').textContent = '提示：还没有配置模型 API Key，当前只能检索本地资料；到「设置」页填好后即可获得 AI 总结。';
+    $('first-run-hint').textContent = '当前直接展示检索到的资料。需要模型整理回答时，可在「设置」里连接模型。';
   } else {
     $('first-run-hint').textContent = '';
   }
@@ -752,55 +753,80 @@ function loadStats(priority) {
   });
 }
 
-function loadFacts() {
-  return latestOnly('kb-facts', async (isStale) => {
-    const search = $('fact-search').value.trim();
-    const status = $('fact-status').value;
-    const data = await api('/api/kb/facts?limit=100&keyword=' + encodeURIComponent(search) + '&status=' + encodeURIComponent(status));
-    if (isStale()) return;   // 期间又发起了更新的查询，别用旧结果盖掉它
-    const list = $('fact-list');
-    if (!data.items.length) {
-      list.innerHTML = search
-        ? emptyState('i-search', '没有匹配的知识条目', '换个关键词试试，或清空搜索框查看全部条目。')
-        : emptyState('i-db', '知识库还是空的', '到「自动更新」页点「立即更新」，或勾选内置数据源抓取一次。');
-      return;
-    }
-    list.innerHTML = data.items.map((fact) => {
-      const badges = sourceTag(fact.source_type)
-        + (fact.status === 'conflict' ? '<span class="tag conflict">冲突</span>' : '')
-        + (fact.status === 'superseded' ? '<span class="tag">已被取代</span>' : '');
-      return '<div class="item">'
-        + '<div class="item-head"><div><div class="item-title">' + esc(fact.title) + '</div>'
-        + '<div class="item-meta">' + esc(fact.topic || '未分类') + ' · 置信度 ' + (fact.confidence || 0).toFixed(2)
-        + ' · ' + esc(fmtTime(fact.updated_at)) + badges + '</div></div>'
-        + '<div class="item-actions"><button data-del-fact="' + fact.id + '" class="danger">删除</button></div></div>'
-        + '<div class="item-body">' + esc(fact.answer) + '</div>'
-        + (fact.source_url ? '<div class="item-meta">' + linkOrText(fact.source_url, esc(fact.source_url.slice(0, 90))) + '</div>' : '')
-        + '</div>';
-    }).join('');
-  }, (error) => toast('读取条目失败：' + describeError(error), 'error'));
+const kbPages = new Map();
+const KB_PAGE_SIZE = 100;
+
+function renderFact(fact) {
+  const badges = sourceTag(fact.source_type)
+    + (fact.status === 'conflict' ? '<span class="tag conflict">冲突</span>' : '')
+    + (fact.status === 'superseded' ? '<span class="tag">已被取代</span>' : '');
+  return '<div class="item">'
+    + '<div class="item-head"><div><div class="item-title">' + esc(fact.title) + '</div>'
+    + '<div class="item-meta">' + esc(fact.topic || '未分类') + ' · 置信度 ' + (fact.confidence || 0).toFixed(2)
+    + ' · ' + esc(fmtTime(fact.updated_at)) + badges + '</div></div>'
+    + '<div class="item-actions"><button data-del-fact="' + fact.id + '" class="danger">删除</button></div></div>'
+    + '<div class="item-body">' + esc(fact.answer) + '</div>'
+    + (fact.source_url ? '<div class="item-meta">' + linkOrText(fact.source_url, esc(fact.source_url.slice(0, 90))) + '</div>' : '')
+    + '</div>';
 }
 
-function loadDocuments() {
-  return latestOnly('kb-documents', async (isStale) => {
-    const search = $('doc-search').value.trim();
-    const data = await api('/api/kb/documents?limit=100&keyword=' + encodeURIComponent(search));
-    if (isStale()) return;
-    const list = $('doc-list');
-    if (!data.items.length) {
-      list.innerHTML = search
-        ? emptyState('i-search', '没有匹配的原始资料', '换个关键词，或清空搜索框查看全部资料。')
-        : emptyState('i-file', '还没有抓取到原始资料', '到「自动更新」页抓取一次，资料会按页保存并切片。');
-      return;
-    }
-    list.innerHTML = data.items.map((doc) => '<div class="item">'
+function renderDocument(doc) {
+  return '<div class="item">'
       + '<div class="item-head"><div><div class="item-title">' + esc(doc.title || doc.url) + '</div>'
       + '<div class="item-meta">' + sourceTag(doc.source_type) + ' · ' + (doc.chunk_count || 0) + ' 段'
       + ' · 抓取于 ' + esc(fmtTime(doc.updated_at)) + '</div></div>'
       + '<div class="item-actions"><button data-del-doc="' + doc.id + '" class="danger">删除</button></div></div>'
       + '<div class="item-meta">' + linkOrText(doc.url, esc(String(doc.url).slice(0, 100))) + '</div>'
-      + '</div>').join('');
-  }, (error) => toast('读取资料失败：' + describeError(error), 'error'));
+      + '</div>';
+}
+
+function loadKbPage(kind, resource, filters, render, append) {
+  const list = $(kind + '-list');
+  const more = $(kind + '-more');
+  const count = $(kind + '-count');
+  const query = new URLSearchParams(filters);
+  const signature = query.toString();
+  const previous = kbPages.get(kind);
+  const extend = append === true && previous && previous.signature === signature;
+  const offset = extend ? previous.shown : 0;
+  query.set('offset', offset);
+  query.set('limit', KB_PAGE_SIZE);
+  return latestOnly('kb-' + resource, async isStale => {
+    more.disabled = true;
+    try {
+      const data = await api('/api/kb/' + resource + '?' + query);
+      if (isStale()) return;
+      // 更新任务可能改变分页边界。遇到计数变化或重复行，回到同一查询的第一页。
+      if (extend && (previous.total !== data.total || data.items.some(row => previous.ids.has(row.id)))) {
+        return loadKbPage(kind, resource, filters, render, false);
+      }
+      if (!extend) list.replaceChildren();
+      const ids = extend ? previous.ids : new Set();
+      if (data.items.length) {
+        list.insertAdjacentHTML('beforeend', data.items.map(render).join(''));
+        data.items.forEach(row => ids.add(row.id));
+      } else if (!extend) {
+        const filtered = Object.values(filters).some(Boolean);
+        list.innerHTML = filtered
+          ? emptyState('i-search', '没有匹配的记录', '换个关键词，或清除筛选后再试。')
+          : emptyState('i-db', '暂无记录', '添加资料或运行一次更新后即可在这里查看。');
+      }
+      kbPages.set(kind, { signature, ids, shown: ids.size, total: data.total });
+      count.textContent = '已显示 ' + ids.size + ' / ' + data.total + ' 条';
+      if (ids.size >= data.total && document.activeElement === more) count.focus();
+      more.classList.toggle('hidden', ids.size >= data.total);
+    } finally {
+      if (!isStale()) more.disabled = false;
+    }
+  }, error => toast('读取知识库失败：' + describeError(error), 'error'));
+}
+
+function loadFacts(append) {
+  return loadKbPage('fact', 'facts', { keyword: $('fact-search').value.trim(), status: $('fact-status').value }, renderFact, append);
+}
+
+function loadDocuments(append) {
+  return loadKbPage('doc', 'documents', { keyword: $('doc-search').value.trim() }, renderDocument, append);
 }
 
 /* 删除动作抽成函数：列表用事件委托调用（见 bindEvents），
@@ -1089,7 +1115,7 @@ function applyPreset(keepExisting) {
   $('llm-protocol-label').textContent = PROTOCOL_LABELS[preset.protocol] || preset.protocol;
   const note = $('llm-preset-note');
   note.innerHTML = esc(preset.note || '')
-    + (preset.docs ? '　' + linkOrText(preset.docs, '去申请 Key →') : '');
+    + (preset.docs ? '　' + linkOrText(preset.docs, '服务商说明 →') : '');
   if (keepExisting) return;
   $('llm-base').value = preset.base_url || '';
   // 模型名留空：各家模型迭代很快，预填一个过时的名字会显得配置仍然有效
@@ -1461,6 +1487,8 @@ async function retrySeedImport() {
 /* ------------------------------------------------------------------ */
 
 let WIZARD_STEP = 1;
+let WIZARD_FIRST_RUN = false;
+let WIZARD_SAVING = false;
 const WIZARD_MAX_STEP = 4;
 let WIZARD_OPENER = null;      // 关闭向导后把焦点还给打开它的按钮
 
@@ -1507,7 +1535,8 @@ function wizardTrapTab(event) {
   }
 }
 
-function wizardOpen() {
+function wizardOpen(firstRun) {
+  WIZARD_FIRST_RUN = firstRun === true;
   // 自动弹出（maybeShowWizard）时没有触发元素，此时不记 opener，关闭后焦点落在 body
   const active = document.activeElement;
   WIZARD_OPENER = (active && active !== document.body && $('app') && $('app').contains(active))
@@ -1522,33 +1551,54 @@ function wizardOpen() {
   }
 
   // 「重新打开向导」时把已有的模型名与 Key 状态回显出来，方便在原值上改
-  const keySet = Boolean(llm.key && llm.key.set);
-  const keyInput = $('wizard-key');
-  keyInput.value = '';
-  keyInput.placeholder = keySet
-    ? '已保存 ' + (llm.key.preview || '') + '；留空表示不修改'
-    : '把服务商控制台里的 Key 粘贴到这里';
-  $('wizard-key-note').textContent = keySet
-    ? '本机已保存一个 Key（' + (llm.key.preview || '') + '），留空即保持不变。'
-    : '只需要两步：选服务商 → 粘贴 Key，Base URL 会自动填好。';
-
-  const modelInput = $('wizard-model');
-  modelInput.value = llm.model || '';
-  $('wizard-model-note').textContent = llm.model
-    ? '当前模型：' + llm.model + '；改完点「下一步」即生效。'
-    : '';
-
-  wizardShowStep(1);
-  wizardSyncProvider();          // 放在最后：换服务商时要覆盖上面的 Key 提示
+  wizardSyncProvider();
+  if (WIZARD_FIRST_RUN) wizardIntro();
+  else wizardSetup();
 }
 
-function wizardClose(markDone) {
+function wizardIntro() {
+  $('wizard-setup').classList.add('hidden');
+  $('wizard-intro').classList.remove('hidden');
+  $('wizard').setAttribute('aria-labelledby', 'wizard-intro-title');
+  $('wizard-skip').focus();
+}
+
+function wizardSetup() {
+  $('wizard-intro').classList.add('hidden');
+  $('wizard-setup').classList.remove('hidden');
+  $('wizard').setAttribute('aria-labelledby', 'wizard-title');
+  wizardShowStep(1);
+}
+
+function wizardClose(focusQuestion) {
   $('wizard').classList.add('hidden');
   wizardSetBackgroundInert(false);
-  const opener = WIZARD_OPENER;
+  if (WIZARD_OPENER && document.contains(WIZARD_OPENER)) WIZARD_OPENER.focus();
+  else if (focusQuestion) $('question').focus();
   WIZARD_OPENER = null;
-  if (opener && document.contains(opener)) opener.focus();
-  if (markDone) saveConfig({ ui: { wizard_done: true } }, '向导已关闭，之后可在「设置」页随时修改');
+  $('wizard-key').value = '';
+}
+
+async function wizardUseOffline() {
+  if (WIZARD_SAVING) return;
+  WIZARD_SAVING = true;
+  try {
+    const ok = await saveConfig({
+      answer: { auto_web: false }, auto_update: { enabled: false }, ui: { wizard_done: true }
+    }, '已进入离线检索，可以开始提问');
+    if (!ok) return;
+    $('allow-web').checked = false;
+    wizardClose(true);
+  } finally {
+    WIZARD_SAVING = false;
+  }
+}
+
+function wizardCancel() {
+  if (WIZARD_SAVING) return;
+  if (WIZARD_FIRST_RUN && $('wizard-intro').classList.contains('hidden')) wizardIntro();
+  else if (WIZARD_FIRST_RUN) wizardUseOffline();
+  else wizardClose(false);
 }
 
 function wizardShowStep(step) {
@@ -1574,7 +1624,7 @@ function wizardShowStep(step) {
     el.classList.toggle('hidden', Number(el.dataset.pane) !== WIZARD_STEP);
   });
   const last = WIZARD_STEP >= WIZARD_MAX_STEP;
-  setButton($('wizard-next'), last ? '完成' : '下一步', last ? 'i-check' : '', false);
+  setButton($('wizard-next'), last ? '保存配置' : '下一步', last ? 'i-check' : '', false);
   $('wizard-test').classList.toggle('hidden', WIZARD_STEP !== WIZARD_MAX_STEP);
   $('wizard-back').classList.toggle('hidden', WIZARD_STEP === 1);
   $('wizard-back').disabled = WIZARD_STEP === 1;
@@ -1588,7 +1638,7 @@ function wizardShowStep(step) {
 }
 
 function wizardBack() {
-  if (WIZARD_STEP > 1) wizardShowStep(WIZARD_STEP - 1);
+  if (!WIZARD_SAVING && WIZARD_STEP > 1) wizardShowStep(WIZARD_STEP - 1);
 }
 
 function wizardSyncProvider() {
@@ -1596,59 +1646,62 @@ function wizardSyncProvider() {
   if (!preset) return;
   $('wizard-provider-note').innerHTML = esc(preset.note || '')
     + '　协议：' + esc(PROTOCOL_LABELS[preset.protocol] || preset.protocol)
-    + (preset.docs ? '　' + linkOrText(preset.docs, '去申请 Key →') : '');
+    + (preset.docs ? '　' + linkOrText(preset.docs, '服务商说明 →') : '');
 
-  // 换了服务商就得换 Key，提示一下，免得拿着上家的 Key 一直报鉴权失败
   const llm = (CURRENT_CONFIG && CURRENT_CONFIG.llm) || {};
-  const savedPreset = llm.preset || '';
-  if (savedPreset && savedPreset !== $('wizard-provider').value) {
-    $('wizard-key-note').textContent = '你更换了服务商：请粘贴新服务商的 Key'
-      + '（已保存的那个属于「' + savedPreset + '」，继续用会鉴权失败）。';
-  }
+  const same = llm.preset === preset.id;
+  $('wizard-base').value = same && llm.base_url ? llm.base_url : preset.base_url || '';
+  $('wizard-model').value = same ? llm.model || '' : '';
+  $('wizard-key').value = '';
+  $('wizard-key').placeholder = same && llm.key && llm.key.set ? '已保存 ' + (llm.key.preview || '') + '，留空沿用' : '输入所选服务的 Key';
+  $('wizard-key-note').textContent = !same && llm.key && llm.key.set
+    ? '你更换了服务商，请填写该服务的 Key。' : preset.note || '';
+  $('wizard-model-note').textContent = '';
+  WIZARD_MODEL_OPTIONS = [];
+  if (COMBO_WIZARD) COMBO_WIZARD.hide();
 }
 
 function wizardPayload() {
-  const preset = PROVIDER_MAP[$('wizard-provider').value] || null;
+  const preset = PROVIDER_MAP[$('wizard-provider').value];
   const payload = {
-    preset: $('wizard-provider').value,
-    provider: preset ? preset.protocol : 'openai',
-    base_url: preset ? (preset.base_url || '') : '',
-    temperature: 0.3,
-    max_tokens: 3000,
-    timeout: 120
+    preset: preset.id, provider: preset.protocol,
+    base_url: $('wizard-base').value.trim(), model: $('wizard-model').value.trim()
   };
-  const model = $('wizard-model').value.trim();
-  if (model) payload.model = model;          // 留空时不要写空值，避免把已有模型名清掉
   const key = $('wizard-key').value.trim();
   if (key) payload.api_key = key;
   return payload;
 }
 
 async function wizardNext() {
-  if (WIZARD_STEP === 1) {
-    await saveConfig({ llm: wizardPayload() }, '服务商已选择');
-    wizardShowStep(2);
-    if ($('wizard-key')) $('wizard-key').focus();
+  if (WIZARD_SAVING) return;
+  if (WIZARD_STEP === 1 && !$('wizard-base').value.trim()) {
+    toast('请填写模型服务地址', 'error');
+    $('wizard-base').focus();
     return;
   }
-  if (WIZARD_STEP === 2) {
-    if ($('wizard-key').value.trim()) {
-      const ok = await saveConfig({ llm: wizardPayload() }, 'API Key 已保存（仅在本机加密保存）');
-      if (!ok) return;
+  if (WIZARD_STEP === 3 && !$('wizard-model').value.trim()) {
+    toast('请选择或填写模型名', 'error');
+    $('wizard-model').focus();
+    return;
+  }
+  if (WIZARD_STEP < WIZARD_MAX_STEP) {
+    wizardShowStep(WIZARD_STEP + 1);
+    if (WIZARD_STEP === WIZARD_MAX_STEP) await wizardTest();
+    return;
+  }
+  WIZARD_SAVING = true;
+  try {
+    const draft = wizardPayload();
+    const saved = CURRENT_CONFIG.llm || {};
+    for (const key of Object.keys(draft)) {
+      if (draft[key] === saved[key]) delete draft[key];
     }
-    wizardShowStep(3);
-    return;
-  }
-  if (WIZARD_STEP === 3) {
-    if ($('wizard-model').value.trim()) {
-      const ok = await saveConfig({ llm: wizardPayload() }, '模型已保存');
-      if (!ok) return;
+    if (await saveConfig({ llm: draft, ui: { wizard_done: true } }, '模型配置已保存')) {
+      wizardClose(true);
     }
-    wizardShowStep(4);
-    await wizardTest();
-    return;
+  } finally {
+    WIZARD_SAVING = false;
   }
-  wizardClose(true);
 }
 
 async function wizardTest() {
@@ -1695,7 +1748,7 @@ function maybeShowWizard() {
   if (CURRENT_CONFIG && CURRENT_CONFIG.ui && CURRENT_CONFIG.ui.wizard_done) return;
   if (!$('wizard') || !$('wizard-provider')) return;
   if (!$('wizard-provider').options.length) return;      // 服务商预设还没加载出来
-  wizardOpen();
+  wizardOpen(true);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1726,11 +1779,14 @@ function bindEvents() {
 
   $('send-btn').addEventListener('click', sendQuestion);
   $('question').addEventListener('keydown', (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendQuestion(); }
   });
   $('question').addEventListener('input', autoGrowQuestion);
   $('question').addEventListener('paste', () => setTimeout(autoGrowQuestion, 0));
 
+  $('fact-more').addEventListener('click', () => loadFacts(true));
+  $('doc-more').addEventListener('click', () => loadDocuments(true));
   $('fact-refresh').addEventListener('click', loadFacts);
   $('fact-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadFacts(); });
   $('fact-status').addEventListener('change', loadFacts);
@@ -1891,16 +1947,24 @@ function bindEvents() {
   /* --- 首启向导 --- */
   $('wizard-reopen').addEventListener('click', wizardOpen);
   $('wizard-provider').addEventListener('change', wizardSyncProvider);
+  $('wizard-base').addEventListener('change', () => {
+    if ($('wizard-key').value) {
+      $('wizard-key').value = '';
+      $('wizard-key-note').textContent = '服务地址已修改，请确认地址并重新填写该服务的 Key。';
+    }
+  });
   $('wizard-next').addEventListener('click', wizardNext);
   $('wizard-back').addEventListener('click', wizardBack);
   $('wizard-test').addEventListener('click', wizardTest);
   $('wizard-fetch').addEventListener('click', wizardFetchModels);
-  $('wizard-skip').addEventListener('click', () => wizardClose(true));
+  $('wizard-skip').addEventListener('click', wizardUseOffline);
+  $('wizard-connect').addEventListener('click', wizardSetup);
+  $('wizard-cancel').addEventListener('click', wizardCancel);
   // 点已完成的步骤徽标也能回去改（等价于「上一步」）
   document.querySelectorAll('#wizard .wizard-step').forEach((el) => {
     const jumpBack = () => {
       const n = Number(el.dataset.step);
-      if (n < WIZARD_STEP) wizardShowStep(n);
+      if (!WIZARD_SAVING && n < WIZARD_STEP) wizardShowStep(n);
     };
     el.addEventListener('click', jumpBack);
     el.addEventListener('keydown', (event) => {
@@ -1908,7 +1972,7 @@ function bindEvents() {
     });
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !$('wizard').classList.contains('hidden')) wizardClose(true);
+    if (event.key === 'Escape' && !$('wizard').classList.contains('hidden')) wizardCancel();
     if (event.key === 'Tab') wizardTrapTab(event);
   });
   $('llm-save').addEventListener('click', () => saveConfig({ llm: llmPayload() }, '模型设置已保存'));

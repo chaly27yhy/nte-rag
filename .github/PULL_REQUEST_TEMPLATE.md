@@ -13,8 +13,7 @@
 
 ## 检查清单
 
-- [ ] `python tools\quality_check.py` 输出「失败 0」（本机带 `dist\` 产物时是 `共 698 项：通过 698，失败 0`；
-      干净检出会少几十条，依赖本地产物的那些会打印「⏭ 跳过」，CI 也只要求「失败 0」）。本项自检不需要网络，
+- [ ] `python tools\quality_check.py` 输出「失败 0」（依赖本地缓存的检查会单列跳过原因，汇总按当次实际运行计数）。本项自检不需要网络，
       也不需要模型 Key
 - [ ] 新增依赖已说明理由（没有新增依赖就在下面写「无」）
 - [ ] diff 中没有密钥 / Token / 个人路径（`C:\Users\<你的用户名>\…`）或临时数据目录产物
@@ -23,7 +22,7 @@
 - [ ] 新增依赖的理由：
 - [ ] 是否影响打包（`tools\build_exe.ps1`）与产物体积？是否影响自检？
       <!-- 说明影响；若改动了 tools\*.ps1，请确认仍是 UTF-8 带 BOM + LF（自检【22】会核对） -->
-- [ ] 如果断言总数变了（不只是 698 改成别的数字），已同步
+- [ ] 如果改动了文档引用的自检数字，已同步
       `README.md`、`README.en.md`、`CONTRIBUTING.md`、`CHANGELOG.md`、`docs/architecture.md`、
       `docs/development.md` 里的数字
 

@@ -5,7 +5,6 @@
 1) 先起一个本地服务（截图用的数据目录建议单独一个，别污染你自己的）：
 
    $env:NTE_RAG_DATA_DIR = "<仓库>\\.shots\\demo"
-   $env:NTE_RAG_DISABLE_AUTH = "1"
    .venv\\Scripts\\python.exe -m app.main --headless      # 日志里会打印 http://127.0.0.1:<随机端口>/
 
 2) 再跑本脚本：
@@ -34,6 +33,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -112,83 +112,28 @@ class _WebSocket:
         data, self._buffer = self._buffer[:count], self._buffer[count:]
         return data
 
-    def _recv_available(self, timeout: float) -> bytes:
-        """读一小段：先看握手/上一帧剩下的字节，否则等一个分段。
-
-        DevTools 是长连接，`recv()` 不会返回空串来表示「这一帧完了」，
-        所以这里用 timeout 切段，靠帧头的 FIN 位判断消息是否收完。
-        """
-        if self._buffer:
-            data, self._buffer = self._buffer, b""
-            return data
-        self.sock.settimeout(timeout)
-        try:
-            return self.sock.recv(65536)
-        except socket.timeout:
-            return b""
-
     def _recv_message(self) -> Tuple[bool, int, bytes]:
-        """读一个完整的 WebSocket 帧，返回 (FIN, opcode, payload)。
-
-        FIN 位必须和 opcode 分开返回。早先写成 `opcode = first & 0x0F`
-        再用 `opcode & 0x80` 判消息结束，等于永远为假 —— 单帧响应会读不出来
-        （本地 echo 测试只读一帧所以照不出来，连真实 DevTools 立刻卡死）。
-        """
+        """逐帧读取，保留同一次 TCP 接收中属于下一帧的字节。"""
         while True:
-            header = b""
-            while len(header) < 2:
-                piece = self._recv_available(0.2 if header else 60.0)
-                if not piece:
-                    if header:
-                        raise RuntimeError("DevTools 帧头读到一半就断了")
-                    continue
-                header += piece
-            first, second = header[0], header[1]
-            fin = bool(first & 0x80)
-            rest = bytearray(header[2:])
+            first, second = self._recv_exact(2)
             opcode = first & 0x0F
             length = second & 0x7F
             if length == 126:
-                need = 2
+                length = struct.unpack(">H", self._recv_exact(2))[0]
             elif length == 127:
-                need = 8
-            else:
-                need = 0
-            if second & 0x80:
-                need += 4
-            while len(rest) < need:
-                piece = self._recv_available(5.0)
-                if not piece:
-                    raise RuntimeError("DevTools 帧头不完整")
-                rest += piece
-            offset = 0
-            if length == 126:
-                length = struct.unpack(">H", bytes(rest[offset:offset + 2]))[0]
-                offset += 2
-            elif length == 127:
-                length = struct.unpack(">Q", bytes(rest[offset:offset + 8]))[0]
-                offset += 8
-            mask = b""
-            if second & 0x80:
-                mask = bytes(rest[offset:offset + 4])
-                offset += 4
-            payload = bytearray(rest[offset:])
-            while len(payload) < length:
-                piece = self._recv_available(60.0)
-                if not piece:
-                    raise RuntimeError("DevTools 帧体不完整")
-                payload += piece
-            payload = bytes(payload[:length])
+                length = struct.unpack(">Q", self._recv_exact(8))[0]
+            mask = self._recv_exact(4) if second & 0x80 else b""
+            payload = self._recv_exact(length)
             if mask:
-                payload = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
-            if opcode == 0x9:            # ping → 回 pong，继续等
+                payload = bytes(value ^ mask[i % 4] for i, value in enumerate(payload))
+            if opcode == 0x9:
                 self._send_frame(0xA, payload)
                 continue
-            if opcode == 0xA:            # pong → 忽略
+            if opcode == 0xA:
                 continue
-            if opcode == 0x8:            # close
+            if opcode == 0x8:
                 raise RuntimeError("DevTools 主动关闭了连接")
-            return fin, opcode, payload
+            return bool(first & 0x80), opcode, payload
 
     def send_text(self, text: str) -> None:
         self._send_frame(0x1, text.encode("utf-8"))
@@ -248,7 +193,7 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _devtools_json(port: int, path: str, retries: int = 60, delay: float = 0.5) -> Any:
+def _devtools_json(port: int, path: str, process: subprocess.Popen) -> Any:
     """向 DevTools 的 HTTP 接口要一小段 JSON。
 
     刻意不用 urllib：它会把 `Connection: close` 之外的长连接语义搞混。
@@ -256,9 +201,12 @@ def _devtools_json(port: int, path: str, retries: int = 60, delay: float = 0.5) 
     之后并不马上关连接，读到 EOF 会一直卡到超时。
     """
     last: Optional[Exception] = None
-    for _ in range(retries):
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"Edge 提前退出（{process.returncode}），请检查配置目录是否允许浏览器写入。")
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+            with socket.create_connection(("127.0.0.1", port), timeout=1) as sock:
                 sock.sendall(
                     f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n".encode("ascii")
                 )
@@ -284,55 +232,11 @@ def _devtools_json(port: int, path: str, retries: int = 60, delay: float = 0.5) 
                 return json.loads(body.decode("utf-8"))
         except Exception as exc:  # 浏览器还没起来 / 端口还没监听
             last = exc
-            time.sleep(delay)
+            time.sleep(0.2)
     raise SystemExit(
         f"DevTools 接口不可用：http://127.0.0.1:{port}{path}（{type(last).__name__}: {last}）\n"
         "可以试：删掉 .shots 下的浏览器临时配置目录后重跑。"
     )
-
-
-def _kill_leftover_browsers(profile: Path) -> int:
-    """清掉上次跑截图残留的无头 Edge。
-
-    只 terminate 自己不保证干净：Edge 是「启动器 + 一堆子进程」，孤儿进程会一直占着
-    profile 目录，下一次启动的浏览器就会立刻退出，DevTools 端口永远等不到（连接被拒）。
-    这里只在「连不上、准备重启」时才动手，并且只杀命令行里带本工具 profile 路径的进程。
-    """
-    killed = 0
-    try:
-        listing = subprocess.run(
-            ["wmic", "process", "where", "name='msedge.exe'", "get", "ProcessId,CommandLine", "/format:csv"],
-            capture_output=True, text=True, timeout=30,
-        ).stdout
-    except Exception:
-        return 0
-    marker = str(profile).lower()
-    for line in listing.splitlines():
-        if marker not in line.lower():
-            continue
-        cells = [cell.strip() for cell in line.split(",") if cell.strip()]
-        if not cells or not cells[-1].isdigit():
-            continue
-        try:
-            subprocess.run(["taskkill", "/PID", cells[-1], "/T", "/F"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
-            killed += 1
-        except Exception:
-            pass
-    return killed
-
-
-def _connect_targets(port: int, profile: Path) -> Any:
-    """连 DevTools；连不上就清残留再给一次机会。"""
-    try:
-        return _devtools_json(port, "/json/list")
-    except SystemExit:
-        log("DevTools 连不上，清理残留的无头浏览器后重试一次")
-        removed = _kill_leftover_browsers(profile)
-        shutil.rmtree(profile, ignore_errors=True)
-        log(f"已清理残留进程 {removed} 个，profile 已重置，等待 3 秒")
-        time.sleep(3.0)
-        return _devtools_json(port, "/json/list", retries=40)
 
 
 class Browser:
@@ -349,8 +253,6 @@ class Browser:
         self.msg_id = 0
 
     def __enter__(self) -> "Browser":
-        if self.profile.exists():
-            shutil.rmtree(self.profile, ignore_errors=True)
         log(f"启动无头浏览器（port={self.port}, profile={self.profile}）")
         self.proc = subprocess.Popen(
             [
@@ -371,15 +273,19 @@ class Browser:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        targets = _connect_targets(self.port, self.profile)
-        page = next((item for item in targets if item.get("type") == "page"), None)
-        if not page:
-            raise SystemExit("没有可用的页面目标")
-        log(f"DevTools 就绪，连接页面目标 {page.get('url')}")
-        self.ws = _WebSocket(page["webSocketDebuggerUrl"])
-        self.call("Page.enable")
-        self.call("Runtime.enable")
-        log("CDP 通道就绪（Page/Runtime 已 enable）")
+        try:
+            targets = _devtools_json(self.port, "/json/list", self.proc)
+            page = next((item for item in targets if item.get("type") == "page"), None)
+            if not page:
+                raise SystemExit("没有可用的页面目标")
+            log(f"DevTools 就绪，连接页面目标 {page.get('url')}")
+            self.ws = _WebSocket(page["webSocketDebuggerUrl"])
+            self.call("Page.enable")
+            self.call("Runtime.enable")
+            log("CDP 通道就绪（Page/Runtime 已 enable）")
+        except (Exception, SystemExit):
+            self.__exit__()
+            raise
         return self
 
     def restart(self) -> None:
@@ -393,10 +299,18 @@ class Browser:
     def __exit__(self, *_exc: object) -> None:
         try:
             if self.ws is not None:
-                self.ws.close()
+                try:
+                    self.ws.send_text(json.dumps({"id": self.msg_id + 1, "method": "Browser.close"}))
+                finally:
+                    self.ws.close()
         except Exception:
             pass
         if self.proc is not None:
+            try:
+                self.proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                pass
+        if self.proc is not None and self.proc.poll() is None:
             # Edge 是「启动器 + 一堆子进程」：只 terminate 主进程会留下孤儿进程，
             # 它们继续占用 profile 目录，下一次启动就起不来（表现为 DevTools 连接被拒）。
             # 所以用 taskkill /T 收整棵进程树，再兜底 terminate/kill。
@@ -482,7 +396,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--width", type=int, default=1360)
     parser.add_argument("--height", type=int, default=880)
     parser.add_argument("--keep-profile", action="store_true", help="保留浏览器临时配置目录（排查用）")
-    parser.add_argument("--fresh", action="store_true", help="数据目录是空库：多截一张首次使用向导")
+    parser.add_argument("--fresh", action="store_true", help="使用全新配置时多截一张首次使用向导")
     args = parser.parse_args(argv)
 
     base = f"http://127.0.0.1:{args.port}/"
@@ -500,16 +414,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     results: List[Tuple[str, int]] = []
     # 每次用一个独立的 profile 目录：Edge 对同一个 profile 是排他的，
     # 上一次的孤儿进程会让这一次的浏览器直接退出（DevTools 连接被拒）。
-    profile = (Path(".shots") / f"edge-profile-{args.port}").resolve()
+    profile = (Path(".shots") / f"edge-profile-{args.port}-{uuid.uuid4().hex[:8]}").resolve()
     with Browser(edge, profile, free_port(), args.width, args.height) as browser:
         browser.set_viewport(args.width, args.height)
         browser.open(base, settle=3.5)
         wait_and_report(browser, 0.2, "首页加载完成")
         if args.fresh:
-            results.append(shot(browser, "01-first-run.png", out, "首次使用向导（空知识库）"))
+            results.append(shot(browser, "01-first-run.png", out, "首次使用向导（新配置）"))
             browser.js("document.querySelector('#wizard-skip')?.click() || true", wait=1.0)
 
-        # 问答页：先真实问一次本地问题，让截图里有答案与引用（不需要模型）
+        # 缩短问答截图，让 README 中的首条答案和出处更容易读到。
+        browser.set_viewport(args.width, min(args.height, 640))
         browser.js("switchTab('chat')", wait=0.8)
         asked = browser.js(
             "(() => { const q = document.getElementById('question');"
@@ -518,13 +433,27 @@ def main(argv: Optional[List[str]] = None) -> int:
             " if (!send) return 'NO-SEND-BUTTON'; send.click(); return 'asked'; })()"
         )
         log(f"发起提问：{asked}")
-        wait_and_report(browser, 8.0, "问答渲染完成")
+        deadline = time.monotonic() + 25
+        while not browser.js("document.querySelector('#chat-log')?.innerText.includes('6月1日')"):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("示例问题未显示发行库中的生日，停止生成截图")
+            time.sleep(0.25)
+        browser.js(
+            "(() => { const log = document.getElementById('chat-log');"
+            " const question = log.querySelector('.bubble.user');"
+            " log.scrollTop += question.getBoundingClientRect().top - log.getBoundingClientRect().top - 8; })()",
+            wait=0.3,
+        )
+        deadline = time.monotonic() + 5
+        while browser.js("document.querySelector('#toast:not(.hidden)') !== null") and time.monotonic() < deadline:
+            time.sleep(0.15)
         results.append(shot(browser, "02-chat-dark.png", out, "问答页 · 深色（含引用来源）"))
 
         browser.js("applyTheme('light', false)", wait=1.2)
         results.append(shot(browser, "03-chat-light.png", out, "问答页 · 浅色"))
 
         browser.js("applyTheme('dark', false)", wait=0.8)
+        browser.set_viewport(args.width, args.height)
         browser.js("switchTab('kb')", wait=3.0)
         wait_and_report(browser, 0.2, "知识库页")
         results.append(shot(browser, "04-knowledge-base.png", out, "知识库页（条目 / 资料 / 统计）"))
@@ -542,7 +471,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         results.append(shot(browser, "07-about.png", out, "关于页（版本与来源可靠性说明）"))
 
     if not args.keep_profile:
-        shutil.rmtree(profile, ignore_errors=True)
+        # Windows 可能在浏览器退出后短暂持有 SQLite / 缓存文件的句柄。
+        for attempt in range(12):
+            try:
+                shutil.rmtree(profile)
+                break
+            except FileNotFoundError:
+                break
+            except PermissionError:
+                if attempt == 11:
+                    raise
+                time.sleep(0.5)
 
     total = sum(size for _, size in results)
     print(f"\n共 {len(results)} 张，合计 {total / 1024:.1f} KB，输出目录：{out}")

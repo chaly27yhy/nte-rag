@@ -569,7 +569,7 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         offset: int = Query(0, ge=0),
     ) -> Dict[str, Any]:
         _check(request)
-        return {"items": ctx.kb.list_facts(limit=limit, offset=offset, keyword=keyword, status=status)}
+        return ctx.kb.facts_page(limit=limit, offset=offset, keyword=keyword, status=status)
 
     @app.post("/api/kb/facts")
     def kb_add_fact(request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
@@ -624,11 +624,7 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         offset: int = Query(0, ge=0),
     ) -> Dict[str, Any]:
         _check(request)
-        return {
-            "items": ctx.kb.list_documents(
-                limit=limit, offset=offset, keyword=keyword, source_type=source_type
-            )
-        }
+        return ctx.kb.documents_page(limit=limit, offset=offset, keyword=keyword, source_type=source_type)
 
     @app.delete("/api/kb/documents/{doc_id}")
     def kb_delete_document(request: Request, doc_id: int) -> Dict[str, Any]:

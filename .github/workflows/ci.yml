@@ -3,6 +3,7 @@ name: 质量自检
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 # 工作流只需要读代码：显式声明后，GITHUB_TOKEN 不再带着默认的写权限，
 # 第三方 action 或脚本即使被改动也改不了仓库内容。
@@ -39,13 +40,29 @@ jobs:
         if: matrix.dependencies == 'range'
         run: python -m pip install -r requirements-dev.txt
 
+      - name: 创建锁定验证专用环境
+        if: matrix.dependencies == 'locked'
+        shell: pwsh
+        run: |
+          $envDir = Join-Path $env:RUNNER_TEMP 'nte-locked'
+          python -m venv $envDir
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Join-Path $envDir 'Scripts' >> $env:GITHUB_PATH
+
       - name: 按锁定版本安装依赖
         if: matrix.dependencies == 'locked'
         run: python -m pip install -r requirements-dev.txt -c requirements.lock.txt
 
       - name: 检查锁定依赖的一致性
         if: matrix.dependencies == 'locked'
-        run: python -m pip check
+        run: |
+          python -m pip check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/release_checks.py environment
+
+      - name: 验证首启向导和玩家界面
+        if: matrix.dependencies == 'locked'
+        run: node tools/test_player_ui.cjs
 
       - name: 密钥门禁（源码、.env 与两份打包脚本）
         shell: pwsh
@@ -97,6 +114,9 @@ jobs:
       - name: 核对内置资料中 11 月 26 日国服公告的具体证据
         run: python tools/run_eval.py --retrieval-only --set eval/cn_maintenance_20261126.json --tag cn1126
 
+      - name: 核对首次使用示例的可见证据
+        run: python tools/run_eval.py --retrieval-only --set eval/first_run_cases.json --tag first-run
+
       - name: 保留自检日志与离线评测报告
         if: always()
         uses: actions/upload-artifact@v7
@@ -107,3 +127,35 @@ jobs:
             eval/report-*.json
           if-no-files-found: ignore
           retention-days: 7
+
+  windows-release:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: quality-check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: 用锁定环境构建 Windows 产物
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt -c requirements.lock.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = .\.venv\Scripts\python.exe -c "from app import __version__; print(__version__)"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw "标签与程序版本不一致" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_exe.ps1
+      - name: 实跑单文件与便携 ZIP
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/verify_exe.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-release
+          path: |
+            dist/windows-build-*/NTE-RAG.exe
+            dist/windows-build-*/NTE-RAG-onedir.zip
+            dist/windows-build-*/SHA256SUMS.txt
+          if-no-files-found: error

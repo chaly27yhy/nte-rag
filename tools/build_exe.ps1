@@ -1,16 +1,16 @@
 ﻿<#
 .SYNOPSIS
-    构建「异环 RAG」单文件便携 exe。
+    构建「异环 RAG」Windows 单文件版与便携 ZIP。
 
 .DESCRIPTION
     完整流程（任一步失败即中止）：
-      1. 检查虚拟环境与依赖是否齐备；
+      1. 检查 Python 3.12 发行环境与 requirements.lock.txt 是否一致；
       2. 生成图标（如缺失）；
       3. 生成 Windows 版本资源（版本号取自 app/__init__.py，两份 .spec 的 version= 引用它）；
       4. 构建前密钥门禁：tools/secret_scan.py 扫描源码，发现开发期密钥即中止；
       5. PyInstaller 打包（tools/pyinstaller_runner.py，自动适配本机沙箱临时目录问题）；
       6. 构建后密钥门禁：在生成的 exe 二进制里搜索 .env 中真实密钥的精确指纹；
-      7. 输出产物大小与 SHA256，并再次确认 dist 目录里没有 .env。
+      7. 生成 SHA256SUMS.txt，核对本批次的两个附件和 ZIP 内容。
 
     用法：
         powershell -ExecutionPolicy Bypass -File tools\build_exe.ps1
@@ -22,7 +22,8 @@
 [CmdletBinding()]
 param(
     [switch]$SkipTests,
-    [switch]$SkipSecretScan
+    [switch]$SkipSecretScan,
+    [string]$PythonExe
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,12 +34,17 @@ function Step($text) { Write-Host "`n=== $text ===" -ForegroundColor Cyan }
 function Fail($text) { Write-Host "`n[失败] $text" -ForegroundColor Red; exit 1 }
 function Ok($text)   { Write-Host "[完成] $text" -ForegroundColor Green }
 
-$python = Join-Path $root '.venv\Scripts\python.exe'
+$python = if ($PythonExe) { $PythonExe } else { Join-Path $root '.venv\Scripts\python.exe' }
 if (-not (Test-Path $python)) {
     Fail "未找到虚拟环境：$python`n请先创建环境并安装依赖（见 README 的开发说明）。"
 }
 
 Step '1/7 检查依赖'
+$python = (Resolve-Path -LiteralPath $python).Path
+& $python (Join-Path $root 'tools\release_checks.py') environment
+if ($LASTEXITCODE -ne 0) { Fail '请用 Python 3.12 新建虚拟环境，安装 -r requirements-dev.txt -c requirements.lock.txt，再用 -PythonExe 指定它的解释器。' }
+& $python -m pip check
+if ($LASTEXITCODE -ne 0) { Fail '打包依赖不一致' }
 & $python -c "import fastapi, uvicorn, httpx, bs4, lxml, trafilatura, ddgs, webview, PyInstaller; print('依赖检查通过')"
 if ($LASTEXITCODE -ne 0) { Fail '依赖不完整，请执行 tools\pip_runner.py install -r requirements-dev.txt' }
 
@@ -147,7 +153,10 @@ if ($stray) {
 }
 
 $size = [math]::Round((Get-Item $exe).Length / 1MB, 1)
-$hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+& $python (Join-Path $root 'tools\release_checks.py') manifest $stagedDist
+if ($LASTEXITCODE -ne 0) { Fail '未能生成本批次双产物 SHA256SUMS.txt' }
+& $python (Join-Path $root 'tools\release_checks.py') check $stagedDist
+if ($LASTEXITCODE -ne 0) { Fail '本批次校验清单或压缩包检查失败' }
 $dirSize = [math]::Round(((Get-ChildItem -LiteralPath (Join-Path $stagedDist 'NTE-RAG') -Recurse -File |
             Measure-Object -Property Length -Sum).Sum / 1MB), 1)
 # 压缩包大小要单独取：以前这里把「解压后的目录体积」当成了压缩包体积，
@@ -173,14 +182,14 @@ $exe = Join-Path $batchOut 'NTE-RAG.exe'
 $dirExe = Join-Path $batchOut 'NTE-RAG\NTE-RAG.exe'
 $zip = Join-Path $batchOut 'NTE-RAG-onedir.zip'
 Write-Host ''
-Write-Host '单文件版（推荐分发）' -ForegroundColor Green
+Write-Host '单文件版' -ForegroundColor Green
 Write-Host "  产物   : $exe"
 Write-Host "  体积   : $size MB"
-Write-Host "  SHA256 : $hash"
-Write-Host '便携目录版（兼容性更好，无需自解包）' -ForegroundColor Green
+Write-Host '便携目录版（推荐下载）' -ForegroundColor Green
 Write-Host "  产物   : $dirExe（同目录 _internal\\ 必须一起拷贝）"
 Write-Host "  解压体积: $dirSize MB"
 Write-Host "  压缩包 : $zip（$zipSize MB）"
 Write-Host "版本     : $version"
+Write-Host "校验清单 : $(Join-Path $batchOut 'SHA256SUMS.txt')"
 Write-Host ''
 Write-Host '提示：两种形态都无需安装依赖。若希望数据跟随程序（便携模式），在 exe 同目录建一个空的 portable.flag 文件。' -ForegroundColor DarkGray

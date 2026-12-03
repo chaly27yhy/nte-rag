@@ -621,12 +621,13 @@ def test_ui() -> None:
           and "jumpBack" in js and "wizardShowStep(n)" in js
           and "$('wizard-back').classList.toggle('hidden', WIZARD_STEP === 1)" in js)
     check("向导会回显已有模型/Key 状态（重开时在原值上改，而不是从空白开始）",
-          "llm.key.preview" in js and "modelInput.value = llm.model" in js)
+          "llm.key.preview" in js and "$('wizard-model').value = same ? llm.model" in js)
     # 弹窗标题是 h3：只写 .modal-card h2 时 h3 会吃浏览器默认 margin，标题与副标题间距忽大忽小
     check("弹窗内 h2/h3 标题间距被显式接管（不会出现默认 margin 造成的怪间隙）",
           ".modal-card h2, .modal-card h3" in css and ".wizard-pane { min-height" in css)
     check("换服务商时会提示重新粘贴 Key（避免用上家的 Key 反复鉴权失败）",
-          "你更换了服务商" in js and "savedPreset !== $('wizard-provider').value" in js)
+          "你更换了服务商" in js and "const same = llm.preset === preset.id" in js
+          and "$('wizard-key-note').textContent = !same" in js)
 
     # 错误与空态：白屏和英文报错都算缺陷
     check("报错文案能区分（没配 Key / 鉴权失败 / 限流 / 超时 / 网络）",
@@ -663,7 +664,7 @@ def test_ui() -> None:
     check("关于页写明非官方性质与免责声明（含「以官方为准」「不含官方素材」「不上传壁纸」）",
           'class="card disclaimer"' in html and "非官方" in html
           and "以游戏内与官方公告为准" in html and "不包含任何官方美术素材" in html
-          and "不会上传" in html)
+          and "壁纸功能只读取你自己电脑上的图片，不会上传" in html)
 
     # 关于页只讲用户关心的事：开发者/打包流程的内容不该出现在用户界面里
     about = html.split('id="panel-about"', 1)[-1].split("<!-- ============ 首次使用向导", 1)[0]
@@ -671,7 +672,8 @@ def test_ui() -> None:
     check("关于页不出现面向开发者/打包流程的内容", not dev_terms,
           ("残留 " + str(dev_terms)) if dev_terms else "无开发者向文案")
     check("关于页讲清楚 Key 的存放与去向（本机加密 / 只发给你选的服务商 / 不收集数据）",
-          "Windows 自带的加密接口" in about and "只会发给你自己选的服务商" in about
+          "Windows 自带的加密接口" in about and "Key 用于所选服务的鉴权" in about
+          and "请求从本机直接发往对应服务" in about
           and "没有统计与上报" in about)
 
     # 推荐问题不能写死：写死就会在版本更新后给用户推荐过期问题
@@ -2932,8 +2934,9 @@ def test_packaging_scripts() -> None:
         and verify_text.count("Test-Path $workspace") >= 2,
     )
     check(
-        "残留目录删不掉时直接报错退出，不带着脏工作区继续验证",
-        "请先结束残留的 NTE-RAG 进程" in verify_text and "exit 2" in verify_text,
+        "每次成品验证分配独立工作区，目录冲突时终止",
+        "nte-verify-exe-" in verify_text and "[guid]::NewGuid()" in verify_text
+        and 'throw "临时验证目录已存在' in verify_text,
     )
 
 
@@ -3285,6 +3288,27 @@ def secret_scan_clean(path: Path) -> bool:
     return not scan_mod.scan_text_file(path, {})
 
 
+def _project_text_files(root):
+    """优先按 Git 的忽略规则选文件，也支持没有 .git 的源码导出目录。"""
+    import subprocess
+
+    if (root / ".git").exists() and shutil.which("git"):
+        listed = subprocess.run(
+            ["git", "ls-files", "-co", "--exclude-standard", "-z"],
+            cwd=root, capture_output=True,
+        )
+        if listed.returncode == 0:
+            for filename in listed.stdout.decode("utf-8").split("\0"):
+                if filename:
+                    yield root / filename
+            return
+    excluded = {"dist", "build", "venv", "piptmp", "__pycache__", "node_modules", "data"}
+    for directory, subdirs, files in os.walk(root):
+        subdirs[:] = [p for p in subdirs if p not in excluded and (not p.startswith(".") or p == ".github")]
+        for filename in files:
+            yield Path(directory, filename)
+
+
 def test_renames() -> None:
     """【24】改名回归：外部可见的标识必须跟着项目名走，内部标识不许留旧名（2026-09-23 补）。
 
@@ -3366,17 +3390,16 @@ def test_renames() -> None:
     }
     pattern = re.compile(r"YIHUAN_[A-Za-z_]*|run_yihuan|x-yihuan-token|yihuan_token|yihuan_kb_export|yihuan_(?:scheduler|update|uvicorn)")
     leftovers: list[str] = []
-    for suffix in ("*.py", "*.ps1", "*.spec", "*.md", "*.example", "*.txt"):
-        for path in root.rglob(suffix):
-            rel = path.relative_to(root).as_posix()
-            if any(part in rel for part in (".venv/", "dist/", "build/", ".shots/", ".archive/", "piptmp/", "__pycache__/", "seed/", "eval/")):
-                continue
-            if rel in _RENAME_HISTORY_FILES:
-                continue  # 本文件要写出这些字符串
-            text = path.read_text(encoding="utf-8", errors="replace")
-            for match in pattern.finditer(text):
-                line = text[: match.start()].count("\n") + 1
-                leftovers.append(f"{rel}:{line}: {match.group(0)}")
+    for path in _project_text_files(root):
+        if path.suffix not in {".py", ".ps1", ".spec", ".md", ".example", ".txt"} or not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        if rel in _RENAME_HISTORY_FILES or rel.startswith(("seed/", "eval/")):
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for match in pattern.finditer(text):
+            line = text[: match.start()].count("\n") + 1
+            leftovers.append(f"{rel}:{line}: {match.group(0)}")
     check("全仓库没有再出现旧名（含注释与文档）", not leftovers, "; ".join(leftovers[:6]))
 
 
@@ -3461,24 +3484,48 @@ def test_release_assets() -> None:
         "*.ps1   text eol=lf" in attrs_text and "*.png   binary" in attrs_text and "* text=auto eol=lf" in attrs_text,
     )
 
-    # README 里记的 1.0.0 实测哈希必须与 dist 里的产物一致。
-    # 这条是给「改完代码忘了重打包、哈希却停在旧值」准备的：每次重建后 Build 会自动刷新
-    # 那两行，所以只要 dist 还在，这里就能发现文档与产物脱节（PyInstaller 不是可复现构建，
-    # 重打包必然换哈希，人为记错比忘记更难）。
-    exe_path = root / "dist" / "NTE-RAG.exe"
-    zip_path = root / "dist" / "NTE-RAG-onedir.zip"
-    if exe_path.is_file() and zip_path.is_file():
-        import hashlib as _hashlib
+    from tools.release_checks import ASSETS, MANIFEST, check_batch, manifest_text
+    from tempfile import TemporaryDirectory
+    import zipfile
 
-        readme = (root / "README.md").read_text(encoding="utf-8")
-        for label, path in (("NTE-RAG.exe", exe_path), ("NTE-RAG-onedir.zip", zip_path)):
-            digest = _hashlib.sha256(path.read_bytes()).hexdigest().upper()
-            check(f"README 里的 {label} SHA256 与 dist 实际产物一致", digest in readme, f"{label}={digest[:16]}…")
-        import zipfile as _zipfile
+    with TemporaryDirectory() as scratch:
+        sample = Path(scratch)
+        exe, portable = (sample / name for name in ASSETS)
+        exe.write_bytes(b"sample exe")
+        with zipfile.ZipFile(portable, "w") as archive:
+            for name in ("NTE-RAG.exe", "LICENSE", "DATA_LICENSE.md", "THIRD_PARTY_NOTICES.md", "_internal/example"):
+                archive.writestr(f"NTE-RAG/{name}", name)
+        manifest = sample / MANIFEST
+        manifest.write_text(manifest_text(sample), encoding="ascii")
+        check_batch(sample)
+        exe.write_bytes(b"changed exe")
+        try:
+            check_batch(sample)
+        except ValueError:
+            check("校验清单能发现被替换的单文件附件", True)
+        else:
+            check("校验清单能发现被替换的单文件附件", False)
+        with zipfile.ZipFile(portable, "a") as archive:
+            archive.writestr("loose.txt", "sample")
+        manifest.write_text(manifest_text(sample), encoding="ascii")
+        try:
+            check_batch(sample)
+        except ValueError:
+            check("校验值一致但顶层目录错误的 ZIP 被拒绝", True)
+        else:
+            check("校验值一致但顶层目录错误的 ZIP 被拒绝", False)
 
-        with _zipfile.ZipFile(zip_path) as archive:
-            tops = {name.split("/")[0] for name in archive.namelist()}
-        check("压缩包顶层只有 NTE-RAG\\（解压不会平铺 2610 个文件）", tops == {"NTE-RAG"}, str(sorted(tops)))
+    batches = sorted((root / "dist").glob("windows-build-*"), key=lambda p: p.stat().st_ctime_ns)
+    if batches:
+        batch = batches[-1]
+        try:
+            check_batch(batch)
+        except (ValueError, OSError, zipfile.BadZipFile) as exc:
+            check("本批发行附件、校验清单和便携 ZIP 内容一致", False, f"{batch.name}: {exc}")
+        else:
+            check("本批发行附件、校验清单和便携 ZIP 内容一致", True, batch.name)
+    else:
+        skip("本批发行附件、校验清单和便携 ZIP 内容一致", "当前检出未构建 Windows 批次")
 
 
 def test_audit_fixes_2026_09_23() -> None:
@@ -5522,6 +5569,7 @@ def test_update_scheduling() -> None:
         config = Config(path=directory / "config.json")
         config.set("answer", "auto_web", True, autosave=False)
         config.set("auto_update", "topics", ["主题甲", "主题乙", "主题丙"], autosave=False)
+        config.set("auto_update", "enabled", True, autosave=False)
         path = directory / "kb.db"
         with closing(sqlite3.connect(path)) as old:
             old.executescript("""

@@ -570,8 +570,12 @@ class KnowledgeBase:
     def list_documents(
         self, limit: int = 50, offset: int = 0, keyword: str = "", source_type: str = ""
     ) -> List[Dict[str, Any]]:
-        sql = ["""SELECT d.*, (SELECT COUNT(1) FROM chunks c WHERE c.doc_id=d.id) AS chunk_count
-                  FROM usable_documents d WHERE 1=1"""]
+        return self.documents_page(limit, offset, keyword, source_type)["items"]
+
+    def documents_page(
+        self, limit: int = 50, offset: int = 0, keyword: str = "", source_type: str = ""
+    ) -> Dict[str, Any]:
+        sql = ["FROM usable_documents d WHERE 1=1"]
         params: List[Any] = []
         if keyword:
             sql.append("AND (d.title LIKE ? OR d.url LIKE ?)")
@@ -579,11 +583,28 @@ class KnowledgeBase:
         if source_type:
             sql.append("AND d.source_type=?")
             params.append(source_type)
-        sql.append("ORDER BY d.updated_at DESC LIMIT ? OFFSET ?")
-        params.extend([int(limit), int(offset)])
+        fields = "d.*, (SELECT COUNT(1) FROM chunks c WHERE c.doc_id=d.id) AS chunk_count"
+        return self._read_page(fields, " ".join(sql), params, limit, offset)
+
+    def _read_page(
+        self, fields: str, source: str, params: List[Any], limit: int, offset: int
+    ) -> Dict[str, Any]:
+        # 同一读取快照里的条数和页面相符，即使另一个程序实例正在更新知识库。
+        limit, offset = int(limit), max(0, int(offset))
         with self._lock:
-            rows = self._conn.execute(" ".join(sql), params).fetchall()
-        return [dict(r) for r in rows]
+            self._conn.execute("SAVEPOINT read_page")
+            try:
+                rows = self._conn.execute(
+                    f"SELECT {fields} {source} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
+                    [*params, limit, offset],
+                ).fetchall()
+                if len(rows) < limit and (rows or offset == 0):
+                    total = offset + len(rows)
+                else:
+                    total = self._conn.execute(f"SELECT COUNT(*) {source}", params).fetchone()[0]
+            finally:
+                self._conn.execute("RELEASE read_page")
+        return {"items": [dict(row) for row in rows], "total": total}
 
     def delete_document(self, doc_id: int) -> None:
         with self._lock:
@@ -862,7 +883,12 @@ class KnowledgeBase:
     def list_facts(
         self, limit: int = 50, offset: int = 0, keyword: str = "", status: str = "", topic: str = ""
     ) -> List[Dict[str, Any]]:
-        sql = ["SELECT * FROM usable_facts WHERE 1=1"]
+        return self.facts_page(limit, offset, keyword, status, topic)["items"]
+
+    def facts_page(
+        self, limit: int = 50, offset: int = 0, keyword: str = "", status: str = "", topic: str = ""
+    ) -> Dict[str, Any]:
+        sql = ["FROM usable_facts WHERE 1=1"]
         params: List[Any] = []
         if topic:
             sql.append("AND topic=?")
@@ -873,11 +899,7 @@ class KnowledgeBase:
         if status:
             sql.append("AND status=?")
             params.append(status)
-        sql.append("ORDER BY updated_at DESC LIMIT ? OFFSET ?")
-        params.extend([int(limit), int(offset)])
-        with self._lock:
-            rows = self._conn.execute(" ".join(sql), params).fetchall()
-        return [dict(r) for r in rows]
+        return self._read_page("*", " ".join(sql), params, limit, offset)
 
     def sample_facts(
         self, limit: int = 60, min_title: int = 4, max_title: int = 30, status: str = "active"

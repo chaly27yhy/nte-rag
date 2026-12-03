@@ -92,7 +92,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     # ---- 自动联网更新 ----
     "auto_update": {
-        "enabled": True,
+        "enabled": False,            # 新安装先体验内置资料，玩家可在自动更新页开启
         "on_startup": True,
         "interval_hours": 24,
         "max_pages_per_run": 25,
@@ -114,7 +114,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     # ---- 回答策略 ----
     "answer": {
-        "auto_web": True,              # 本地证据不足时自动联网
+        "auto_web": False,              # 本地证据不足时自动联网
         "web_trigger_score": 0.35,     # 低于该相关性则触发联网
         "max_web_pages": 4,
         "min_web_pages": 1,
