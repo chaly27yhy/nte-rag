@@ -2,7 +2,7 @@
 
 在 Windows 上用中文查《异环》（Neverness to Everness，NTE）的角色资料、弧盘效果和国服公告。助手先检索本机的中文知识库，再由你选择的云端或本地模型根据资料整理答案。跳过模型配置也能直接查看资料和出处。
 
-**[下载 Windows 便携版（ZIP）](https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip)** · [发行说明与单文件版](https://github.com/chaly27yhy/nte-rag/releases/latest) · [English](README.en.md)
+**[下载 Windows 便携版（ZIP）](https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip)** · [发行说明与单文件版](https://github.com/chaly27yhy/nte-rag/releases/latest) · [项目主页](https://chaly27yhy.github.io/nte-rag/) · [English](README.en.md)
 
 适用于 Windows 10 / 11，无需另装 Python。完整解压后得到 `NTE-RAG\` 文件夹，保留其中的 `_internal`，双击同一文件夹里的 `NTE-RAG.exe` 即可运行。
 

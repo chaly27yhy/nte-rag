@@ -2,7 +2,7 @@
 
 Ask about characters, equipment (弧盘) and mainland China server announcements in *Neverness to Everness* (《异环》). This unofficial Windows app searches its local Chinese knowledge base first. Connect a cloud API or a model running on your computer to generate an answer from the retrieved material. You can also skip model setup and read the matching entries and their sources.
 
-**[Download the portable Windows ZIP](https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip)** · [Release notes and single-file EXE](https://github.com/chaly27yhy/nte-rag/releases/latest) · [中文主文档](README.md)
+**[Download the portable Windows ZIP](https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip)** · [Release notes and single-file EXE](https://github.com/chaly27yhy/nte-rag/releases/latest) · [Project homepage (Chinese)](https://chaly27yhy.github.io/nte-rag/) · [中文主文档](README.md)
 
 ## Quick start
 

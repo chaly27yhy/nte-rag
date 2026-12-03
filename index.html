@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a1119">
+  <title>异环 RAG 知识助手 · Neverness to Everness 中文资料查询与 Windows 下载</title>
+  <meta name="description" content="在 Windows 上用中文查询《异环》的角色、弧盘和国服公告。下载免安装的便携版，可离线检索内置资料，也可接入自己的模型整理回答，再打开引用来源核对。">
+  <link rel="canonical" href="https://chaly27yhy.github.io/nte-rag/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:title" content="异环 RAG 知识助手">
+  <meta property="og:description" content="查询角色、弧盘和国服公告，从答案回到资料出处。Windows 便携版与真实界面预览。">
+  <meta property="og:url" content="https://chaly27yhy.github.io/nte-rag/">
+  <meta property="og:image" content="https://chaly27yhy.github.io/nte-rag/site/city-cover.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="675">
+  <meta property="og:image:alt" content="蓝绿色光环与高架轨道环绕的原创城市模型插画">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="./assets/icon.ico" sizes="any">
+  <link rel="stylesheet" href="./site/home.css">
+  <script src="./site/home.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip-link" href="#正文">跳到正文</a>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3.5v11m-4.3-4.3L12 14.6l4.3-4.4M4.5 16v4h15v-4"/></symbol>
+    <symbol id="code" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3.2-14-2 16"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 5.5C8.8 3.8 5.5 3.7 2.5 4.5v14c3-.8 6.3-.7 9.5 1 3.2-1.7 6.5-1.8 9.5-1v-14c-3-.8-6.3-.7-9.5 1Zm0 0v14"/></symbol>
+    <symbol id="source-link" viewBox="0 0 24 24"><path d="m9 15 6-6m-5.5-1 2.2-2.2a4.8 4.8 0 0 1 6.8 6.8L16.3 15M14.5 16l-2.2 2.2a4.8 4.8 0 0 1-6.8-6.8L7.7 9"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+    <symbol id="menu" viewBox="0 0 24 24"><path d="M3 7h18M3 12h18M3 17h18"/></symbol>
+  </svg>
+
+  <header class="masthead">
+    <div class="wrap header-row">
+      <a class="brand" href="#top" aria-label="NTE-RAG 首页"><img src="./assets/icon.ico" width="36" height="36" alt=""><span>NTE<span class="brand-dash">-</span>RAG</span></a>
+      <nav class="main-nav" aria-label="主导航">
+        <a href="#界面预览">界面预览</a>
+        <a href="#使用说明">使用指南</a>
+        <a href="#常见问题">常见问题</a>
+      </nav>
+      <a class="repo-link" href="https://github.com/chaly27yhy/nte-rag"><svg class="icon" aria-hidden="true"><use href="#code"/></svg>GitHub</a>
+      <details class="mobile-menu">
+        <summary><svg class="icon" aria-hidden="true"><use href="#menu"/></svg>导航</summary>
+        <nav aria-label="手机导航"><a href="#界面预览">界面预览</a><a href="#使用说明">使用指南</a><a href="#常见问题">常见问题</a><a href="https://github.com/chaly27yhy/nte-rag">GitHub 仓库</a></nav>
+      </details>
+    </div>
+  </header>
+
+  <main id="正文">
+    <section class="hero" aria-labelledby="异环-rag-知识助手">
+      <div class="wrap hero-inner">
+        <picture class="hero-art">
+          <source media="(max-width: 43.75rem)" type="image/webp" srcset="./site/city-small.webp">
+          <source type="image/webp" srcset="./site/city-small.webp 800w, ./site/city.webp 1536w" sizes="(max-width: 700px) 100vw, (max-width: 1600px) 87vw, 1340px">
+          <img src="./site/city-cover.jpg" alt="" width="1536" height="864" fetchpriority="high">
+        </picture>
+        <div class="hero-copy">
+          <p class="game-name" lang="en">Neverness to Everness</p>
+          <h1 id="异环-rag-知识助手">异环 <span lang="en">RAG</span><br>知识助手</h1>
+          <p class="hero-lead">用中文查角色、弧盘和国服公告。先查本地资料，再用你选择的模型整理答案，点开出处就能核对。</p>
+          <div class="hero-actions">
+            <a class="button primary" href="https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>下载 Windows 便携版</a>
+            <a class="button secondary" href="https://github.com/chaly27yhy/nte-rag/releases/latest">发行说明与单文件版</a>
+          </div>
+          <p class="requirements">Windows 10 / 11 <span aria-hidden="true">·</span> ZIP 解压即用 <span aria-hidden="true">·</span> 非官方玩家工具</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="release-strip" id="数据来源" aria-label="v1.1.1 发行包资料">
+      <div class="wrap strip-inner">
+        <div class="strip-title"><svg class="icon" aria-hidden="true"><use href="#book"/></svg><div><span class="version">v1.1.1</span><strong>发行包内置资料</strong></div></div>
+        <dl class="release-counts"><div><dt>篇收录资料</dt><dd>37</dd></div><div><dt>条结构化事实</dt><dd>266</dd></div></dl>
+        <a class="text-link inventory" href="https://github.com/chaly27yhy/nte-rag/blob/v1.1.1/DATA_LICENSE.md">查看资料来源</a>
+      </div>
+    </section>
+
+    <section class="tour page-section" id="界面预览" aria-labelledby="tour-title">
+      <div class="wrap">
+        <div class="section-top">
+          <h2 id="tour-title">界面预览</h2>
+          <div class="view-list" aria-label="选择预览界面">
+            <a id="tab-chat" href="#问答预览" data-view="问答预览">问答</a>
+            <a id="tab-library" href="#知识库预览" data-view="知识库预览">知识库</a>
+            <a id="tab-update" href="#更新预览" data-view="更新预览">自动更新</a>
+          </div>
+        </div>
+        <article class="tour-panel" id="问答预览" aria-labelledby="tab-chat">
+          <div class="panel-copy">
+            <p class="panel-label">本地问答示例</p>
+            <h3>薄荷的生日是哪天？</h3>
+            <p class="sample-answer">6 月 1 日</p>
+            <p>这是内置角色图鉴的第一条检索结果。跳过模型配置、关闭联网补查，也能读到这条资料和它的出处。</p>
+            <a class="source" href="https://m.wywyx.com/wiki/578643.html"><svg class="icon" aria-hidden="true"><use href="#source-link"/></svg>玩一玩 · 薄荷角色图鉴</a>
+          </div>
+          <figure class="screen">
+            <a href="./docs/screenshots/02-chat-dark.png" aria-label="打开问答界面原图"><img src="./docs/screenshots/02-chat-dark.png" width="1040" height="590" alt="问答界面显示薄荷生日为 6 月 1 日，并列出角色图鉴网址。" loading="lazy"></a>
+            <figcaption>v1.1.1 · 问答界面<a href="./docs/screenshots/02-chat-dark.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
+          </figure>
+        </article>
+        <article class="tour-panel" id="知识库预览" aria-labelledby="tab-library">
+          <div class="panel-copy">
+            <p class="panel-label">知识条目与原始资料</p>
+            <h3>按角色或标签查资料</h3>
+            <p>按角色名、内容或标签检索。每条记录都保留来源网址和更新时间，便于核对资料对应的版本。你也可以手动补录自己的记录。</p>
+            <a class="source" href="https://github.com/chaly27yhy/nte-rag/blob/main/docs/data_sources_cn.md"><svg class="icon" aria-hidden="true"><use href="#source-link"/></svg>查看中文数据源清单</a>
+          </div>
+          <figure class="screen">
+            <a href="./docs/screenshots/04-knowledge-base.png" aria-label="打开知识库界面原图"><img src="./docs/screenshots/04-knowledge-base.png" width="1080" height="800" alt="知识库界面列出角色条目、来源网址和按标题或标签搜索的入口。" loading="lazy"></a>
+            <figcaption>v1.1.1 · 知识库界面<a href="./docs/screenshots/04-knowledge-base.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
+          </figure>
+        </article>
+        <article class="tour-panel" id="更新预览" aria-labelledby="tab-update">
+          <div class="panel-copy">
+            <p class="panel-label">主题与更新队列</p>
+            <h3>跟踪关心的更新</h3>
+            <p>把版本公告、角色图鉴等主题加入列表，按需立即更新或启用定时更新。通过筛选的网页会保存在本地，后续查询可以复用。</p>
+            <a class="source" href="https://github.com/chaly27yhy/nte-rag#联网补查和更新资料"><svg class="icon" aria-hidden="true"><use href="#book"/></svg>阅读联网补查说明</a>
+          </div>
+          <figure class="screen">
+            <a href="./docs/screenshots/05-auto-update.png" aria-label="打开自动更新界面原图"><img src="./docs/screenshots/05-auto-update.png" width="1080" height="800" alt="自动更新界面显示更新状态、主题列表和等待处理的队列。" loading="lazy"></a>
+            <figcaption>v1.1.1 · 自动更新界面<a href="./docs/screenshots/05-auto-update.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
+          </figure>
+        </article>
+      </div>
+    </section>
+
+    <section class="guide page-section" id="使用说明" aria-labelledby="guide-title">
+      <div class="wrap">
+        <div class="section-top"><h2 id="guide-title">开始使用</h2><a class="text-link" href="https://github.com/chaly27yhy/nte-rag#使用说明">完整使用说明</a></div>
+        <ol class="guide-steps">
+          <li><h3>解压并运行</h3><p>完整解压便携 ZIP，在 <code>NTE-RAG</code> 文件夹中双击 <code>NTE-RAG.exe</code>。保留同目录的 <code>_internal</code> 文件夹。</p></li>
+          <li id="接入自己的模型"><h3>选择模型或跳过</h3><p>在向导里接入自己的云端 API 或本机模型。想先体验检索，可以选「以后再说」。</p></li>
+          <li id="联网补查和更新资料"><h3>提问并核对来源</h3><p>用中文输入问题。回答中的有效编号对应来源卡片。允许本次联网补查时，资料不足会触发搜索。</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="help page-section" id="常见问题" aria-labelledby="help-title">
+      <div class="wrap help-layout">
+        <div><h2 id="help-title">常见问题</h2><a class="text-link help-link" href="https://github.com/chaly27yhy/nte-rag/blob/main/docs/troubleshooting.md">更多使用排障</a></div>
+        <div class="questions">
+          <details id="安全与隐私"><summary>可以完全离线使用吗？</summary><p>可以。使用本机模型或跳过模型配置，关闭「默认允许联网补查」，确认本次提问的联网开关已关闭，并在「自动更新」关闭定时更新。选择云端模型时，问题、相关上下文和选中的资料会发送给该模型服务。</p></details>
+          <details><summary>怎样区分回答引用和候选资料？</summary><p>回答中的有效编号对应下方来源卡片。模型没有给出有效编号时，程序会把检索到的资料单独列为候选。活动时间和数值可点开对应版本的官方公告核对。</p></details>
+          <details id="发布产物与哈希校验"><summary>便携 ZIP 和单文件版怎么选？</summary><p>推荐便携 ZIP，解压后启动更直接。单文件 EXE 启动时会在 Windows 临时目录解包。需要核对文件时，请使用同一版本发布页提供的 <code>SHA256SUMS.txt</code>。<a href="https://github.com/chaly27yhy/nte-rag/releases/latest">打开发行页</a></p></details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer" id="关于本项目">
+    <div class="wrap footer-row">
+      <div><a class="brand footer-brand" href="#top"><img src="./assets/icon.ico" width="29" height="29" alt=""><span>NTE-RAG</span></a><p>《异环》非官方玩家工具。站点插画为 AI 生成的原创概念图。</p></div>
+      <nav aria-label="项目相关链接"><a href="https://github.com/chaly27yhy/nte-rag#readme">项目文档</a><a href="https://github.com/chaly27yhy/nte-rag/blob/main/README.en.md" lang="en">English guide</a><a href="https://github.com/chaly27yhy/nte-rag/issues">问题反馈</a><a href="https://github.com/chaly27yhy/nte-rag/blob/main/DATA_LICENSE.md">资料授权</a></nav>
+    </div>
+  </footer>
+</body>
+</html>
