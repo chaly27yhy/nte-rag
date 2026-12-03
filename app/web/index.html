@@ -6,8 +6,7 @@
 <meta name="color-scheme" content="dark light" />
 <meta name="theme-color" content="#0d1017" />
 <meta name="description" content="在本机查询《异环》资料、核对出处，也可按需连接模型和开启联网补查。" />
-<!-- 站点图标：内联 SVG（纯代码生成，不引入任何图片素材，离线可用） -->
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232b6df6'/%3E%3Cstop offset='1' stop-color='%237ee0c0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='%2308111f'/%3E%3Ccircle cx='32' cy='32' r='14' fill='none' stroke='url(%23g)' stroke-width='4.5' stroke-dasharray='58 14' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='5' fill='url(%23g)'/%3E%3C/svg%3E" />
+<link rel="icon" href="/icon.png" type="image/png" />
 <title>异环 RAG 知识助手</title>
 <link rel="stylesheet" href="/style.css" />
 </head>
@@ -58,20 +57,7 @@
 <div id="app">
   <header class="topbar">
     <div class="brand">
-      <span class="logo" aria-hidden="true">
-        <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
-          <defs>
-            <linearGradient id="brand-g" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stop-color="#2b6df6" />
-              <stop offset="1" stop-color="#7ee0c0" />
-            </linearGradient>
-          </defs>
-          <circle cx="32" cy="32" r="15" fill="none" stroke="url(#brand-g)" stroke-width="4.5"
-                  stroke-dasharray="62 14" stroke-linecap="round" />
-          <circle cx="32" cy="32" r="5.4" fill="url(#brand-g)" />
-          <circle cx="47.5" cy="15.5" r="3.2" fill="url(#brand-g)" />
-        </svg>
-      </span>
+      <img class="logo" src="/icon.png" width="38" height="38" alt="" />
       <div>
         <div class="title">异环 RAG 知识助手</div>
         <div class="subtitle" id="version-line">本地知识库</div>
@@ -348,7 +334,7 @@
       <div class="card">
         <div class="card-head"><h3>界面与外观</h3></div>
         <p class="muted small">
-          主题立即生效并记住选择。壁纸只读取你自己电脑上的图片——程序不分发、不上传任何图片素材。
+          主题立即生效并记住选择。壁纸只读取你自己电脑上的图片——壁纸仅在本机显示。
         </p>
         <div class="row nowrap">
           <span class="muted small">主题</span>
@@ -480,7 +466,7 @@
         <ul class="bullets">
           <li>所有游戏内容（版本、数值、活动时间等）<b>以游戏内与官方公告为准</b>；本工具的资料可能过时或存在错漏。</li>
           <li>回答由本地知识库检索 + 你配置的模型生成，<b>可能出错</b>，重要信息请点开来源链接自行核对。</li>
-          <li>程序内不包含任何官方美术素材（立绘、LOGO、视频等）；界面图形全部由代码生成，站点图标同样为代码绘制。</li>
+          <li>程序内不包含任何官方美术素材（立绘、LOGO、视频等）；应用图标采用为本项目生成的书页与环轨图案。</li>
           <li>壁纸功能只读取你自己电脑上的图片，不会上传，也不会随程序分发。</li>
           <li>不提供游戏本体、下载、破解、代充或账号相关功能，也不收集任何个人信息。</li>
         </ul>

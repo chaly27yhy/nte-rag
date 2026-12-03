@@ -504,6 +504,7 @@ def run_selftest(port: int) -> int:
             index = httpx.get(f"{base}/", timeout=5)
             js = httpx.get(f"{base}/app.js", timeout=5)
             css = httpx.get(f"{base}/style.css", timeout=5)
+            icon = httpx.get(f"{base}/icon.png", timeout=5)
             config = authed.get(f"{base}/api/config", timeout=10).json()
 
             cookie_client = httpx.Client(timeout=10)
@@ -527,7 +528,8 @@ def run_selftest(port: int) -> int:
             )
 
             checks.append(("health", bool(health.get("ok"))))
-            checks.append(("static_assets", index.status_code == 200 and js.status_code == 200 and css.status_code == 200))
+            checks.append(("static_assets", all(r.status_code == 200 for r in (index, js, css, icon))
+                           and icon.content.startswith(b"\x89PNG\r\n\x1a\n")))
             checks.append(("cookie_issued", TOKEN_COOKIE in index.cookies))
             if AUTH_DISABLED:
                 checks.append(("auth_enforced", True))

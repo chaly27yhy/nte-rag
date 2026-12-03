@@ -454,6 +454,7 @@ v1.0.0 的历史验证记录（2026-09-24）：
 - [ ] **发布 Windows 新版时**，对照 `CHANGELOG.md`、本次 Release 的说明和实际附件。两份 README 和网页的主下载按钮都应能从 `releases/latest/download/NTE-RAG-onedir.zip` 取到便携包。附件改名时同步改链接，并核对单文件版入口和 `SHA256SUMS.txt` 中的文件名。
 - [ ] **内置资料有变化时**，以同一发行包的种子文件核对资料篇数和结构化事实条数。便携版构建时生成的文件是 `build/release-seed/onedir/seed_kb.json`。同步两份 README、网页资料栏和资料授权说明里的数字与版本，把网页的「查看资料来源」链接指向对应标签下的说明。[资料授权说明](../DATA_LICENSE.md)
 - [ ] **界面或操作步骤有变化时**，用对应发行版走一遍受影响的流程，例如跳过模型配置后提问、打开资料出处或关闭联网补查。用 `tools/make_readme_shots.py` 更新相应截图，同时核对两份 README、网页预览和常见问题。沿用旧截图时，图注保留实际拍摄的版本。[共用截图目录](screenshots/)
+- [ ] **应用图标有变化时**，更新 [PNG 源图](../app/web/icon.png)，运行 `python tools/make_icon.py` 并提交生成的 [Windows 图标](../assets/icon.ico)。核对单文件版、便携版、浏览器页签和项目主页的图标，在 16 和 32 像素下检查是否清晰。
 - [ ] **主页改动上线后**，在桌面和手机宽度各打开一次公开网址，实际点开下载、界面预览和资料出处。若更换首屏插画，一并检查 `site/` 中的桌面图、手机图和分享封面。[公开项目主页](https://chaly27yhy.github.io/nte-rag/)
 
 ---
@@ -481,7 +482,7 @@ nte-rag/
 │  ├─ server/api.py        # FastAPI 接口（含一次性令牌鉴权）
 │  └─ web/                 # 原生前端（index.html / style.css / app.js）
 ├─ seed/seed_kb.json       # 随程序分发的种子知识库
-├─ assets/icon.ico         # 应用图标（由 tools/make_icon.py 生成）
+├─ assets/icon.ico         # 应用图标（由 tools/make_icon.py 从 app/web/icon.png 生成）
 ├─ tools/                  # 开发与构建工具（不进入 exe）
 ├─ docs/                   # 架构速查、开发日志、数据源调研与判例档案
 │  └─ screenshots/         # README 用界面截图（由 tools/make_readme_shots.py 实跑生成）

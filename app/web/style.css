@@ -65,7 +65,6 @@
   --grid-line: rgba(255, 255, 255, .028);
   --glow-a: rgba(110, 168, 254, .17);
   --glow-b: rgba(126, 224, 192, .13);
-  --logo-bg: #08111f;
   --seg-bg: #10151d;
 
   /* 间距 / 圆角 / 动效 */
@@ -138,7 +137,6 @@ html[data-theme="light"] {
   --grid-line: rgba(24, 39, 75, .035);
   --glow-a: rgba(43, 109, 246, .10);
   --glow-b: rgba(15, 139, 116, .10);
-  --logo-bg: #ffffff;
   --seg-bg: #e9edf5;
 }
 
@@ -231,13 +229,7 @@ body.wp-fit-cover .wp-fill { display: none; }
   .topbar { background: var(--bg-elev-1); }
 }
 .brand { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
-.logo {
-  width: 38px; height: 38px; border-radius: var(--radius-lg); flex: 0 0 auto;
-  display: grid; place-items: center; background: var(--logo-bg);
-  border: 1px solid var(--border);
-  box-shadow: 0 0 0 1px rgba(110, 168, 254, .10), 0 6px 16px rgba(8, 17, 31, .35);
-}
-.logo svg { width: 26px; height: 26px; display: block; }
+.logo { width: 38px; height: 38px; display: block; flex: none; }
 .title { font-size: 15px; font-weight: 600; }
 .subtitle { font-size: 12px; color: var(--text-dim); }
 .topbar-actions { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
