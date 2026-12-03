@@ -70,12 +70,14 @@ python tools\pip_runner.py install --target .venv\Lib\site-packages -r requireme
 > 受限环境里 `tempfile.mkdtemp()` 创建的目录（内部以 `0o700` 创建）会拒绝后续写入，
 > pip 解包 wheel 会报 `[Errno 13] Permission denied`，所以要 `tools\pip_runner.py`：
 > 它只是把 `mkdtemp` 换成默认权限实现，不影响产物。
-> 旧式 `setup.py` 包（如 pywebview 的唯一依赖 `proxy_tools`）在同一环境下也会失败，
-> 可用 `tools\fetch_pure_sdist.py` 直接解包：
+> 若环境确实不能构建 `proxy_tools` 的旧式源码包，可用下面的命令应急解包模块：
 > ```powershell
 > python tools\fetch_pure_sdist.py proxy_tools --target .venv\Lib\site-packages
-> pip install --target .venv\Lib\site-packages --no-deps pywebview bottle
 > ```
+> 单纯解包不会安装其 `.dist-info`，也不会补齐 `pywebview` 的其他依赖。此时模块能导入，
+> 但 `importlib.metadata.version("proxy_tools")` 和 `pip check` 仍会把它视为未安装的发行版。
+> 验收锁定闭包或构建发行包时，请回到能正常构建 sdist 的全新环境，用
+> `-r requirements-dev.txt -c requirements.lock.txt` 安装后再跑 `pip check`。
 
 ### 运行与调试
 

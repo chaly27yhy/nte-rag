@@ -1,0 +1,95 @@
+{
+  "note": "2026-11-25 国服官网公告的离线来源回归；使用生产种子，不内嵌资料。题目 review.status=ok 只表示对照官网后可进入回归，不表示公告摘要经逐项人工审核。日期和时间是官网安排，不是游戏实测。",
+  "items": [
+    {
+      "id": "cn1126-maintenance",
+      "question": "国服 11 月 26 日停服维护安排几点？粉爪大劫案入口何时关闭？300 环石维护补偿什么时候发、资格是什么？",
+      "time_sensitive": true,
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html": ["2026-11-26 06:00 至 11:00", "可能提前或延后", "2026-11-26 05:30 暂停", "300 环石", "06:00 前已创建角色", "游戏内邮件", "北京时间 UTC+8"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "cn1126-historical-board",
+      "question": "曳尔沐「电子人之梦」旧限定棋盘何时截止，和 11 月 26 日维护后的棋盘是同一期吗？",
+      "time_sensitive": true,
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html": ["曳尔沐", "电子人之梦", "2026-11-26 05:59 截止", "不是这个旧棋盘的延长", "北京时间 UTC+8"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "cn1126-character-boards",
+      "question": "按 11 月 26 日国服维护公告，Exe 和卡厄斯分别进哪个限定棋盘，什么时候开放到期？读数礼遇、沉雾礼遇计数互通吗？",
+      "time_sensitive": true,
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html": ["Exe 可从「离线的算式」", "卡厄斯通过返场棋盘「无归路」", "2026-11-26 维护完成后开放至 2026-12-17 05:59", "伊波恩古董店", "不同棋盘计数独立", "沉雾礼遇仅跟随「无归路」", "北京时间 UTC+8"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "cn1126-arc-banners",
+      "question": "11 月 26 日国服维护后，虚线彼方、众人追寻之物各用哪一档弧盘特刊和钥匙？研募持续到哪天？",
+      "time_sensitive": true,
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html": ["「虚线彼方」在「密钥特刊」使用三重钥匙或密钥钥匙", "「众人追寻之物」在「追猎特刊」使用三重钥匙或追猎钥匙", "2026-12-17 05:59", "活动结束后暂无获取途径", "北京时间 UTC+8"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "cn1126-outfit-discount",
+      "question": "Exe 的「不逝于雨」是永久在售还是折扣期结束就下架？公告给出的折扣价、原价和截止时间各是多少？",
+      "time_sensitive": true,
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html": ["「不逝于雨」永久在售", "原价 3280 异晶", "2026-12-17 05:59", "限时折扣价为 2680 异晶", "北京时间 UTC+8"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "cn1126-build-city",
+      "question": "国服「铺满全城」的活动从什么时候开启，何时结束？",
+      "time_sensitive": true,
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html": ["铺满全城", "2026-11-26 维护完成后开启", "2026-12-17 05:59 结束", "北京时间 UTC+8"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "cn1126-flip-cards",
+      "question": "「奇想翻翻乐」在 11 月 26 日维护后立即开启吗？国服公告给出的翻牌活动起止时间是什么？",
+      "time_sensitive": true,
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html": ["奇想翻翻乐", "2026-12-04 05:00 开启", "2026-12-17 05:59 结束", "北京时间 UTC+8"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "cn1126-funds",
+      "question": "「淘方斯记」哪天开始、哪天结束？都市闲趣的双倍方斯福利能覆盖多少都市活力？",
+      "time_sensitive": true,
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html": ["淘方斯记", "2026-11-30 05:00", "2026-12-07 04:59", "都市闲趣", "700 都市活力", "北京时间 UTC+8"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "cn1126-deferred-fix",
+      "question": "飞芒环线和寒霜环线的奖励导览进度异常，是在 11 月 26 日这次维护修好，还是安排在以后版本修？",
+      "time_sensitive": true,
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html": ["飞芒环线", "寒霜环线", "将在后续版本修复"]
+      },
+      "review": {"status": "ok"}
+    }
+  ]
+}

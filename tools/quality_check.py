@@ -2990,6 +2990,65 @@ def test_release_seed() -> None:
                   and [c["text"] for c in kb.list_chunks(doc_id)] == ["已经抓取的完整正文"])
 
 
+def test_official_announcement_seed() -> None:
+    from contextlib import closing
+    from tempfile import TemporaryDirectory
+
+    from app.core.ingest import load_seed, seed_fingerprint
+    from release_seed import write_release_seed
+
+    source = Path(__file__).resolve().parents[1] / "seed" / "seed_kb.json"
+    url = "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html"
+    with TemporaryDirectory(prefix="nte-rag-notice-") as folder:
+        work = Path(folder)
+        release = write_release_seed(source, work / "release.json")
+        payload = json.loads(release.read_text(encoding="utf-8"))
+        matches = [doc for doc in payload["documents"] if doc["url"] == url]
+        check("发行种子含唯一国服官网公告，保留日期及 AI 摘要标识",
+              len(matches) == 1 and matches[0]["source_type"] == "official"
+              and matches[0]["published_at"] == "2026-11-25"
+              and matches[0]["meta"].get("summary_origin") == "ai"
+              and matches[0]["meta"].get("timezone") == "UTC+08:00"
+              and "AI 摘要" in matches[0]["title"])
+        if len(matches) != 1:
+            return
+        doc = matches[0]
+        old = work / "before.json"
+        payload["documents"] = [entry for entry in payload["documents"] if entry["url"] != url]
+        old.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        config = Config(path=work / "config.json")
+        with closing(KnowledgeBase(work / "knowledge.db")) as kb:
+            first = load_seed(kb, config, old)
+            old_stats = kb.stats()
+            old_urls = {row["url"] for row in kb.list_documents(limit=10000)}
+            upgraded = load_seed(kb, config, release)
+            stats = kb.stats()
+            rows = kb.list_documents(keyword=url)
+            new_urls = {row["url"] for row in kb.list_documents(limit=10000)}
+            check("旧种子升级仅新增该公告，保留以往来源与事实数量，并写入新指纹",
+                  not first["failed"] and not upgraded["failed"] and new_urls == old_urls | {url}
+                  and stats["chunks"] == old_stats["chunks"] + len(doc["chunks"])
+                  and stats["facts"] == old_stats["facts"] and stats["conflicts"] == old_stats["conflicts"]
+                  and kb.get_meta("seed_fingerprint") == seed_fingerprint(release) != seed_fingerprint(old))
+            if len(rows) != 1:
+                return
+            doc_id = rows[0]["id"]
+            chunks = kb.list_chunks(doc_id)
+            repeated = load_seed(kb, config, release)
+            check("重复导入不生成重复公告或重复切片",
+                  not repeated["failed"] and repeated["facts"] == 0
+                  and len(kb.list_documents(keyword=url)) == 1
+                  and [chunk["text"] for chunk in chunks] == doc["chunks"]
+                  and kb.list_chunks(doc_id) == chunks)
+            body = ["模拟用户此前抓取的完整正文。"]
+            _, replaced = kb.upsert_document(url, "完整公告", "fetched-body", source_type="official", chunks=body)
+            preexisting = kb.get_document(doc_id)
+            reloaded = load_seed(kb, config, release)
+            check("抓取同页可替换内置 AI 摘要，重导入不会反向覆盖已抓正文",
+                  replaced and not reloaded["failed"] and kb.get_document(doc_id) == preexisting
+                  and [chunk["text"] for chunk in kb.list_chunks(doc_id)] == body)
+
+
 _SCRATCH_DIRS = (
     ".quality_check_starter",
     ".quality_check_dedupe",
@@ -4311,9 +4370,10 @@ def test_about_page_sync() -> None:
 
     # 2026-09-24：关于页要能脱离 README 单独读 —— 用户没打开过 README 时，
     # 这一页得说清「这程序能干什么」「资料规模」「代码与资料各是什么许可」。
-    check("关于页区分基础快照、后续复核与知识库里的可用资料",
-          "这个程序能做什么" in html and "2026 年 9 月基础快照和后续复核" in html
-          and "国服 1.5 公告收录至" in html
+    check("关于页区分基础快照、AI 摘要与知识库里的可用资料",
+          "这个程序能做什么" in html and "2026 年 9 月基础快照和后续补录" in html
+          and "国服 1.5 公告收录至 2026 年 11 月 25 日" in html
+          and "11 月 26 日停服维护安排为带官方链接的 AI 摘要，不是游戏实测" in html
           and "当前可用数量见「知识库」页" in html)
     check("关于页有「授权与许可」卡片（代码 MIT / 资料与依赖各自的许可文件）",
           "授权与许可" in html and "MIT" in html
@@ -5975,6 +6035,7 @@ def main() -> int:
     test_third_rulings()
     test_packaging_scripts()
     test_release_seed()
+    test_official_announcement_seed()
     test_hardening()
     test_renames()
     test_release_assets()

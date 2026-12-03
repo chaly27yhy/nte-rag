@@ -85,6 +85,8 @@ CI 读取三份既有题集中已审核、可回答且有预期来源的 82 道�
 
 真实资料题由 Codex 对照种子快照初标，`source_anchors` 记录在快照中可查到的原文片段。
 待复核题通过 `--include-pending` 运行独立来源检查。
+[国服 11 月 26 日维护公告](cn_maintenance_20261126.json)有 9 道独立回归题，使用完整内置种子，不自带资料。`review.status=ok` 表示题目已对照官网并纳入回归，不表示 AI 摘要经过逐项人工复核。
+题目的 `required_evidence_text` 可按 URL 指定文字片段：同一条最终证据必须来自该页并包含所列片段；只有同页链接、未选中具体时段或条件不算命中。
 
 ~~~powershell
 # 离线验收有可用来源的基线题，并单列依赖暂停来源的历史题
@@ -95,6 +97,9 @@ CI 读取三份既有题集中已审核、可回答且有预期来源的 82 道�
 
 # 核对待复核的真实资料题
 .venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/real_snapshot_cases.json --include-pending
+
+# 国服 11 月 26 日公告：在完整种子中核对来源及对应证据段落
+.venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/cn_maintenance_20261126.json --tag cn1126
 ~~~
 
 模型评测也默认创建全新的临时库。请在 `.env` 配置模型，或者用 `--data-dir` 指向带 `config.json`

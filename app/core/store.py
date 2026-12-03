@@ -34,6 +34,7 @@ from .chunk import simhash64
 # 4：topic_queue 记录连续重试次数与下次可处理的时间。
 SCHEMA_VERSION = 4
 FACT_EXTRACTION_META = "fact_extraction"
+_SEED_SUMMARY_KINDS = ("reviewed_summary", "official_announcement_summary")
 _ENTITY_MARKS_RE = re.compile(r"[「」『』“”\"'《》【】()（）\s]")
 
 # LIKE 兜底查询的分词上限。
@@ -493,9 +494,9 @@ class KnowledgeBase:
             else:
                 doc_id = int(row["id"])
                 if (
-                    page_meta.get("content_kind") == "reviewed_summary"
+                    page_meta.get("content_kind") in _SEED_SUMMARY_KINDS
                     and row["status"] == "active"
-                    and _document_meta(row["meta"]).get("content_kind") != "reviewed_summary"
+                    and _document_meta(row["meta"]).get("content_kind") not in _SEED_SUMMARY_KINDS
                     and self._conn.execute(
                         "SELECT 1 FROM chunks WHERE doc_id=? AND status='active' LIMIT 1", (doc_id,)
                     ).fetchone()
