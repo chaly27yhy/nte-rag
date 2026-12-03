@@ -21,7 +21,7 @@ pydantic==2.13.5
 pywebview==6.2.1
 regex==2026.11.30
 soupsieve==4.1.2
-starlette==1.7.0
+starlette==1.10.0
 trafilatura==2.2.0
 uvicorn==0.54.0
 
