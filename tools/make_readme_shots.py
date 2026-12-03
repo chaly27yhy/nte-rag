@@ -305,6 +305,11 @@ class Browser:
                     self.ws.close()
         except Exception:
             pass
+        if self.proc is not None:
+            try:
+                self.proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                pass
         if self.proc is not None and self.proc.poll() is None:
             # Edge 是「启动器 + 一堆子进程」：只 terminate 主进程会留下孤儿进程，
             # 它们继续占用 profile 目录，下一次启动就起不来（表现为 DevTools 连接被拒）。
@@ -466,7 +471,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         results.append(shot(browser, "07-about.png", out, "关于页（版本与来源可靠性说明）"))
 
     if not args.keep_profile:
-        shutil.rmtree(profile, ignore_errors=True)
+        # Windows 可能在浏览器退出后短暂持有 SQLite / 缓存文件的句柄。
+        for attempt in range(12):
+            try:
+                shutil.rmtree(profile)
+                break
+            except FileNotFoundError:
+                break
+            except PermissionError:
+                if attempt == 11:
+                    raise
+                time.sleep(0.5)
 
     total = sum(size for _, size in results)
     print(f"\n共 {len(results)} 张，合计 {total / 1024:.1f} KB，输出目录：{out}")
