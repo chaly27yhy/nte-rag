@@ -12,22 +12,21 @@
 
 ## 1. 这个项目做什么
 
-一个**单机、单用户**的本地知识助手：优先用本地知识库回答关于《异环》
-（Neverness to Everness，NTE）的问题；本地证据不足时会联网搜索并抓取，
-把新资料写回本地知识库，使**下一次相同提问可以离线回答**。
-
-不含账号体系、不上云、不监听局域网；服务只绑定 `127.0.0.1` 的随机端口。
+这个单用户 Windows 工具先检索本机的《异环》（Neverness to Everness，NTE）中文资料库。
+`RagEngine.collect_evidence()` 在本次允许联网且证据不足时尝试补查，通过筛选的资料可供后续问题复用。
+桌面服务绑定 `127.0.0.1`。选用云端模型时，生成答案所需的问题、上下文和证据会发送给所选服务。
 
 ```mermaid
 flowchart TD
     U[用户提问] --> R{本地检索<br/>SQLite FTS5 + bigram}
-    R -->|证据够用| E[组装证据链<br/>每条带来源与时间]
-    R -->|best_score &lt; 0.35| W[联网搜索 + 抓取]
+    R -->|本地证据够用或关闭补查| E[组装证据<br/>来源与时间]
+    R -->|允许补查且缺少证据| W[联网搜索 + 抓取]
     W --> C[清洗 / 去重 / 可信度打分]
     C --> K[(本地知识库<br/>documents / chunks / facts)]
-    K --> R
-    E --> A[按证据作答<br/>引用编号 + 来源类型]
-    A --> U2[答案：无依据时明确说不知道]
+    K -->|检索本地库| R
+    W -->|没有取得新资料| E
+    E --> A[模型生成答案或直接展示本地资料]
+    A --> U2[列出有效引用或候选资料]
     S[内置种子库<br/>seed/seed_kb.json] -.首次运行自动导入.-> K
     T[定时更新 / 主题队列] -.补充抓取.-> C
 ```
@@ -73,8 +72,8 @@ run.py                             ← 打包入口（先建立包上下文，�
   └─ RagEngine.retrieve()            store.search_facts() + store.search_chunks()
        │                             中文 bigram + SQLite FTS5；bm25 越负越相关
        │                             事实路径按 coverage*0.75 + confidence*0.25 排序
-       ├─ 本地够用 ──► build_evidence() ──► answer() / stream_answer() ──► 带引用作答
-       └─ 允许本次补查，且 best_score < web_trigger_score(默认 0.35)
+       ├─ 本地够用或关闭补查 ──► build_evidence() ──► 生成回答或列出资料
+       └─ 允许本次补查，且检索分数不足或组合题有未覆盖的字段
             └─ RagEngine.web_fill()   search.py 搜索 → fetch.py 抓取 → store_page() 入库
                  └─ build_evidence() 用「本地 + 新抓」的证据一起作答
 ```
@@ -84,7 +83,8 @@ run.py                             ← 打包入口（先建立包上下文，�
   资料没覆盖就明说「现有资料未提供…」，不得编造。
 - `_citation(item)` 为每条引用补上 URL、来源类型（official/wiki/community/narrative）
   与更新时间；`_offline_answer()` 是未配置模型时的「本地证据直通」模式。
-- 每个结论都带来源编号。这是项目的核心承诺，任何优化都不该削弱它。
+- `_cited_citations()` 保留回答中实际出现且能匹配证据的编号。开启引用时，若模型回答没有有效编号，
+  `answer()` 和 `stream_answer()` 将检索结果放入 `candidate_sources`，界面单列为候选资料。
 - 聊天页按已保存的 `answer.auto_web` 初始化。单次选择在发送后恢复默认值。
   本次与默认均允许补查时，低分提问才进入后续更新队列。默认关闭时暂停处理已排队的聊天缺口。
 

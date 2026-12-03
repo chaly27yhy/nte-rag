@@ -97,6 +97,15 @@ python tools\pip_runner.py install --target .venv\Lib\site-packages -r requireme
 
 > 也可以直接用 `.venv\Scripts\python.exe -m app.main <参数>`，效果相同。
 
+### 界面主题与壁纸
+
+`app/web/app.js` 的 `applyTheme()` 将深色、浅色和跟随系统三个选项写入 `ui.theme`。本机服务的端口会变，
+将主题保存在程序配置里，重启后仍能沿用。界面图标来自 `app/web/index.html` 内联的 SVG sprite。
+
+`app/web/style.css` 用两层背景显示用户选择的本机壁纸。默认 `contain` 居中保留整张图，后方用同图模糊填满留白。
+选择「铺满裁切」时，`ui.wallpaper_fit` 改为 `cover`，并隐藏模糊底层。设置页的 16∶9 预览复用同一套
+`background-size` 规则，避免高宽比和最大高度约束把竖图下半截裁掉。
+
 ### ⚠️ 窗口程序的「无控制台」陷阱
 
 打包成 `console=False` 的窗口程序后，**双击启动时 `sys.stdout` 与 `sys.stderr` 都是 `None`**。
@@ -193,15 +202,14 @@ NTE_RAG_DEV_SEARCH_API_KEY=你的博查Key
 .venv\Scripts\python.exe tools\repair_eval_notes.py --apply --in-place  # 中文批注误写到 JSON 结构外（会让文件无法解析）时迁移回 review.comment
 .venv\Scripts\python.exe tools\secret_scan.py  # 密钥扫描（发布门禁）
 .venv\Scripts\python.exe tools\make_version_info.py  # 生成 exe 用的 Windows 版本资源（--check 只校验是否与 __version__ 一致）
-# 生成 README 里的界面截图：先起一个 --headless 服务，再让无头 Edge 逐张切页/切主题截图
-# （空数据目录时加 --fresh，会多截一张首次使用向导）
-.venv\Scripts\python.exe -m app.main --headless
-.venv\Scripts\python.exe tools\make_readme_shots.py --port <上面的端口> --out docs\screenshots
+# 给发行版截图时，完整解压公开 ZIP，在新解压的 NTE-RAG 目录中启动程序。
+.\NTE-RAG.exe --headless --port 8765
+# 在仓库目录另开 PowerShell。新配置的首次使用向导会由 --fresh 一并截取并关闭。
+.venv\Scripts\python.exe tools\make_readme_shots.py --port 8765 --fresh --out docs\screenshots
 ```
 
-> `tools/make_readme_shots.py` 直接用 Edge 的 DevTools Protocol（不需要 Playwright / Selenium），
-> 只用标准库加 `websocket-client`；它每次截图后都会**回读一次 DOM** 并把页面文本打进日志，
-> 所以截图内容是可核对的，不是黑盒。
+> `tools/make_readme_shots.py` 使用 Python 标准库驱动无头 Edge，通过 DevTools Protocol 切换真实页面并截图。
+> 核对首页截图时，看顶栏版本和资料数，并确认画面中能同时读到提问、命中的第一条资料和出处。
 
 > 工具脚本都 import 了 `tools/_console.py`：Windows 控制台默认 GBK，
 > `✅`/`✓` 这类符号编码不了会让 `print` 抛异常，这个坑发生过两次。
