@@ -63,7 +63,7 @@
 
 | 依赖 | 许可证 | 说明 |
 |---|---|---|
-| [FastAPI](https://github.com/fastapi/fastapi) | MIT | 本机 HTTP 服务 |
+| [FastAPI](https://github.com/fastapi/fastapi) | MIT | 本机 HTTP 服务；依赖 [OpenTelemetry API](https://github.com/open-telemetry/opentelemetry-python)（Apache-2.0，仅 API，不含 SDK 或导出器） |
 | [uvicorn](https://github.com/encode/uvicorn) | BSD-3-Clause | ASGI 服务器 |
 | [httpx](https://github.com/encode/httpx) | BSD-3-Clause | HTTP 客户端 |
 | [BeautifulSoup4](https://www.crummy.com/software/BeautifulSoup/) | MIT | HTML 解析（依赖 soupsieve，MIT） |
@@ -72,6 +72,7 @@
 | [ddgs](https://github.com/deedy5/ddgs) | MIT | 联网检索 |
 | [pydantic](https://docs.pydantic.dev/) | MIT | 接口请求体校验（`app/server/api.py` 直接 import） |
 | [starlette](https://www.starlette.io/) | BSD-3-Clause | FastAPI 的底层 ASGI 框架（`app/server/api.py` 直接 import） |
+| [regex](https://github.com/mrabarnett/mrab-regex) | Apache-2.0 AND CNRI-Python | 文本抽取及安全版本约束；发行包内附上游 `LICENSE.txt` |
 | [pywebview](https://pywebview.flowrl.com/) | BSD-3-Clause | 原生窗口（Windows 上依赖 `pythonnet`/`clr_loader`，均 MIT，以及 `proxy_tools`，见下） |
 
 开发/打包期依赖（`requirements-dev.txt`，**不进入 exe 运行时**）：
@@ -84,9 +85,8 @@
 
 其它组件：
 
-- **`proxy_tools`**（`0.1.0`，MIT）是 pywebview 的传递依赖，随 exe 一起打包。
-  它没有发布 `.dist-info` 元数据，因此版本号取自 PyPI 上的对应发布（详见
-  `requirements.lock.txt` 文末说明）。
+- **`proxy_tools`**（`0.1.0`，MIT）是 pywebview 的传递依赖，随 exe 一起打包。PyPI 只提供源码包；
+  pip 正常安装会保留版本元数据，旧的仅解包安装没有（详见 `requirements.lock.txt` 文末说明）。
 - **Microsoft Edge WebView2 Runtime** 是 pywebview 在 Windows 上渲染窗口所依赖的
   **系统组件**，由微软按 [WebView2 再分发条款](https://developer.microsoft.com/microsoft-edge/webview2/)
   提供。本仓库**不分发**该运行时；程序启动时只做一次能力探测，

@@ -49,11 +49,13 @@ python -m venv .venv
 > 用虚拟环境解释器调用，写成 `.venv\Scripts\python.exe run.py`，不要依赖 PATH 里的 `python`。
 > 路径写全才不会串环境，Windows 上翻日志也更容易看清用的是哪一个。
 
-如果安装 `pywebview` 时卡在 `proxy_tools` 这个旧式 `setup.py` 包上，那是沙箱禁止管道通信导致的。
-按 [`docs/development.md`](docs/development.md)「安装依赖」小节的 `tools\fetch_pure_sdist.py` 兜底步骤处理即可。
+若受限环境不能构建 `pywebview` 的传递依赖 `proxy_tools`，可参考[开发手册的安装兜底](docs/development.md#安装依赖)。
+手工解包只提供可导入模块，不提供发行版元数据，不能用来替代完整锁定验证。
 
-> 精确版本清单见 [`requirements.lock.txt`](requirements.lock.txt)，记录了维护者的 Windows 构建环境，
-> 仅作参考。事实来源是 `requirements.txt` 与 `requirements-dev.txt`。
+> `requirements.txt` 和 `requirements-dev.txt` 声明范围。CI 另用 [`requirements.lock.txt`](requirements.lock.txt)
+> 作为约束验证 Windows / Python 3.12 的精确闭包。本地复现用
+> `.venv\Scripts\python.exe -m pip install -r requirements-dev.txt -c requirements.lock.txt`，再运行
+> `.venv\Scripts\python.exe -m pip check`。
 
 ### 1.4 跑起来
 

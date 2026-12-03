@@ -7,7 +7,7 @@
 > **English readers: see [README.en.md](README.en.md)** —— the English file is a summary;
 > this Chinese file is the authoritative document.
 
-> 最新公开版是 [v1.1.0](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.1.0)。本版改动见 [更新日志](CHANGELOG.md)。
+> 最新公开版是 [v1.1.1](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.1.1)。本版改动见 [更新日志](CHANGELOG.md)。
 
 一个单文件、免安装的《异环》（Neverness to Everness，英文缩写 NTE）知识库问答工具。
 核心是接入你自己选定的大模型 API：云端服务商随便挑，也可以指向本机模型服务
@@ -149,7 +149,7 @@
 2. 点「抓取选中数据源」，等它跑完（会显示进度）；
 3. 之后可以添加自己关心的主题关键词，点「立即更新」，按主题联网补充。
 
-v1.1.0 的内置资料在 2026 年 9 月快照上补充了官网公告、独立图鉴和维护者复核，国服 1.5 公告收录至 2026 年 11 月 18 日。首次运行时自动导入本地库。发行包的资料数量见 [DATA_LICENSE.md](DATA_LICENSE.md)，程序中的可用数量见「知识库」页。
+内置资料在 2026 年 9 月快照上补充了官网公告、独立图鉴和维护者复核。v1.1.1 收录了 11 月 25 日发布的国服 [11 月 26 日停服维护公告](https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html)，以 AI 摘要注明公告安排和适用时段，不代表实际开服情况。首次运行时自动导入本地库。发行包的资料数量见 [DATA_LICENSE.md](DATA_LICENSE.md)，程序中的可用数量见「知识库」页。
 
 > BWIKI 异环专区因仍在施工并发现数据错误，已暂停采集、检索和引用。其历史记录留在仓库审计档案中，Windows 发行包在构建时排除这些事实和原文。
 > 客户端实拍、社区资料及更新公告的来源见 [数据源清单](docs/data_sources_cn.md)。
@@ -267,7 +267,7 @@ v1.1.0 的内置资料在 2026 年 9 月快照上补充了官网公告、独立�
 
 ## 数据来源
 
-**v1.1.0 来源状态**。BWIKI 异环专区暂不采信。含有无法拆分的 BWIKI 合并文本的条目也暂停使用，等待独立出处复核。
+**来源状态**。BWIKI 异环专区暂不采信。含有无法拆分的 BWIKI 合并文本的条目也暂停使用，等待独立出处复核。
 下方 2026 年 9 月的数据规模、抓取能力和一致性统计保留为历史记录。新候选见[来源复查](docs/data_sources_cn.md#2026-11-19-来源复查)。
 
 内置数据源目录（`app/core/sources.py`）中的每一个地址都经过**实测验证**，
@@ -398,7 +398,7 @@ dist\windows-build-<批次>\NTE-RAG-onedir.zip
 便携 ZIP 解压后得到 `NTE-RAG\` 文件夹，其中包含 `NTE-RAG.exe`、`_internal` 与许可说明。
 
 用 PowerShell 的 `Get-FileHash -Algorithm SHA256` 计算下载文件的校验值，再与同一版本的 `SHA256SUMS.txt` 比对。
-[v1.1.0 校验文件](https://github.com/chaly27yhy/nte-rag/releases/download/v1.1.0/SHA256SUMS.txt) · [v1.0.0 历史校验值](docs/development.md#发布github-releases)
+[v1.1.1 校验文件](https://github.com/chaly27yhy/nte-rag/releases/download/v1.1.1/SHA256SUMS.txt) · [v1.1.0 校验文件](https://github.com/chaly27yhy/nte-rag/releases/download/v1.1.0/SHA256SUMS.txt) · [v1.0.0 历史校验值](docs/development.md#发布github-releases)
 
 重打包后哈希必然变化，请以当次 `build_exe.ps1` 的输出为准。Release 附件清单、打标签与上传步骤见
 [`docs/development.md`](docs/development.md)。

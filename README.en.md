@@ -28,9 +28,10 @@ intended use.
 - Portable mode: put your data next to the exe and carry the whole folder on a USB stick.
 - Repository name `nte-rag`; `yihuan`, `NTE` and `Neverness to Everness` all refer to the same game.
 
-The bundled data and the SQLite FTS5 retrieval layer are designed for Chinese queries. The
-v1.1.0 release adds reviewed entries and mainland China 1.5 announcements through November 18,
-2026. See [DATA_LICENSE.md](DATA_LICENSE.md) for the release bundle and archive counts.
+The bundled data and the SQLite FTS5 retrieval layer are designed for Chinese queries. v1.1.1 adds
+an AI-written summary of the November 26, 2026 mainland China maintenance notice, alongside the
+previously reviewed entries and 1.5 announcements. See [DATA_LICENSE.md](DATA_LICENSE.md) for the
+release bundle and archive counts.
 
 It is also **not** an official product, and it ships no game art. Every icon is drawn in code.
 
@@ -55,10 +56,9 @@ SHA-256 hashes and byte sizes of both. Take the zip if you want the more
 compatible option: some security products and locked-down corporate accounts block the single-file
 build from unpacking itself into `%TEMP%`.
 
-The latest public release is [v1.1.0](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.1.0).
-See the [changelog](CHANGELOG.md) for changes.
-The release notes list artifact sizes and SHA-256 hashes. v1.1.0 also includes
-`SHA256SUMS.txt`.
+The latest public release is [v1.1.1](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.1.1).
+See the [changelog](CHANGELOG.md) for changes. The release notes list artifact sizes and SHA-256
+hashes, also provided in `SHA256SUMS.txt`.
 
 ## Quick start — from source
 
@@ -119,6 +119,8 @@ stay the property of the sites they came from: the official site, BWIKI, Moegirl
 wiki, and two community guide sites. `DATA_LICENSE.md` lists exactly what is bundled — counts, lengths,
 per-domain breakdown — how it is used, and how to have an entry removed. An Issue template exists for
 that; removal comes first, discussion later, no legal paperwork required.
+
+The v1.1.1 seed includes a linked, AI-written summary of the [November 26 CN maintenance notice](https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html). The dates and times describe the announced schedule, not verified live game status.
 
 Upstream dependency licences are listed per package in `THIRD_PARTY_NOTICES.md`.
 If you fork this project and want to avoid the question entirely, delete `seed/seed_kb.json`. The app

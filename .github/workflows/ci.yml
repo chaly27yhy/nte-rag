@@ -94,6 +94,9 @@ jobs:
       - name: 核对准确性题的证据是否都能入选
         run: python tools/run_eval.py --retrieval-only --set eval/accuracy_cases.json --seed eval/accuracy_cases.json --tag accuracy-cases
 
+      - name: 核对内置资料中 11 月 26 日国服公告的具体证据
+        run: python tools/run_eval.py --retrieval-only --set eval/cn_maintenance_20261126.json --tag cn1126
+
       - name: 保留自检日志与离线评测报告
         if: always()
         uses: actions/upload-artifact@v7
