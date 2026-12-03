@@ -50,6 +50,7 @@ httpcore==1.0.9
 idna==3.20
 justext==3.0.2
 lxml_html_clean==0.4.5
+opentelemetry-api==1.45.3
 packaging==26.3
 pefile==2024.8.26
 primp==2.0.1

@@ -8,13 +8,15 @@
 
 两个版本都不需要用户安装依赖，双击 exe 即可。
 
-安全约定与单文件版相同：datas 只含前端与种子知识库，不含任何开发配置。
+安全约定与单文件版相同：datas 只含前端、发行种子和上游依赖资源，不含任何开发配置。
 """
 
 import importlib
 import pkgutil
 import sys
 from pathlib import Path
+
+from PyInstaller.utils.hooks import copy_metadata
 
 ROOT = Path(SPECPATH)  # noqa: F821 - SPECPATH 由 PyInstaller 注入
 sys.path.insert(0, str(ROOT.resolve()))
@@ -57,6 +59,8 @@ def data_files(package_name):
 datas = [
     (str(ROOT / "app" / "web"), "app/web"),
 ]
+# 分发 regex 时一并带上上游 wheel 的许可证正文。
+datas += copy_metadata("regex")
 # 仓库种子保留审计档案，发行包只使用构建目录中的导出文件。
 _archive = ROOT / "seed" / "seed_kb.json"
 if _archive.is_file():

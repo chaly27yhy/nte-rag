@@ -3,8 +3,7 @@
 
 安全约定
 --------
-- datas 里只有 app/web（前端）与 seed（种子知识库），不含开发配置文件、
-  data/ 目录或任何开发期设置；
+- datas 只含前端、发行种子和上游依赖资源，不含开发配置文件、data/ 目录或任何开发期设置；
 - tools/secret_scan.py 在构建前后各扫一遍：先在源码里找密钥，再到生成的 exe
   二进制里找开发配置中真实密钥的精确指纹，命中即判定构建失败。
 
@@ -19,6 +18,8 @@ import importlib
 import pkgutil
 import sys
 from pathlib import Path
+
+from PyInstaller.utils.hooks import copy_metadata
 
 ROOT = Path(SPECPATH)  # noqa: F821 - SPECPATH 由 PyInstaller 注入
 sys.path.insert(0, str(ROOT.resolve()))
@@ -64,6 +65,8 @@ def data_files(package_name):
 datas = [
     (str(ROOT / "app" / "web"), "app/web"),
 ]
+# 分发 regex 时一并带上上游 wheel 的许可证正文。
+datas += copy_metadata("regex")
 # 仓库种子保留审计档案，发行包只使用构建目录中的导出文件。
 _archive = ROOT / "seed" / "seed_kb.json"
 if _archive.is_file():
