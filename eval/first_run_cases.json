@@ -1,0 +1,25 @@
+{
+  "note": "首次启动跳过模型配置、关闭联网补查时，核对用户看到的来源与正文摘要。",
+  "items": [
+    {
+      "id": "first-run-maintenance-compensation",
+      "question": "国服11月26日维护补偿多少环石？",
+      "visible_top_k": 3,
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html": ["2026-11-26", "300 环石", "06:00 前已创建角色"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "first-run-mint-birthday",
+      "question": "薄荷的生日是哪天？",
+      "visible_top_k": 1,
+      "expected_sources": ["https://m.wywyx.com/wiki/578643.html"],
+      "required_evidence_text": {
+        "https://m.wywyx.com/wiki/578643.html": ["6月1日"]
+      },
+      "review": {"status": "ok"}
+    }
+  ]
+}

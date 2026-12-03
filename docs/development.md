@@ -340,13 +340,17 @@ BWIKI 被 WAF 拦过一次，223 条的种子被覆盖成 110 条，表格条目
 
 ### 打包
 
+正式打包使用 Python 3.12 的独立虚拟环境。可以放在项目目录外，已有符合锁文件的环境也可复用。
+
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\build_exe.ps1
+$releaseEnv = Join-Path $env:TEMP 'nte-rag-release-env'
+py -3.12 -m venv $releaseEnv
+$releasePython = Join-Path $releaseEnv 'Scripts\python.exe'
+& $releasePython -m pip install -r requirements-dev.txt -c requirements.lock.txt
+powershell -ExecutionPolicy Bypass -File tools\build_exe.ps1 -PythonExe $releasePython
 ```
 
-脚本会依次执行：依赖检查 → 生成图标 → **构建前密钥扫描** → 源码自检 →
-PyInstaller 打包（**单文件 + 便携目录两种形态**）→ **构建后扫描两份 exe 的二进制** →
-打包 zip → 输出体积与 SHA256。
+脚本核对依赖版本与依赖关系，生成 Windows 版本资源，执行源码检查，构建并扫描两种发行附件。当前批次的校验清单随附件写入同一目录。
 
 两份 `.spec` 都通过 `tools/release_seed.py` 从仓库审计档案生成发行种子。导出使用程序本身的暂停来源规则，并把结果写到 `build/release-seed/`，供相应的 Windows 产物使用。
 
@@ -366,6 +370,7 @@ PyInstaller 打包（**单文件 + 便携目录两种形态**）→ **构建后�
 dist\windows-build-<批次>\NTE-RAG.exe
 dist\windows-build-<批次>\NTE-RAG\
 dist\windows-build-<批次>\NTE-RAG-onedir.zip
+dist\windows-build-<批次>\SHA256SUMS.txt
 ```
 
 > 压缩包里带顶层文件夹是刻意的：早先用 `Compress-Archive -Path 目录\*` 打出来的包里
@@ -378,8 +383,8 @@ dist\windows-build-<批次>\NTE-RAG-onedir.zip
 ### 发布前验证
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\verify_exe.ps1
-# 用 -Exe 指定构建输出中的便携目录版 exe，可以验证另一种交付形态。
+# $batchDir 使用本次构建输出的绝对路径
+powershell -ExecutionPolicy Bypass -File tools\verify_exe.ps1 -Batch $batchDir -PythonExe $releasePython
 ```
 
 该脚本会在**全新的空目录**里模拟用户首次拿到产物的场景，逐项验证：
@@ -393,7 +398,7 @@ powershell -ExecutionPolicy Bypass -File tools\verify_exe.ps1
 6. 对 exe 二进制做密钥扫描；
 7. 分发目录清洁度检查（不含 `.env` 与私钥文件）。
 
-脚本同时支持两种形态：检测到 `_internal` 目录就整体复制，否则按单文件处理。
+按批次验证会核对两个附件与 `SHA256SUMS.txt`，检查 ZIP 的目录结构，分别运行单文件 EXE 和从 ZIP 实际解压的 EXE。用 `-Exe` 可以单独排查某个程序。
 
 ### 平台要求与验证结论
 
@@ -421,32 +426,13 @@ v1.0.0 的历史验证记录（2026-09-24）：
 
 仓库里只放源码，不放构建产物。`dist/` 已被 `.gitignore` 忽略，任何 exe / zip 都不进版本库
 （二进制会迅速把仓库体积撑大，而且 Git 无法给出有意义的 diff，也容易被误以为源码可直接运行）。
-发布流程：
+从已验收的提交打版本标签。创建 GitHub Release 草稿，选择该标签，填入本版变更说明，再上传同一构建批次的三个文件。附件上传完整后发布，核对最新版本入口和公开下载的哈希。
 
-```powershell
-# 1. 提交源码（构建产物不会出现在待提交列表里，可用 git status 复核）
-$releaseTag = 'v' + (Get-Content app/__init__.py | Select-String '^__version__\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-git add -A
-git commit -m "NTE-RAG $releaseTag"
-
-# 2. 打标签并推送
-git tag $releaseTag
-git push -u origin main
-git push origin $releaseTag
-
-# 3. 记录产物哈希（贴进 Release 说明）
-$batch = Get-ChildItem dist -Directory -Filter 'windows-build-*' | Sort-Object CreationTime -Descending | Select-Object -First 1
-Get-FileHash (Join-Path $batch.FullName 'NTE-RAG.exe') -Algorithm SHA256
-Get-FileHash (Join-Path $batch.FullName 'NTE-RAG-onedir.zip') -Algorithm SHA256
-```
-
-然后到 GitHub 的 **Releases → Draft a new release**，选本次标签并上传以下附件。
-
-| Release 附件 | 来源 | 说明 |
-|---|---|---|
-| `NTE-RAG-onedir.zip` | 本次 Windows 构建目录 | **推荐下载**。解压后从 `NTE-RAG\` 运行 `NTE-RAG.exe`，同目录附项目许可和资料来源说明 |
-| `NTE-RAG.exe` | 本次 Windows 构建目录 | 单文件版，首次启动时解包到临时目录。企业策略可能限制运行。 |
-| `SHA256SUMS.txt`（可选） | 把上面两条 `Get-FileHash` 的输出存成文本 | 让用户能核对下载到的文件没被篡改 |
+| Release 附件 | 用途 |
+|---|---|
+| `NTE-RAG-onedir.zip` | 推荐便携版。完整解压后从 `NTE-RAG\` 运行 `NTE-RAG.exe` |
+| `NTE-RAG.exe` | 单文件版。启动时在 Windows 临时目录解包 |
+| `SHA256SUMS.txt` | 构建脚本生成的两个附件的 SHA256 值 |
 
 发布注意事项：
 
@@ -459,6 +445,16 @@ Get-FileHash (Join-Path $batch.FullName 'NTE-RAG-onedir.zip') -Algorithm SHA256
   `NTE-RAG-onedir.zip` = `934C2698C536D34BE4AD6278CA8510081F8CD6ACA9A2503A037F223EFD940EEC`（42,773,055 B、
   2610 条目、顶层只有 `NTE-RAG\`）。
   重打包后哈希必然变化，请以当次 `build_exe.ps1` 的输出为准。
+
+### 仓库介绍与项目主页的同步维护
+
+每次发版，或功能、界面、下载方式有变化时，按本次改动核对下面几项。GitHub Pages 从根目录的 `index.html` 发布，修改 README 后也要检查网页上对应的内容。[中文 README](../README.md) · [英文 README](../README.en.md) · [主页源码](../index.html)
+
+- [ ] **项目定位或网址有变化时**，在 GitHub 仓库首页的 About 区更新受影响的 Description、Website 或 Topics。这些字段保存在 GitHub 上。同时核对两份 README 的首段，以及网页的标题、简介和链接分享预览。[仓库首页](https://github.com/chaly27yhy/nte-rag)
+- [ ] **发布 Windows 新版时**，对照 `CHANGELOG.md`、本次 Release 的说明和实际附件。两份 README 和网页的主下载按钮都应能从 `releases/latest/download/NTE-RAG-onedir.zip` 取到便携包。附件改名时同步改链接，并核对单文件版入口和 `SHA256SUMS.txt` 中的文件名。
+- [ ] **内置资料有变化时**，以同一发行包的种子文件核对资料篇数和结构化事实条数。便携版构建时生成的文件是 `build/release-seed/onedir/seed_kb.json`。同步两份 README、网页资料栏和资料授权说明里的数字与版本，把网页的「查看资料来源」链接指向对应标签下的说明。[资料授权说明](../DATA_LICENSE.md)
+- [ ] **界面或操作步骤有变化时**，用对应发行版走一遍受影响的流程，例如跳过模型配置后提问、打开资料出处或关闭联网补查。用 `tools/make_readme_shots.py` 更新相应截图，同时核对两份 README、网页预览和常见问题。沿用旧截图时，图注保留实际拍摄的版本。[共用截图目录](screenshots/)
+- [ ] **主页改动上线后**，在桌面和手机宽度各打开一次公开网址，实际点开下载、界面预览和资料出处。若更换首屏插画，一并检查 `site/` 中的桌面图、手机图和分享封面。[公开项目主页](https://chaly27yhy.github.io/nte-rag/)
 
 ---
 ## 项目结构

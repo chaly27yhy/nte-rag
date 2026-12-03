@@ -42,7 +42,7 @@ from app.core import paths, secrets  # noqa: E402
 from app.core.curation import paused_reason  # noqa: E402
 from app.core.ingest import load_seed  # noqa: E402
 from app.core.llm import build_llm  # noqa: E402
-from app.core.rag import RagEngine  # noqa: E402
+from app.core.rag import OFFLINE_PREVIEW_LIMIT, RagEngine, offline_previews  # noqa: E402
 from app.core.store import KnowledgeBase  # noqa: E402
 
 BASELINE_SETS = ("eval/eval_set.json", "eval/eval_api.json", "eval/eval_tables.json")
@@ -180,7 +180,8 @@ def grade(
 
 
 def read_items(path: Path, *, reviewed_only: bool = False, include_pending: bool = False) -> List[Dict[str, Any]]:
-    items = json.loads(path.read_text(encoding="utf-8"))["items"]
+    fixture = json.loads(path.read_text(encoding="utf-8"))
+    items = fixture["items"]
     selected = []
     seen = set()
     review_statuses = {"ok", "fixed", "pending"} if include_pending else {"ok", "fixed"}
@@ -201,6 +202,11 @@ def read_items(path: Path, *, reviewed_only: bool = False, include_pending: bool
             for url, terms in evidence_text.items()
         ):
             raise ValueError(f"{path.name} 的 {item['id']} 包含无效的 required_evidence_text")
+        visible_limit = item.get("visible_top_k", fixture.get("visible_top_k"))
+        if visible_limit is not None:
+            if type(visible_limit) is not int or not 1 <= visible_limit <= OFFLINE_PREVIEW_LIMIT:
+                raise ValueError(f"{path.name} 的 {item['id']} 的 visible_top_k 应为 1 到 {OFFLINE_PREVIEW_LIMIT}")
+            item["visible_top_k"] = visible_limit
         seen.add(item["id"])
         selected.append(item)
     return selected
@@ -276,21 +282,23 @@ def run_retrieval(
                     continue
                 retrieval = engine.retrieve(item["question"])
                 evidence = engine.build_evidence(retrieval)
-                urls = [entry["url"] for entry in evidence if entry["url"]]
+                visible_limit = item.get("visible_top_k")
+                scored = offline_previews(evidence)[:visible_limit] if visible_limit else evidence
+                urls = [entry["url"] for entry in scored if entry["url"]]
                 expected = item["expected_sources"]
                 missing = missing_sources(item.get("required_evidence_sources", []), urls)
                 # 同一公告有多段；仅命中链接不代表实际选中了回答所需的段落。
                 missing_text = {
                     url: terms for url, terms in item.get("required_evidence_text", {}).items()
                     if not any(source_key(entry["url"]) == source_key(url)
-                               and all(term in entry["text"] for term in terms) for entry in evidence)
+                               and all(term in entry["text"] for term in terms) for entry in scored)
                 }
                 passed = bool(source_hit(expected, urls)) and not missing and not missing_text
                 rows.append({
                     "dataset": dataset, "id": item["id"], "question": item["question"],
                     "review_status": item["review"]["status"],
                     "passed": passed, "expected_sources": expected, "missing_required_sources": missing,
-                    "missing_evidence_text": missing_text,
+                    "missing_evidence_text": missing_text, "visible_top_k": visible_limit,
                     "best_score": retrieval["best_score"], "evidence": describe_evidence(evidence),
                 })
                 if not passed:

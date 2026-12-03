@@ -36,6 +36,7 @@ from .sources import NARRATIVE_LABEL, NARRATIVE_TAG
 from .store import KnowledgeBase
 
 _CITE_RULE = "2. 每条关键结论后面用方括号标注来源编号，例如 [1][3]；多个来源就多标。"
+OFFLINE_PREVIEW_LIMIT = 5
 _PLAIN_RULE = (
     "2. 不要在回答里标注来源编号，也不要罗列来源链接"
     "（用户已关闭「在回答中标注来源」；证据里的来源只供你判断可信度）。"
@@ -262,6 +263,7 @@ class RagEngine:
         for item in list(facts) + list(chunks):
             best = max(best, float(item.get("relevance") or 0.0))
         return {
+            "question": question,
             "facts": facts,
             "chunks": chunks,
             "best_score": round(best, 4),
@@ -434,7 +436,7 @@ class RagEngine:
     # ------------------------------------------------------------------
 
     def build_evidence(self, retrieval: Dict[str, Any], max_chars: int = 12000) -> List[Dict[str, Any]]:
-        """把 facts 与 chunks 合并成带编号的证据列表（facts 优先）。"""
+        """合并两路证据，让命中题面日期或更贴题的原文也能进入首屏。"""
         evidence: List[Dict[str, Any]] = []
         used_chars = 0
 
@@ -479,9 +481,32 @@ class RagEngine:
                 }
             )
 
-        for fact in retrieval.get("facts") or []:
+        facts = list(retrieval.get("facts") or [])
+        chunks = list(retrieval.get("chunks") or [])
+        question = retrieval.get("question") or ""
+        if re.search(r"\d\s*月\s*\d|20\d{2}[./-]\d", question):
+            def matches_title_date(item: Dict[str, Any]) -> bool:
+                url = item.get("url") or item.get("source_url") or ""
+                title_day = versioning.extract_date_info(item.get("title"), url=url)
+                return title_day["kind"] == "effective" and title_day == versioning.extract_date_info(question, url=url)
+
+            # 多段同属一篇公告时，仍按检索得到的段落相关性选择。
+            dated = next((i for i, item in enumerate(chunks) if matches_title_date(item)), None)
+            if dated is not None:
+                if facts and matches_title_date(facts[0]):
+                    add(facts.pop(0), "fact")
+                add(chunks.pop(dated), "chunk")
+        if not evidence and facts and chunks and chunks[0].get("coverage", 0) > facts[0].get("coverage", 0):
+            # 原文明示题面圈出的专名、首条事实却漏掉该专名时，优先展示原文。
+            names = chunkmod.quoted_terms(question)
+            fact_text = chunkmod.normalize(f"{facts[0].get('title', '')} {facts[0].get('answer', '')}")
+            chunk_text = chunkmod.normalize(chunks[0].get("text", ""))
+            if not names or any(name not in chunk_text for name in names) or all(name in fact_text for name in names):
+                add(facts.pop(0), "fact")
+            add(chunks.pop(0), "chunk")
+        for fact in facts:
             add(fact, "fact")
-        for piece in retrieval.get("chunks") or []:
+        for piece in chunks:
             add(piece, "chunk")
         return evidence
 
@@ -619,15 +644,14 @@ class RagEngine:
         if not self.llm_ready():
             if on_evidence:
                 on_evidence(evidence, None)
-            text = _offline_answer(question, evidence, cite_sources)
+            text = _offline_answer(evidence, cite_sources)
             citations = _cited_citations(text, all_citations)
             return AnswerResult(
                 text=text,
                 citations=citations,
                 web_used=web_used,
                 degraded=True,
-                warnings=["未配置模型 API Key，已降级为「本地证据直出」模式。到「设置」页填写后即可获得 AI 总结。"]
-                + warnings,
+                warnings=warnings,
                 retrieval=_with_uncited(_diagnostics(retrieval), len(all_citations), len(citations)),
                 latency_ms=int((time.perf_counter() - started) * 1000),
             )
@@ -726,7 +750,7 @@ class RagEngine:
             return
 
         if not self.llm_ready():
-            text = _offline_answer(question, evidence, cite_sources)
+            text = _offline_answer(evidence, cite_sources)
             yield {"type": "token", "text": text}
             cited = _cited_citations(text, citations)
             yield {
@@ -818,23 +842,24 @@ def _retrieval_warnings(retrieval: Dict[str, Any]) -> List[str]:
     return warnings
 
 
-def _offline_answer(question: str, evidence: Sequence[Dict[str, Any]], cite_sources: bool = True) -> str:
-    """未配置模型时的降级回答：直接把最相关的本地证据整理出来。
+def offline_previews(evidence: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """本地证据直出的实际可见条目与摘要，供回答和离线回归共用。"""
+    return [dict(item, text=chunkmod.summarize(item["text"], 400)) for item in evidence[:OFFLINE_PREVIEW_LIMIT]]
+
+
+def _offline_answer(evidence: Sequence[Dict[str, Any]], cite_sources: bool = True) -> str:
+    """整理本地检索结果，保留用户选择的引用展示方式。
 
     这个模式本来就是「把证据摊开给你看」，所以默认连来源一起给出；但用户在
     设置里关掉了来源标注时，这里的编号与链接也要一并收起来，否则「关掉来源」
     只关了一半，前后矛盾。
     """
-    lines = [
-        "⚠️ 未配置模型 API Key，当前为**本地证据直出**模式（仅检索，不做 AI 总结）。",
-        "到「设置」页填写模型配置后即可获得带推理的完整回答。\n",
-        f"与「{question}」最相关的本地资料：\n",
-    ]
-    for item in evidence[:5]:
+    lines = ["本地资料检索结果", ""]
+    for item in offline_previews(evidence):
         title = item.get("title") or "未命名"
         url = item.get("url") or ""
         lines.append(f"**[{item['index']}] {title}**" if cite_sources else f"**{title}**")
-        lines.append(chunkmod.summarize(item["text"], 400))
+        lines.append(item["text"])
         if url and cite_sources:
             lines.append(f"来源：{url}")
         lines.append("")

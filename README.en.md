@@ -7,10 +7,10 @@ Ask about characters, equipment (弧盘) and mainland China server announcements
 ## Quick start
 
 1. On Windows 10 or 11, fully extract `NTE-RAG-onedir.zip`. Open the `NTE-RAG\` folder and double-click `NTE-RAG.exe`. Keep the `_internal` folder beside it. The release includes the Python runtime.
-2. To try the bundled data first, choose **以后再说** (Skip for now) in the setup wizard. Clear **本次允许联网补查** (Allow web lookup for this question) and ask **薄荷的生日是哪天？** (“When is Mint’s birthday?”).
+2. To try the bundled data first, choose **先用内置资料（离线）** (Use bundled data offline) in the setup wizard. Web lookup and scheduled updates start switched off on a fresh installation. Ask **薄荷的生日是哪天？** (“When is Mint’s birthday?”).
 3. The first local entry lists June 1. Open the link in its source card to check the character guide. The interface, bundled material and search are designed for Chinese queries.
 
-![The v1.1.1 chat view showing Mint’s birthday and its source in local retrieval mode](docs/screenshots/02-chat-dark.png)
+![The v1.2.0 chat view showing Mint’s birthday and its source in local retrieval mode](docs/screenshots/02-chat-dark.png)
 
 ## Using a model and checking sources
 
@@ -23,9 +23,9 @@ When an answer contains a valid reference number such as `[1]`, the matching sou
 ## Data and privacy
 
 - Retrieval runs on your machine. A configured cloud model receives the question, relevant conversation context and selected evidence. A search provider receives the lookup query when web lookup runs.
-- For offline use, choose a local model or skip model setup, turn off default web lookup, clear the chat checkbox and disable scheduled updates. API keys saved in Settings are encrypted with Windows DPAPI for the current Windows account.
-- The v1.1.1 Windows bundle contains **37 documents and 266 structured facts**. It includes a linked AI summary of the November 26, 2026 mainland China maintenance announcement, which records the published schedule. BWIKI’s NTE section is paused and its records are excluded from the Windows bundle. See the [source inventory](docs/data_sources_cn.md) and [data credits and removal process](DATA_LICENSE.md).
-- In portable mode, quit the app and copy the whole folder, including `data\`, to back it up. Re-enter keys after switching machines or Windows accounts.
+- To switch an existing cloud configuration to offline use, select a local model or clear the model name in Settings and save. Turn off default web lookup, clear the chat checkbox and disable scheduled updates. API keys saved in Settings are encrypted with Windows DPAPI for the current Windows account.
+- The v1.2.0 Windows bundle contains **37 documents and 266 structured facts**. It includes a linked AI summary of the November 26, 2026 mainland China maintenance announcement, which records the published schedule. BWIKI’s NTE section is paused and its records are excluded from the Windows bundle. See the [source inventory](docs/data_sources_cn.md) and [data credits and removal process](DATA_LICENSE.md).
+- To upgrade a portable installation, quit the old app, extract the new ZIP into a separate folder and copy the old `data\` folder next to the new executable. Open the new copy and check your settings and entries before removing the old folder. To back up, copy the entire portable folder. Re-enter keys after switching machines or Windows accounts.
 
 ## Downloads and troubleshooting
 

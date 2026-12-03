@@ -13,11 +13,15 @@
 
     用法：
         powershell -ExecutionPolicy Bypass -File tools\verify_exe.ps1
-        powershell -ExecutionPolicy Bypass -File tools\verify_exe.ps1 -Exe dist\NTE-RAG.exe -Port 8791
+        # 默认验证最新批次的单文件版和实际解压的 ZIP。用 -Batch 指定批次或用 -Exe 核对单个程序。
+        powershell -ExecutionPolicy Bypass -File tools\verify_exe.ps1 -Batch <批次目录> -Port 8791
 #>
 [CmdletBinding()]
 param(
-    [string]$Exe = 'dist\NTE-RAG.exe',
+    [string]$Exe,
+    [string]$Batch,
+    [string]$PythonExe,
+    [string]$ExpectedVersion,
     [int]$Port = 8791,
     [switch]$KeepWorkspace
 )
@@ -56,11 +60,21 @@ function Stop-ExeProcesses {
     return ($left.Count -eq 0)
 }
 
-if (-not $PSBoundParameters.ContainsKey('Exe')) {
-    $latest = Get-ChildItem -LiteralPath (Join-Path $root 'dist') -Directory -Filter 'windows-build-*' -ErrorAction SilentlyContinue |
-        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'NTE-RAG.exe') -PathType Leaf } |
-        Sort-Object CreationTime -Descending | Select-Object -First 1
-    if ($latest) { $Exe = Join-Path $latest.FullName 'NTE-RAG.exe' }
+if (-not $PythonExe) { $PythonExe = Join-Path $root '.venv\Scripts\python.exe' }
+if ($Exe -and $Batch) { throw '请选择 -Batch 或 -Exe' }
+if (-not $Exe) {
+    if (-not $Batch) {
+        $latest = Get-ChildItem -LiteralPath (Join-Path $root 'dist') -Directory -Filter 'windows-build-*' -ErrorAction SilentlyContinue |
+            Sort-Object CreationTime -Descending | Select-Object -First 1
+        if ($latest) { $Batch = $latest.FullName }
+    }
+    if ($Batch) {
+        $verifyArgs = @('verify', (Resolve-Path -LiteralPath $Batch).Path, '--port', $Port)
+        if ($KeepWorkspace) { $verifyArgs += '--keep' }
+        & $PythonExe (Join-Path $root 'tools\release_checks.py') @verifyArgs
+        exit $LASTEXITCODE
+    }
+    $Exe = 'dist\NTE-RAG.exe'
 }
 $exePath = if ([System.IO.Path]::IsPathRooted($Exe)) { $Exe } else { Join-Path $root $Exe }
 if (-not (Test-Path $exePath)) {
@@ -68,14 +82,10 @@ if (-not (Test-Path $exePath)) {
     exit 2
 }
 
-$workspace = Join-Path $root '.verify'
+$verifyRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$workspace = Join-Path $verifyRoot ('nte-verify-exe-' + [guid]::NewGuid().ToString('N'))
 if (Test-Path $workspace) {
-    Remove-Item -Recurse -Force $workspace -ErrorAction SilentlyContinue
-    if (Test-Path $workspace) {
-        Write-Host "上一次的验证目录删不掉（可能还有残留进程占用）：$workspace" -ForegroundColor Red
-        Write-Host '请先结束残留的 NTE-RAG 进程，或手动删除该目录后重新运行。' -ForegroundColor Red
-        exit 2
-    }
+    throw "临时验证目录已存在：$workspace"
 }
 New-Item -ItemType Directory -Force $workspace | Out-Null
 
@@ -93,6 +103,16 @@ if ($isOnedir) {
     $targetExe = Join-Path $workspace $exeLeaf
     Copy-Item $exePath $targetExe -Force
     $dataDir = Join-Path $workspace 'data'
+}
+
+function Start-VerifiedProcess([string[]]$Arguments) {
+    $oldData = $env:NTE_RAG_DATA_DIR
+    try {
+        $env:NTE_RAG_DATA_DIR = $dataDir
+        Start-Process -FilePath $targetExe -ArgumentList $Arguments -WindowStyle Hidden -PassThru
+    } finally {
+        $env:NTE_RAG_DATA_DIR = $oldData
+    }
 }
 
 $sizeMb = [math]::Round((Get-Item $targetExe).Length / 1MB, 1)
@@ -113,7 +133,7 @@ Info "干净目录：$workspace（模拟用户首次拿到产物）"
 # ---------------------------------------------------------------- 1
 Step '1/6 独立自检（--selftest）'
 # 用 Start-Process -Wait：exe 是 GUI 子系统程序，直接 & 调用拿不到可靠退出码
-$selftestProc = Start-Process -FilePath $targetExe -ArgumentList '--selftest' -PassThru
+$selftestProc = Start-VerifiedProcess @('--selftest')
 # 同样要自己管超时：单文件形态若卡在自解包，-Wait 会一直等下去
 $selftestExited = $selftestProc.WaitForExit(180000)
 $selftestCode = if ($selftestExited) { $selftestProc.ExitCode } else {
@@ -127,6 +147,10 @@ if (-not (Test-Path $reportPath)) {
     [void]$failures.Add('selftest-report-missing')
 } else {
     $report = Get-Content $reportPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($ExpectedVersion -and $report.version -ne $ExpectedVersion) {
+        Fail "产物版本 $($report.version) 与发行版本 $ExpectedVersion 不同"
+        [void]$failures.Add('version-mismatch')
+    }
     # /api/health 现在只回 ok（不泄露版本与后端形态），版本在报告顶层，FTS 在 stats 里。
     Info ("版本 {0}｜FTS5={1}｜鉴权已启用={2}" -f $report.version, $report.stats.fts_enabled, (-not $report.auth_disabled))
     Info ("知识库：文档 {0} 篇 / 切片 {1} / 条目 {2}" -f $report.stats.documents, $report.stats.chunks, $report.stats.facts)
@@ -153,7 +177,7 @@ if (-not (Test-Path $reportPath)) {
 
 # ---------------------------------------------------------------- 1.5
 Step '2/6 窗口冒烟测试（--window-test --no-console，会弹窗并在数秒后自动关闭）'
-$windowProc = Start-Process -FilePath $targetExe -ArgumentList '--window-test', '--no-console', '--window-seconds', '4' -PassThru
+$windowProc = Start-VerifiedProcess @('--window-test', '--no-console', '--window-seconds', '4')
 # 必须自己管超时：onefile 形态在受限环境里可能卡在自解包阶段（不报错也不退出），
 # 之前 `-Wait` 直接把验证脚本吊死了 10 分钟。这里最多等 90 秒，然后强杀。
 $windowExited = $windowProc.WaitForExit(90000)
@@ -185,7 +209,7 @@ Step '3/6 打包后服务实跑（--headless --no-console，模拟双击的真�
 # 无控制台时直接抛 AttributeError 导致启动失败，而只跑 --headless（会 attach 控制台）永远发现不了。
 $proc = $null
 try {
-    $proc = Start-Process -FilePath $targetExe -ArgumentList '--headless', '--no-console', '--port', $Port -PassThru
+    $proc = Start-VerifiedProcess @('--headless', '--no-console', '--port', $Port)
     $base = "http://127.0.0.1:$Port"
     $ready = $false
     for ($i = 0; $i -lt 60; $i++) {
@@ -265,7 +289,7 @@ if ($report -and $report.chat_status -eq 200 -and $report.chat_degraded) {
 
 # ---------------------------------------------------------------- 4
 Step '5/6 exe 二进制密钥扫描'
-& (Join-Path $root '.venv\Scripts\python.exe') (Join-Path $root 'tools\secret_scan.py') --dist $targetExe
+& $PythonExe (Join-Path $root 'tools\secret_scan.py') --dist $targetExe
 if ($LASTEXITCODE -ne 0) {
     Fail 'exe 中发现疑似密钥'
     [void]$failures.Add('secret-leak')
@@ -309,12 +333,17 @@ if ($distStray) {
 }
 
 if (-not $KeepWorkspace) {
-    Remove-Item -Recurse -Force $workspace -ErrorAction SilentlyContinue
+    $resolved = (Resolve-Path -LiteralPath $workspace).Path
+    if ($resolved -ne $workspace -or [IO.Path]::GetDirectoryName($resolved).TrimEnd('\') -ne $verifyRoot.TrimEnd('\') -or
+        (Get-Item -LiteralPath $resolved -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "临时验证目录不符合预期：$workspace"
+    }
+    Remove-Item -LiteralPath $workspace -Recurse -Force -ErrorAction SilentlyContinue
     if (Test-Path $workspace) {
         # 静默失败过一次：残留进程锁住 exe，临时目录被留下却没人发现（2026-09-23）
         [void](Stop-ExeProcesses -ExePath $targetExe)
         Start-Sleep -Milliseconds 600
-        Remove-Item -Recurse -Force $workspace -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $workspace -Recurse -Force -ErrorAction SilentlyContinue
     }
     if (Test-Path $workspace) {
         Fail "临时验证目录未能删除：$workspace（仍有进程占用或权限不足）"

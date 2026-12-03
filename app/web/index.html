@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark light" />
 <meta name="theme-color" content="#0d1017" />
-<meta name="description" content="《异环》本地知识库助手：先查本地资料，资料不足时自动联网抓取并写回知识库。" />
+<meta name="description" content="在本机查询《异环》资料、核对出处，也可按需连接模型和开启联网补查。" />
 <!-- 站点图标：内联 SVG（纯代码生成，不引入任何图片素材，离线可用） -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232b6df6'/%3E%3Cstop offset='1' stop-color='%237ee0c0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='%2308111f'/%3E%3Ccircle cx='32' cy='32' r='14' fill='none' stroke='url(%23g)' stroke-width='4.5' stroke-dasharray='58 14' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='5' fill='url(%23g)'/%3E%3C/svg%3E" />
 <title>异环 RAG 知识助手</title>
@@ -74,7 +74,7 @@
       </span>
       <div>
         <div class="title">异环 RAG 知识助手</div>
-        <div class="subtitle" id="version-line">本地知识库 · 自动联网更新</div>
+        <div class="subtitle" id="version-line">本地知识库</div>
       </div>
     </div>
     <div class="topbar-actions">
@@ -111,7 +111,7 @@
           <div class="bubble assistant">
             <div class="bubble-body">
               <p>你好，我是《异环》资料助手。</p>
-              <p>我会先查本地知识库；资料不够时会自动联网抓取并写回知识库。
+              <p>我会先查本地知识库；开启本次联网补查后，资料不够时会搜索并保存新的来源。
                  答案里带 <span class="cite-chip">[1]</span> 的编号对应下方的来源。</p>
               <p class="hint" id="first-run-hint"></p>
               <!-- 推荐问题由 app.js 的 renderStarterAsks() 从知识库推导（版本号跟着知识库走，不会写死后过期）；
@@ -125,7 +125,7 @@
           </div>
         </div>
         <div class="chat-input">
-          <textarea id="question" rows="2" maxlength="4000" placeholder="问点什么，例如：异环里薄荷是谁？她的技能是什么？（Enter 发送，Shift+Enter 换行）"></textarea>
+          <textarea id="question" aria-label="输入问题" rows="2" maxlength="4000" placeholder="问点什么，例如：异环里薄荷是谁？她的技能是什么？（Enter 发送，Shift+Enter 换行）"></textarea>
           <div class="chat-controls">
             <div class="row">
               <label class="switch"><input type="checkbox" id="allow-web" /> 本次允许联网补查</label>
@@ -151,8 +151,8 @@
         <div class="card-head">
           <h3>知识条目（facts）</h3>
           <div class="row">
-            <input id="fact-search" placeholder="搜索标题 / 内容 / 标签" />
-            <select id="fact-status">
+            <input id="fact-search" aria-label="搜索知识条目" placeholder="搜索标题 / 内容 / 标签" />
+            <select id="fact-status" aria-label="按条目状态筛选">
               <option value="">全部状态</option>
               <option value="active">生效中</option>
               <option value="conflict">存在冲突</option>
@@ -179,12 +179,14 @@
           </div>
         </div>
         <div class="list" id="fact-list"></div>
+        <div class="list-footer"><span id="fact-count" tabindex="-1" role="status"></span>
+          <button type="button" id="fact-more" class="ghost hidden" aria-controls="fact-list">加载更多条目</button></div>
       </div>
       <div class="card">
         <div class="card-head">
           <h3>原始资料（documents）</h3>
           <div class="row">
-            <input id="doc-search" placeholder="搜索标题 / 网址" />
+            <input id="doc-search" aria-label="搜索原始资料" placeholder="搜索标题 / 网址" />
             <button id="doc-refresh">
               <svg class="i" aria-hidden="true"><use href="#i-refresh" /></svg>刷新
             </button>
@@ -194,6 +196,8 @@
           </div>
         </div>
         <div class="list" id="doc-list"></div>
+        <div class="list-footer"><span id="doc-count" tabindex="-1" role="status"></span>
+          <button type="button" id="doc-more" class="ghost hidden" aria-controls="doc-list">加载更多资料</button></div>
       </div>
     </section>
 
@@ -283,9 +287,9 @@
       <div class="card">
         <div class="card-head"><h3>模型 API（可选）</h3></div>
         <p class="muted small">
-          只需要两步：<b>选服务商</b> → <b>粘贴 API Key</b>。Base URL 会自动填好，不用记也不用查。<br />
-          密钥只保存在你自己的电脑上（Windows DPAPI 加密），不会上传到任何服务器；界面回显一律脱敏。<br />
-          不填也能用：程序会退化为「本地资料直出」，只展示检索到的原文片段，不会凭空生成回答。
+          选择服务商、填写该服务的凭据，再选择模型。常见服务会自动填入地址。<br />
+          API Key 在本机由 Windows DPAPI 加密保存。测试连接、获取模型或生成回答时，会发送给所选服务进行鉴权。<br />
+          跳过模型配置即可使用「本地资料直出」，查看匹配的结构化条目、原文片段和出处。
         </p>
         <div class="form-stack">
           <label>服务商
@@ -507,7 +511,7 @@
         <ul class="bullets">
           <li><b>主要方向是「自带大模型 API」</b>：把你自己的模型服务接进来做《异环》问答。预置 17 家服务商，
             也可以指向本机的 Ollama / LM Studio / vLLM，那样连模型调用都不出网；内置中文资料库是它的知识底座。
-            不配模型时程序退化为「本地资料直出」，只展示检索到的原文片段，那是备用路径。</li>
+            选择「本地资料直出」时，可直接查看知识条目、原文片段和出处。</li>
           <li><b>作者单人维护的第一个开源项目</b>：issue 和 PR 都会看，但不承诺响应时间。</li>
           <li><b>Windows 专用，资料只有中文</b>：原生窗口依赖 WebView2，打包脚本是 PowerShell；
             内置来源与界面文案都以中文为主，英文提问能跑，但多半找不到可用资料。</li>
@@ -537,8 +541,8 @@
         <div class="card-head"><h3>你的数据在哪、会发给谁</h3></div>
         <ul class="bullets">
           <li><b>只在你自己的电脑上运行</b>：服务只监听 <code>127.0.0.1</code>，不对局域网或外网开放；每次启动换随机端口与一次性临时令牌。</li>
-          <li><b>你的 API Key 只在你本机</b>：用 Windows 自带的加密接口（DPAPI）保存，只有当前 Windows 账户能解开；界面回显一律打码（如 <code>sk-1****abcd</code>），日志里的密钥也会自动打码。</li>
-          <li><b>Key 只会发给你自己选的服务商</b>：问答时请求直接由你的电脑发往该服务商；本程序没有中转服务器，也不会把 Key 发给任何第三方。</li>
+          <li><b>API Key 的保存位置在本机</b>：用 Windows 自带的加密接口（DPAPI）保存，只有当前 Windows 账户能解开；界面回显一律打码（如 <code>sk-1****abcd</code>），日志里的密钥也会自动打码。</li>
+          <li><b>Key 用于所选服务的鉴权</b>：测试连接、拉取模型、调用云端模型或使用带 Key 的搜索时，请求从本机直接发往对应服务。</li>
           <li><b>没有统计与上报</b>：不收集使用数据、不做设备指纹，也没有崩溃上报。</li>
           <li><b>抓取守规矩</b>：抓网页前先看目标站点的 <code>robots.txt</code>，被明确禁止的地址会跳过并在更新日志里写明原因；
             站点没写（或只放了个空文件）就等于没有规则，按允许处理。字词/字典站与视频页在预置黑名单里，直接不抓；
@@ -568,6 +572,13 @@
   <!-- ============ 首次使用向导 ============ -->
   <div class="modal hidden" id="wizard" role="dialog" aria-modal="true" aria-labelledby="wizard-title">
     <div class="modal-card">
+      <section id="wizard-intro" class="hidden" aria-labelledby="wizard-intro-title">
+        <h3 id="wizard-intro-title">想怎么开始？</h3>
+        <p class="modal-sub">可以直接查随程序附带的资料，也可以接入自己的模型整理回答。</p>
+        <button id="wizard-skip" class="start-choice primary"><strong>先用内置资料（离线）</strong><span>无需 Key，关闭问答联网补查和后台自动更新。</span></button>
+        <button id="wizard-connect" class="start-choice"><strong>连接模型</strong><span>选择本机模型或云端服务，测试连接后保存。</span></button>
+      </section>
+      <div id="wizard-setup">
       <div class="wizard-steps">
         <div class="wizard-step active" data-step="1"><span class="n">1</span>选服务商</div>
         <div class="wizard-step" data-step="2"><span class="n">2</span>填 Key</div>
@@ -576,13 +587,15 @@
       </div>
       <h3 id="wizard-title">四步把模型接上</h3>
       <p class="modal-sub">
-        Key 只保存在你自己的电脑上（Windows DPAPI 加密），不会上传。每一步都可以用「上一步」回去改，
-        现在跳过也没关系——不配模型也能先用本地知识库检索资料。
+        API Key 在本机由 Windows DPAPI 加密保存。拉取模型、测试连接和生成回答时，所选服务会收到用于鉴权的 Key。
       </p>
 
       <div class="wizard-pane" data-pane="1">
         <label>服务商
           <select id="wizard-provider"></select>
+        </label>
+        <label>模型服务地址
+          <input id="wizard-base" type="url" placeholder="例如 http://127.0.0.1:11434/v1" autocomplete="off" />
         </label>
         <div class="hint-line" id="wizard-provider-note"></div>
       </div>
@@ -591,7 +604,7 @@
         <label>API Key
           <input id="wizard-key" type="password" autocomplete="off" placeholder="把服务商控制台里的 Key 粘贴到这里" />
         </label>
-        <div class="hint-line" id="wizard-key-note">只需要两步：选服务商 → 粘贴 Key，Base URL 会自动填好。</div>
+        <div class="hint-line" id="wizard-key-note">使用所选服务的 Key，设置会保存在当前 Windows 账户下。</div>
       </div>
 
       <div class="wizard-pane hidden" data-pane="3">
@@ -615,7 +628,7 @@
       </div>
 
       <div class="modal-actions">
-        <button id="wizard-skip" class="ghost">以后再说</button>
+        <button id="wizard-cancel" class="ghost">取消</button>
         <div class="actions-right">
           <button id="wizard-back" class="hidden">
             <svg class="i" aria-hidden="true"><use href="#i-back" /></svg>上一步
@@ -625,6 +638,7 @@
           </button>
           <button class="primary" id="wizard-next">下一步</button>
         </div>
+      </div>
       </div>
     </div>
   </div>
