@@ -412,10 +412,17 @@ def test_tables() -> None:
         answers = [row["answer"] for row in rows]
         check(f"短公告保留表格行列、发布时间和正文（选择器 {selectors}）",
               verdict.ok and published == "2026-11-25" and "站点导航" not in text
-              and "公示期" in text and len(answers) == 2
+              and "活动安排" in text and "公示期" in text and len(answers) == 2
               and all(value in answers[0] for value in ("蓝灯", "所需印章：120", "兑换上限：3"))
               and all(value in answers[1] for value in ("白帆", "所需印章：230", "兑换上限：5")),
               repr(answers))
+
+    complete = notice.replace("<nav>站点导航</nav>", "")
+    complete = complete.replace('<h1>活动安排</h1><time datetime="2026-11-25">发布时间</time>',
+                                "<h2>12月12日限定活动时间与奖励</h2>")
+    text, title, _ = extract_content(complete)
+    check("整页已保留表格时也保留只出现在小标题里的日期",
+          "12月12日限定活动" in text and len(table_mod.extract_table_facts(text, title)) == 2)
 
     paragraphs = "<p>活动结束前请及时核对领取进度和兑换记录。</p>" * 12
     main = f"<main><p>公告正文开始。</p>{paragraphs}<p>公告正文结束。</p></main>"
