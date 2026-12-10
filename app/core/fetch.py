@@ -840,6 +840,33 @@ def pick_container(soup: Any, selectors: Sequence[str] = CONTENT_SELECTORS):
     return soup.body or soup
 
 
+def _restore_flat_tables(text: str, source: Any) -> str:
+    """只替换正文中可由 HTML 单元格逐一核实的扁平表格，保留标题和上下文。"""
+    for table in source.select("article table"):
+        if table.select_one("table, [colspan], [rowspan]") is not None:
+            continue
+        rows = table.find_all("tr")
+        if len(rows) < 2 or not rows[0].find("th"):
+            continue
+        cells = [[cell.get_text(" ", strip=True) for cell in row.find_all(["th", "td"])] for row in rows]
+        width = len(cells[0])
+        if width < 2 or any(len(row) != width for row in cells):
+            continue
+        if any(not value or "|" in value for row in cells for value in row):
+            continue
+        flat = " ".join(value for row in cells for value in row)
+        before, match, after = text.partition(flat)
+        if not match or flat in after:
+            continue
+        # 匹配必须落在完整单元格边界，防止把相邻数字的一部分当成末列。
+        if (before and not before[-1].isspace()) or (after and not after[0].isspace()):
+            continue
+        cells.insert(1, ["---"] * width)
+        block = "\n".join("| " + " | ".join(row) + " |" for row in cells)
+        text = f"{before.rstrip()}\n{block}\n{after.lstrip()}"
+    return text
+
+
 def extract_content(
     html: str,
     url: str = "",
@@ -886,10 +913,13 @@ def extract_content(
     selectors = tuple(container_selectors) if container_selectors else ()
     # 1) 指定/通用容器 + trafilatura（对容器内 HTML 再抽一次，效果最好）
     container = pick_container(soup, selectors) if selectors else None
+    has_table = soup.find("table") is not None
     try:
         import trafilatura
 
-        source_html = str(container) if container is not None else html
+        # 含表格的短公告回退到 body 时，需要整页上下文来区分页面标题和首个小标题。
+        use_page = container is None or (has_table and container is soup.body)
+        source_html = html if use_page else str(container)
         extracted = trafilatura.extract(
             source_html,
             url=url or None,
@@ -915,7 +945,10 @@ def extract_content(
         _clean_soup(clone)
         text = _blocks_to_text(clone)
 
-    return _tidy(text), title, published
+    text = _tidy(text)
+    if has_table:
+        text = _restore_flat_tables(text, container or soup).strip()
+    return text, title, published
 
 
 def _blocks_to_text(node: Any) -> str:

@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import os
 import re
 import subprocess
 import sys
@@ -93,6 +94,9 @@ def main():
         with tempfile.TemporaryDirectory(prefix="nte-verify-zip-") as folder:
             unpacked = Path(folder)
             check_batch(args.batch, unpacked)
+            # 从 PowerShell 7 经 Python 启动 Windows PowerShell 时，让 5.1 自行定位
+            # 内置模块。继承 7 的模块目录可能导致 Get-FileHash 等命令无法加载。
+            verify_env = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
             for exe in (args.batch / ASSETS[0], unpacked / "NTE-RAG" / ASSETS[0]):
                 command = [
                     "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
@@ -101,7 +105,7 @@ def main():
                 ]
                 if args.keep:
                     command.append("-KeepWorkspace")
-                subprocess.run(command, check=True)
+                subprocess.run(command, check=True, env=verify_env)
 
 
 if __name__ == "__main__":

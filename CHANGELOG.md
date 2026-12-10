@@ -5,6 +5,18 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.2.2] - 2026-12-10
+
+### 修复
+
+- 修复部分短公告的表格被压成一行的问题。按网页原表核对单元格，恢复名称与数值的对应关系，保留公告标题和上下文。补充从 HTML 到结构化条目的离线回归检查。
+- 修复从 PowerShell 7 直接运行批次验收工具时，Windows PowerShell 5.1 可能找不到文件校验命令的问题。
+
+### 变更
+
+- 更新网页正文提取组件 trafilatura 至 2.4.0、HTTPS 根证书包 certifi 至 2026.11.20、本机服务框架 FastAPI 至 0.165.2。
+- 同步锁定 charset-normalizer 3.5.3、courlan 1.5.0 和 htmldate 1.11.0，移除已退出依赖链的四个包，更新 Windows 打包配置和第三方声明。
+
 ## [1.2.1] - 2026-12-04
 
 - Windows EXE、窗口内的应用标识和浏览器页签共用新版书页环轨图标。ICO 内置 16 至 256 像素的十种尺寸，适配不同显示缩放。

@@ -7,6 +7,7 @@
 
 > 入口：先读仓库根的 [`README.md`](../README.md)（功能、安装、使用、已知限制），
 > 要改代码或自己打包再看 [`development.md`](development.md) 与 [`architecture.md`](architecture.md)。
+> 发布 Windows 新版请按[正式发版清单](development.md#正式发版清单)操作，涵盖打包、推送、公开下载验收和本地清理。
 
 ---
 
