@@ -842,13 +842,19 @@ def pick_container(soup: Any, selectors: Sequence[str] = CONTENT_SELECTORS):
 
 def _restore_flat_tables(text: str, source: Any) -> str:
     """只替换正文中可由 HTML 单元格逐一核实的扁平表格，保留标题和上下文。"""
+    # 与正文同步压缩空白。行内标签不应把“蓝<span>灯</span>”拆成两个词。
+    # 仍要求整个表格逐字匹配，并保留换行等块级元素之间的分隔。
+    def cell_text(cell: Any) -> str:
+        separator = " " if cell.find(["br", "p", "div", "li"]) else ""
+        return re.sub(r"\s+", " ", cell.get_text(separator)).strip()
+
     for table in source.select("article table"):
         if table.select_one("table, [colspan], [rowspan]") is not None:
             continue
         rows = table.find_all("tr")
         if len(rows) < 2 or not rows[0].find("th"):
             continue
-        cells = [[cell.get_text(" ", strip=True) for cell in row.find_all(["th", "td"])] for row in rows]
+        cells = [[cell_text(cell) for cell in row.find_all(["th", "td"])] for row in rows]
         width = len(cells[0])
         if width < 2 or any(len(row) != width for row in cells):
             continue

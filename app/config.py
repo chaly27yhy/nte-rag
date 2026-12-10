@@ -9,6 +9,7 @@
   `Set-Content -Encoding UTF8` 都会写 BOM，而 `json.loads` 见到 BOM 会直接失败——
   那曾让「整份配置被当成损坏文件改名、用户全部设置与 5 个密钥静默回默认」。
 - 解析失败时优先用 `config.json.bak`（上一次落盘前的完好副本）恢复，其次才回落默认值。
+- 主文件缺失时只提示可用备份，以免自动恢复用户主动删除的密钥和联网设置。
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import copy
 import json
 import logging
 import os
-import shutil
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -166,6 +167,35 @@ def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any
     return result
 
 
+def _invalid_sections(data: Dict[str, Any]) -> List[str]:
+    """只检查已知配置节，保留旧版和未来版本写入的其它字段。"""
+    return [
+        name for name, default in DEFAULT_CONFIG.items()
+        if isinstance(default, dict) and name in data and not isinstance(data[name], dict)
+    ]
+
+
+def _atomic_write(path: Path, content: bytes) -> None:
+    """主文件和备份各自原子替换，写入中断时不截断已有文件。"""
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=path.name + ".", suffix=".tmp", delete=False
+        ) as handle:
+            tmp = Path(handle.name)
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 def _read_dotenv(path: Path) -> Dict[str, str]:
     """极简 .env 解析（仅开发态使用，不引入第三方依赖）。"""
     data: Dict[str, str] = {}
@@ -196,7 +226,7 @@ class Config:
     # ---------- 读写 ----------
 
     @staticmethod
-    def _read_json(path: Path) -> Optional[Dict[str, Any]]:
+    def _decode_json(content: bytes) -> Optional[Dict[str, Any]]:
         """读一份配置 JSON；任何失败都返回 None（绝不抛异常）。
 
         - `encoding="utf-8-sig"`：带不带 BOM 都能读。BOM 是真实发生过的数据丢失
@@ -205,22 +235,30 @@ class Config:
         - 顶层不是对象（例如被写成了 list）也算失败：后面的取值全是按 dict 假设的。
         """
         try:
-            payload = json.loads(path.read_text(encoding="utf-8-sig"))
+            payload = json.loads(content.decode("utf-8-sig"))
         except Exception:
             return None
         return payload if isinstance(payload, dict) else None
+
+    @staticmethod
+    def _read_json(path: Path) -> Optional[Dict[str, Any]]:
+        try:
+            return Config._decode_json(path.read_bytes())
+        except OSError:
+            return None
 
     def load(self) -> None:
         with self._lock:
             raw: Dict[str, Any] = {}
             self.load_warning = ""
+            self._preserve_backup = False
+            backup = self._path.with_suffix(".json.bak")
             if self._path.exists():
                 loaded = self._read_json(self._path)
                 if loaded is not None:
                     raw = loaded
                 else:
                     # 解析失败：先试着用上一次落盘前的完好副本恢复。
-                    backup = self._path.with_suffix(".json.bak")
                     recovered = self._read_json(backup) if backup.exists() else None
                     if recovered is not None:
                         raw = recovered
@@ -235,6 +273,20 @@ class Config:
                             self._path.replace(self._path.with_suffix(".json.broken"))
                         except Exception:
                             pass
+            elif backup.exists() and self._read_json(backup) is not None:
+                # 启动探测和首启向导可能先后自动保存。提示用户手动恢复期间，
+                # 不要用新生成的默认配置轮换掉这份备份。
+                self._preserve_backup = True
+                self.load_warning = (
+                    "未找到配置文件，已使用默认设置。如需恢复旧设置，请退出程序后将 "
+                    "config.json.bak 复制为 config.json。"
+                )
+            invalid = _invalid_sections(raw)
+            if invalid:
+                for name in invalid:
+                    del raw[name]
+                self.load_warning += f"配置项格式异常，已恢复默认设置（{'、'.join(invalid)}）。"
+                _LOGGER.warning("[config] 配置节格式异常，已使用默认值：%s", ", ".join(invalid))
             merged = _deep_merge(DEFAULT_CONFIG, raw)
             if not merged.get("auto_update", {}).get("topics"):
                 merged["auto_update"]["topics"] = list(DEFAULT_TOPICS)
@@ -244,29 +296,18 @@ class Config:
         with self._lock:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             payload = json.dumps(self._data, ensure_ascii=False, indent=2)
-            tmp = self._path.with_suffix(".json.tmp")
-            with open(tmp, "w", encoding="utf-8") as handle:
-                handle.write(payload)
-                handle.flush()
-                # 必须 fsync：os.replace 只在「换文件」这一步原子，并不保证内容
-                # 真的落了盘。不 fsync 时断电/崩溃可能留下零长度或半截的 tmp，
-                # 一次 replace 就把坏内容扶正成正式配置。
-                os.fsync(handle.fileno())
             backup = self._path.with_suffix(".json.bak")
-            if self._path.exists():
-                # 留一份上一次落盘前的完好副本：解析失败时拿它恢复，比把用户
-                # 全部设置与 5 个密钥静默重置成默认值友好得多。副本同样是密文，
-                # 所以权限也要收紧。
+            if not self._preserve_backup and self._path.exists():
+                # 校验和备份同一份原始字节。恢复后的第一次保存不能拿损坏的
+                # 主文件覆盖唯一可用的备份，备份写入失败也不能截断旧副本。
                 try:
-                    shutil.copyfile(self._path, backup)
-                    os.chmod(backup, 0o600)
-                except Exception:
+                    content = self._path.read_bytes()
+                    previous = self._decode_json(content)
+                    if previous is not None and not _invalid_sections(previous):
+                        _atomic_write(backup, content)
+                except OSError:
                     pass
-            os.replace(tmp, self._path)
-            try:
-                os.chmod(self._path, 0o600)
-            except Exception:
-                pass
+            _atomic_write(self._path, payload.encode("utf-8"))
 
     def as_dict(self) -> Dict[str, Any]:
         with self._lock:

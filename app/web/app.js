@@ -1123,14 +1123,12 @@ function applyPreset(keepExisting) {
   MODEL_OPTIONS = [];
   hideModelList();
   $('llm-model-note').textContent = '换服务商后请重新点「拉取可用模型」——不同服务商的模型名不通用。';
-  // 必须清掉密钥输入框。fillConfig 结束时会把用户敲进去的内容原样放回，所以切换
-  // 服务商时框里通常还留着上一家的 Key；直接点保存就会把这个密钥发送并保存到新的
-  // 服务商名下——恰好是服务端「payload 里带了 Key 就不拦」那道防线挡不住的路径。
-  // 留空保存的语义是「不修改」，所以这里清空不会影响已经保存的 Key。
-  if ($('llm-key').value) {
-    $('llm-key').value = '';
-    $('llm-key-state').textContent = '已清空输入框：换了服务商请粘贴新服务商的 Key（留空保存不会改动已保存的 Key）';
-  }
+  clearDraftKey('换了服务商，请填写所选服务的 Key。');
+}
+
+function clearDraftKey(message) {
+  $('llm-key').value = '';
+  $('llm-key-state').textContent = message;
 }
 
 /* --- 自定义模型下拉（替代 datalist，行为可控；设置页与首启向导共用同一套实现） --- */
@@ -1252,89 +1250,115 @@ async function pullModels() {
 /* 设置                                                                */
 /* ------------------------------------------------------------------ */
 
-function fillConfig(config) {
-  CURRENT_CONFIG = config;
-  // 先存下用户已经敲进去、但还没保存的密钥内容，函数末尾原样放回。
-  // 以前是无条件清空：改个「搜索结果数」点保存，会把刚粘好的 Key 抹掉，
-  // 看起来像「保存把 Key 清了」（服务端语义其实是「留空表示不修改」，Key 一直在）。
-  const pendingKeys = {
-    'llm-key': $('llm-key').value,
-    'search-bocha': $('search-bocha').value,
-    'search-tavily': $('search-tavily').value,
-    'search-serper': $('search-serper').value
-  };
-  const llm = config.llm || {};
-  const presetId = llm.preset || 'custom';
-  $('llm-preset').value = PROVIDER_MAP[presetId] ? presetId : 'custom';
-  applyPreset(true);                     // 只刷新说明文字，不覆盖已保存的值
-  $('llm-base').value = llm.base_url || '';
-  $('llm-model').value = llm.model || '';
-  $('llm-key').value = '';
-  $('llm-temp').value = llm.temperature;
-  $('llm-maxtokens').value = llm.max_tokens;
-  $('llm-timeout').value = llm.timeout;
-  const keyInfo = llm.key || {};
-  $('llm-key-state').textContent = keyInfo.set
-    ? ('已保存 Key：' + keyInfo.preview + '（留空保存表示不修改）')
-    : '尚未保存 API Key';
+// 只记录表单回填后的值，密钥输入框在记录前已清空。重新切回设置时据此识别未保存的整组草稿。
+const cleanForms = {};
+const credentialForms = { llm: llmPayload, search: searchPayload };
+const pendingKeys = { llm: ['llm-key'], search: ['search-bocha', 'search-tavily', 'search-serper'] };
+let configRead = 0;
 
-  const search = config.search || {};
-  $('search-provider').value = search.provider || 'bocha';
-  $('search-bocha').value = '';
-  $('search-tavily').value = '';
-  $('search-serper').value = '';
-  $('search-max').value = search.max_results;
-  $('search-fallback').checked = !!search.free_fallback;
-  $('search-bocha').placeholder = (search.bocha_key && search.bocha_key.set) ? ('已保存：' + search.bocha_key.preview + '（留空不变）') : '留空表示不修改';
-  $('search-tavily').placeholder = (search.tavily_key && search.tavily_key.set) ? ('已保存：' + search.tavily_key.preview + '（留空不变）') : '留空表示不修改';
-  $('search-serper').placeholder = (search.serper_key && search.serper_key.set) ? ('已保存：' + search.serper_key.preview + '（留空不变）') : '留空表示不修改';
+function fillConfig(config, saved = null, submittedForms = {}) {
+  const full = !saved || !CURRENT_CONFIG;
+  if (full) {
+    CURRENT_CONFIG = config;
+  } else {
+    // 不同分区的保存可能交错完成。旧响应中的无关分区不能覆盖刚刚保存的设置。
+    for (const section of Object.keys(saved)) CURRENT_CONFIG[section] = config[section];
+  }
+  function refreshForm(section) {
+    if (!full && !saved[section]) return false;
+    // 首次读取也可能迟于用户输入。不能把草稿里的 Key 单独搬到服务端返回的地址。
+    if (!submittedForms[section] && pendingKeys[section].some(id => $(id).value)) return false;
+    const before = submittedForms[section] || cleanForms[section];
+    return !before || JSON.stringify(credentialForms[section]()) === before;
+  }
 
-  const answer = config.answer || {};
-  $('answer-auto-web').checked = !!answer.auto_web;
-  const chatWeb = $('allow-web');
-  if (chatWeb.checked === CHAT_WEB_DEFAULT) chatWeb.checked = !!answer.auto_web;
-  CHAT_WEB_DEFAULT = !!answer.auto_web;
-  $('answer-threshold').value = answer.web_trigger_score;
-  $('answer-maxpages').value = answer.max_web_pages;
+  if (refreshForm('llm')) {
+    const llm = config.llm || {};
+    const presetId = llm.preset || 'custom';
+    $('llm-preset').value = PROVIDER_MAP[presetId] ? presetId : 'custom';
+    applyPreset(true);                     // 只刷新说明文字，不覆盖已保存的值
+    $('llm-base').value = llm.base_url || '';
+    $('llm-model').value = llm.model || '';
+    $('llm-key').value = '';
+    $('llm-temp').value = llm.temperature;
+    $('llm-maxtokens').value = llm.max_tokens;
+    $('llm-timeout').value = llm.timeout;
+    const keyInfo = llm.key || {};
+    $('llm-key-state').textContent = keyInfo.set
+      ? ('已保存 Key：' + keyInfo.preview + '（留空保存表示不修改）')
+      : '尚未保存 API Key';
+    cleanForms.llm = JSON.stringify(llmPayload());
+  }
 
-  const kb = config.kb || {};
-  $('kb-topk').value = kb.top_k;
-  $('kb-chunksize').value = kb.chunk_size;
-  $('kb-overlap').value = kb.chunk_overlap;
+  if (refreshForm('search')) {
+    const search = config.search || {};
+    $('search-provider').value = search.provider || 'bocha';
+    $('search-bocha').value = '';
+    $('search-tavily').value = '';
+    $('search-serper').value = '';
+    $('search-max').value = search.max_results;
+    $('search-fallback').checked = !!search.free_fallback;
+    $('search-bocha').placeholder = (search.bocha_key && search.bocha_key.set) ? ('已保存：' + search.bocha_key.preview + '（留空不变）') : '留空表示不修改';
+    $('search-tavily').placeholder = (search.tavily_key && search.tavily_key.set) ? ('已保存：' + search.tavily_key.preview + '（留空不变）') : '留空表示不修改';
+    $('search-serper').placeholder = (search.serper_key && search.serper_key.set) ? ('已保存：' + search.serper_key.preview + '（留空不变）') : '留空表示不修改';
+    cleanForms.search = JSON.stringify(searchPayload());
+  }
+
+  if (full || saved.answer) {
+    const answer = config.answer || {};
+    $('answer-auto-web').checked = !!answer.auto_web;
+    const chatWeb = $('allow-web');
+    if (chatWeb.checked === CHAT_WEB_DEFAULT) chatWeb.checked = !!answer.auto_web;
+    CHAT_WEB_DEFAULT = !!answer.auto_web;
+    $('answer-threshold').value = answer.web_trigger_score;
+    $('answer-maxpages').value = answer.max_web_pages;
+  }
+
+  if (full || saved.kb) {
+    const kb = config.kb || {};
+    $('kb-topk').value = kb.top_k;
+    $('kb-chunksize').value = kb.chunk_size;
+    $('kb-overlap').value = kb.chunk_overlap;
+  }
 
   const auto = config.auto_update || {};
-  $('auto-enabled').checked = !!auto.enabled;
-  $('auto-startup').checked = !!auto.on_startup;
-  $('auto-interval').value = auto.interval_hours;
-  $('auto-maxpages').value = auto.max_pages_per_run;
-  $('auto-maxtopics').value = auto.max_topics_per_run;
-  $('update-enabled').checked = !!auto.enabled;
-  const blocked = auto.blocked_domains || [];
-  $('blocked-domains').value = blocked.join('\n');
-  $('blocked-count').textContent = blocked.length;
+  if (full || saved.auto_update?.enabled !== undefined) {
+    $('auto-enabled').checked = !!auto.enabled;
+    $('update-enabled').checked = !!auto.enabled;
+  }
+  if (full || saved.auto_update?.interval_hours !== undefined) {
+    $('auto-startup').checked = !!auto.on_startup;
+    $('auto-interval').value = auto.interval_hours;
+    $('auto-maxpages').value = auto.max_pages_per_run;
+    $('auto-maxtopics').value = auto.max_topics_per_run;
+  }
+  if (full || saved.auto_update?.blocked_domains !== undefined) {
+    const blocked = auto.blocked_domains || [];
+    $('blocked-domains').value = blocked.join('\n');
+    $('blocked-count').textContent = blocked.length;
+  }
 
-  const q = config.quality || {};
-  $('q-boilerplate').checked = q.filter_boilerplate !== false;
-  $('q-foreign').checked = q.reject_foreign_games !== false;
-  $('q-official').checked = q.official_priority !== false;
-  $('q-minchars').value = q.min_page_chars;
-  $('q-density').value = q.min_info_density;
+  if (full || saved.quality) {
+    const q = config.quality || {};
+    $('q-boilerplate').checked = q.filter_boilerplate !== false;
+    $('q-foreign').checked = q.reject_foreign_games !== false;
+    $('q-official').checked = q.official_priority !== false;
+    $('q-minchars').value = q.min_page_chars;
+    $('q-density').value = q.min_info_density;
+  }
 
-  // 界面与外观（主题 + 壁纸）：状态存在服务端配置里，因为每次启动端口随机、localStorage 不通用
-  const ui = config.ui || {};
-  applyTheme(ui.theme || 'dark', false);
-  applyWallpaper(ui);
-
-  // 把函数开头存下的未保存密钥内容放回去（见本函数开头注释）
-  Object.keys(pendingKeys).forEach((id) => {
-    const el = $(id);
-    if (el && pendingKeys[id]) el.value = pendingKeys[id];
-  });
+  if (full || saved.ui) {
+    const ui = config.ui || {};
+    applyTheme(ui.theme || 'dark', false);
+    applyWallpaper(ui);
+  }
 }
 
 async function loadConfig() {
+  const readId = ++configRead;
   try {
     const config = await api('/api/config');
+    if (readId !== configRead) return;
     fillConfig(config);
     // 配置文件损坏时后端会在 _notice 里带一条人话说明（见 config.py 的 load_warning）：
     // 要么「已用备份恢复」，要么「已重置为默认设置，请重新填写密钥」。
@@ -1345,9 +1369,18 @@ async function loadConfig() {
 }
 
 async function saveConfig(payload, message) {
+  // 若保存的请求还在路上，用户可能已经开始编辑下一份草稿。
+  const submittedForms = {};
+  for (const [section, read] of Object.entries(credentialForms)) {
+    // 向导提交的是独立的差量配置，不能当作同时提交了设置页上另一份未完成的草稿。
+    if (!payload[section]) continue;
+    const submitted = JSON.stringify(payload[section]);
+    if (submitted === JSON.stringify(read())) submittedForms[section] = submitted;
+  }
   try {
     const result = await api('/api/config', { method: 'POST', body: payload });
-    fillConfig(result.config);
+    configRead++;
+    fillConfig(result.config, payload, submittedForms);
     toast(message || '已保存', 'ok');
     loadState();
     return true;
@@ -1693,7 +1726,11 @@ async function wizardNext() {
   try {
     const draft = wizardPayload();
     const saved = CURRENT_CONFIG.llm || {};
+    // 保存密钥或改变目标时，连同用户刚刚确认的完整地址一起提交。
+    const target = ['preset', 'provider', 'base_url'];
+    const includeTarget = draft.api_key || target.some(key => draft[key] !== saved[key]);
     for (const key of Object.keys(draft)) {
+      if (includeTarget && target.includes(key)) continue;
       if (draft[key] === saved[key]) delete draft[key];
     }
     if (await saveConfig({ llm: draft, ui: { wizard_done: true } }, '模型配置已保存')) {
@@ -1869,6 +1906,11 @@ function bindEvents() {
   $('sources-run').addEventListener('click', runSourceIngest);
 
   $('llm-preset').addEventListener('change', () => applyPreset(false));
+  $('llm-base').addEventListener('input', () => {
+    if ($('llm-key').value) clearDraftKey('服务地址已修改，请确认地址并重新填写该服务的 Key。');
+    MODEL_OPTIONS = [];
+    hideModelList();
+  });
   $('llm-models').addEventListener('click', pullModels);
   $('blocked-save').addEventListener('click', saveBlockedDomains);
 
@@ -1939,7 +1981,14 @@ function bindEvents() {
   $('starter-asks').addEventListener('click', (event) => {
     const chip = event.target.closest && event.target.closest('[data-ask]');
     if (!chip) return;
-    if (!$('question').value.trim()) $('question').value = chip.dataset.ask;
+    const question = $('question');
+    if (question.value.trim()) {
+      question.focus();
+      toast('输入框中有未发送的内容。清空后可使用推荐问题。');
+      return;
+    }
+    if (CHAT_ABORT) return;
+    question.value = chip.dataset.ask;
     autoGrowQuestion();
     sendQuestion();
   });

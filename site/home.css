@@ -147,7 +147,7 @@ summary::-webkit-details-marker { display: none; }
   .mobile-menu summary { gap: .4rem; padding-inline: .35rem; }
   .mobile-menu nav { position: absolute; inset: 100% 0 auto; display: grid; grid-template-columns: 1fr 1fr; padding: .55rem var(--gutter) .85rem; background: #0b1828; border-block: 1px solid #344153; box-shadow: 0 .7rem 1rem #03101c38; }
   .mobile-menu nav a { min-height: 2.75rem; display: flex; align-items: center; }
-  .hero-inner { min-height: 0; display: grid; }
+  .hero-inner { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
   .hero-copy { max-width: 100%; padding: 2.3rem 0 0; grid-row: 1; }
   .game-name { font-size: .75rem; }
   .hero h1 { font-size: clamp(3.1rem, 10.8vw, 4rem); margin: .75rem 0 .92rem; }

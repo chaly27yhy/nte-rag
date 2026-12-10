@@ -40,7 +40,7 @@ from ..core import paths, providers, secrets
 from ..core.autoupdate import UpdateManager
 from ..core.fetch import Fetcher, build_fetcher
 from ..core.ingest import ingest_sources, load_seed, seed_fingerprint
-from ..core.llm import LLMError, build_embedder, build_llm
+from ..core.llm import DEFAULT_BASE_URLS, LLMError, build_embedder, build_llm, resolve_llm_endpoint
 from ..core.rag import RagEngine
 from ..core.search import build_search
 from ..core.sources import get_sources
@@ -447,7 +447,6 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     def save_config(request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
         _check(request)
         _apply_config(ctx.config, payload)
-        ctx.config.save()
         return {"ok": True, "config": ctx.config.masked_summary()}
 
     # 「测试连接」「拉取可用模型」共用 _probe_config()：一次性副本 + 地址采用规则
@@ -859,6 +858,9 @@ def _sanitize_section(section: str, values: Dict[str, Any]) -> Dict[str, Any]:
             continue
         coerced = _coerce(value, defaults[key])
         if coerced is None:
+            if section in ("llm", "embedding") and key in ("base_url", "provider", "preset"):
+                # 丢弃地址却接受同一次提交中的密钥，会把新密钥配给旧服务。
+                raise HTTPException(status_code=400, detail="模型服务地址或服务商格式不正确，请检查后重新提交")
             _LOGGER.warning("[api] 配置 %s.%s 的值类型不合法，已忽略", section, key)
             continue
         if key in limits:
@@ -868,85 +870,62 @@ def _sanitize_section(section: str, values: Dict[str, Any]) -> Dict[str, Any]:
     return clean
 
 
-def _host_of(url: str) -> str:
-    """取出 base_url 的主机名（含端口），用于「换主机就别复用旧密钥」的判断。"""
-    text = (url or "").strip()
-    if not text:
-        return ""
-    if "://" not in text:
-        text = "http://" + text
-    return (urlsplit(text).netloc or "").lower()
+def _service_origin(section: str, values: Dict[str, Any]) -> tuple[str, str, Optional[int]]:
+    """协议、主机或端口改变时，不能把已保存的凭据带到新地址。"""
+    url = str(values.get("base_url") or "").strip()
+    if not url:
+        url = resolve_llm_endpoint(values)[1] if section == "llm" else DEFAULT_BASE_URLS["openai"]
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or any(c.isspace() for c in parsed.netloc):
+            raise ValueError("invalid model endpoint")
+        # 访问 port 时也会检查端口号的合法性。
+        return parsed.scheme.lower(), parsed.hostname, parsed.port
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="模型服务地址格式不正确，请填写完整的 HTTP 或 HTTPS 地址") from exc
 
 
-def _effective_host(config: Config, payload: Dict[str, Any]) -> str:
-    """算出本次请求实际会访问的主机：优先用本次提交的值，否则用已存配置。
-
-    服务商预设也参与解析——只改 provider 不改 base_url，同样会把请求送到别的主机。
-    """
-    llm = payload.get("llm") if isinstance(payload.get("llm"), dict) else {}
-    section = config.section("llm")
-    provider = str(llm.get("provider") or section.get("provider") or "")
-    explicit = str(llm.get("base_url") if "base_url" in llm else section.get("base_url") or "").strip()
-    if explicit:
-        return _host_of(explicit)
-    return _host_of(providers.default_base_url(provider))
-
-
-def _apply_config(
-    config: Config,
-    payload: Dict[str, Any],
-    persist: bool = True,
-    allow_reuse_key: bool = False,
-) -> None:
-    """把前端提交的设置写进配置；密钥字段单独处理（掩码值视为不变）。
-
-    allow_reuse_key=False 时，如果本次请求把 LLM 请求地址换到了别的主机，又没
-    同时提交新的密钥，就清掉已存的密钥。否则「测试连接」这类接口会拿着用户的
-    真实密钥去请求一个只由请求方指定的地址，等于一个密钥外泄原语
-    （persist=False 让配置文件都不留痕，事后无从追查）。
-    """
-    if not allow_reuse_key:
-        submitted = payload.get("llm") if isinstance(payload.get("llm"), dict) else {}
-        has_new_key = bool(str(submitted.get("api_key") or "").strip())
-        if not has_new_key and config.has_secret("key_enc") and _effective_host(config, payload) != _host_of(
-            str(config.section("llm").get("base_url") or "")
-        ):
+def _apply_config(config: Config, payload: Dict[str, Any], persist: bool = True) -> None:
+    """先验证全部改动，再写入各节。保存和连接测试共用密钥与地址检查。"""
+    changes = {
+        section: _sanitize_section(section, values)
+        for section, values in payload.items()
+        if isinstance(values, dict) and isinstance(DEFAULT_CONFIG.get(section), dict)
+    }
+    for section in ("llm", "embedding"):
+        submitted = changes.get(section, {})
+        if not {"base_url", "provider", "preset", "api_key"}.intersection(submitted):
+            continue
+        saved = config.section(section)
+        if section == "llm":
+            # 探针和保存共用同一目标。只指定新预设时不沿用上一个服务的地址。
+            if "preset" in submitted:
+                preset = submitted["preset"]
+                if not submitted.get("base_url", "").strip():
+                    submitted["base_url"] = providers.default_base_url(preset)
+                submitted.setdefault("provider", providers.protocol_of(preset))
+            target = {**saved, **submitted}
+            if not str(target.get("base_url") or "").strip() and not providers.default_base_url(str(target.get("preset") or "")):
+                raise HTTPException(status_code=400, detail="请填写自定义模型服务的完整地址")
+        wanted = _service_origin(section, {**saved, **submitted})
+        if not config.has_secret("key_enc", section):
+            continue
+        submitted_key = str(submitted.get("api_key") or "").strip()
+        stored_key = _section_key(config, section)
+        brings_key = bool(submitted_key) and not secrets.is_mask_value(submitted_key, stored_key)
+        if not brings_key and wanted != _service_origin(section, saved):
             raise HTTPException(
                 status_code=400,
                 detail="更换模型服务地址后需要重新填写 API Key（避免把已保存的密钥发送到新的地址）",
             )
 
-    for section, values in (payload or {}).items():
-        if not isinstance(values, dict):
-            continue
-        if section not in _SECRET_FIELDS:
-            if section in (
-                "kb",
-                "auto_update",
-                "answer",
-                "quality",
-                "fetch",
-                "ui",
-                "privacy",
-                "llm",
-                "search",
-                "embedding",
-            ):
-                config.update_section(section, _sanitize_section(section, values), autosave=False)
-            continue
-        clean = {
-            k: v
-            for k, v in _sanitize_section(section, values).items()
-            if k not in _SECRET_FIELDS[section]
-        }
+    for section, values in changes.items():
+        secret_fields = _SECRET_FIELDS.get(section, {})
+        clean = {key: value for key, value in values.items() if key not in secret_fields}
         config.update_section(section, clean, autosave=False)
-        for field, enc_field in _SECRET_FIELDS[section].items():
+        for field, enc_field in secret_fields.items():
             if field in values:
-                # autosave=False：persist 只由本函数的最后一步决定，
-                # 否则 persist=False 会因为 set_secret 内部无条件 save() 而失效
-                config.set_secret(
-                    enc_field, str(values[field] or ""), section=section, autosave=False
-                )
+                config.set_secret(enc_field, str(values[field] or ""), section=section, autosave=False)
     if persist:
         config.save()
 
@@ -989,32 +968,10 @@ def _probe_config(config: Config, section: str, payload: Dict[str, Any]) -> Conf
     if not isinstance(values, dict):
         values = payload if isinstance(payload, dict) else None
     submitted = dict(values) if isinstance(values, dict) else {}
-    submitted_url = str(submitted.get("base_url") or "").strip()
-    submitted.pop("base_url", None)      # 地址不跟着其余字段一起进第一个副本
-    preset = str(submitted.get("preset") or "")
-    preset_url = providers.default_base_url(preset) if preset else ""
 
     probe = config.detached_copy()
     if submitted:
         _apply_config(probe, {section: submitted}, persist=False)
-
-    stored_key = _section_key(config, section)
-    saved_url = str(config.section(section).get("base_url") or "").strip()
-    submitted_key = ""
-    for field in (_SECRET_FIELDS.get(section) or {}):
-        if str(submitted.get(field) or "").strip():
-            submitted_key = str(submitted[field]).strip()
-            break
-    brings_key = bool(submitted_key) and not secrets.is_mask_value(submitted_key, stored_key)
-
-    wanted_url = submitted_url or preset_url
-    if wanted_url and stored_key and not brings_key and _host_of(wanted_url) != _host_of(saved_url):
-        raise HTTPException(
-            status_code=400,
-            detail="更换模型服务地址后需要重新填写 API Key（避免把已保存的密钥发送到新的地址）",
-        )
-    if wanted_url:
-        probe.update_section(section, {"base_url": wanted_url}, autosave=False)
     return probe
 
 
