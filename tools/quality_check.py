@@ -420,9 +420,10 @@ def test_tables() -> None:
     complete = notice.replace("<nav>站点导航</nav>", "")
     complete = complete.replace('<h1>活动安排</h1><time datetime="2026-11-25">发布时间</time>',
                                 "<h2>12月12日限定活动时间与奖励</h2>")
-    text, title, _ = extract_content(complete)
-    check("整页已保留表格时也保留只出现在小标题里的日期",
-          "12月12日限定活动" in text and len(table_mod.extract_table_facts(text, title)) == 2)
+    for selectors in ((), ("article",)):
+        text, title, _ = extract_content(complete, container_selectors=selectors)
+        check(f"整页保留表格和只出现在小标题里的日期（选择器 {selectors}）",
+              "12月12日限定活动" in text and len(table_mod.extract_table_facts(text, title)) == 2)
 
     paragraphs = "<p>活动结束前请及时核对领取进度和兑换记录。</p>" * 12
     main = f"<main><p>公告正文开始。</p>{paragraphs}<p>公告正文结束。</p></main>"

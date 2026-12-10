@@ -913,10 +913,13 @@ def extract_content(
     selectors = tuple(container_selectors) if container_selectors else ()
     # 1) 指定/通用容器 + trafilatura（对容器内 HTML 再抽一次，效果最好）
     container = pick_container(soup, selectors) if selectors else None
+    has_table = soup.find("table") is not None
     try:
         import trafilatura
 
-        source_html = str(container) if container is not None else html
+        # 含表格的短公告回退到 body 时，需要整页上下文来区分页面标题和首个小标题。
+        use_page = container is None or (has_table and container is soup.body)
+        source_html = html if use_page else str(container)
         extracted = trafilatura.extract(
             source_html,
             url=url or None,
@@ -943,7 +946,7 @@ def extract_content(
         text = _blocks_to_text(clone)
 
     text = _tidy(text)
-    if soup.find("table") is not None:
+    if has_table:
         text = _restore_flat_tables(text, container or soup).strip()
     return text, title, published
 
