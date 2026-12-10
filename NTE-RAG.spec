@@ -73,8 +73,8 @@ if _archive.is_file():
     _release_seed = write_release_seed(_archive, ROOT / "build" / "release-seed" / "onefile" / _archive.name)
     datas.append((str(_release_seed), "seed"))
 
-# 这些包需要随包的数据文件（trafilatura 的 settings.cfg、justext 的停用词表等）
-for _package in ("trafilatura", "justext", "dateparser", "htmldate", "courlan"):
+# 随包收录正文和日期提取所需的数据文件。
+for _package in ("trafilatura", "dateparser", "htmldate", "courlan"):
     datas += data_files(_package)
 
 hiddenimports = [

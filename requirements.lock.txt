@@ -22,7 +22,7 @@ pywebview==6.2.1
 regex==2026.11.30
 soupsieve==4.1.4
 starlette==1.10.0
-trafilatura==2.2.0
+trafilatura==2.4.0
 uvicorn==0.54.0
 
 # ---- 开发/打包期依赖（requirements-dev.txt 的直接依赖）----
@@ -36,20 +36,17 @@ altgraph==0.17.5
 annotated-doc==0.0.5
 annotated-types==0.8.0
 anyio==4.16.0
-babel==2.18.0
 bottle==0.13.4
 cffi==2.1.1
-charset-normalizer==3.5.1
+charset-normalizer==3.5.3
 click==8.5.0
 clr_loader==0.3.1
-courlan==1.4.0
+courlan==1.5.0
 dateparser==1.4.3
 h11==0.16.0
-htmldate==1.10.0
+htmldate==1.11.0
 httpcore==1.0.9
 idna==3.20
-justext==3.0.2
-lxml_html_clean==0.4.7
 opentelemetry-api==1.45.3
 packaging==26.3
 pefile==2024.8.26
@@ -62,7 +59,6 @@ python_dateutil==2.9.0.post0
 pytz==2026.3.post1
 pywin32_ctypes==0.2.3
 six==1.17.0
-tld==0.13.2
 typing_extensions==4.16.0
 typing_inspection==0.4.4
 tzdata==2026.4

@@ -66,7 +66,7 @@ _archive = ROOT / "seed" / "seed_kb.json"
 if _archive.is_file():
     _release_seed = write_release_seed(_archive, ROOT / "build" / "release-seed" / "onedir" / _archive.name)
     datas.append((str(_release_seed), "seed"))
-for _package in ("trafilatura", "justext", "dateparser", "htmldate", "courlan"):
+for _package in ("trafilatura", "dateparser", "htmldate", "courlan"):
     datas += data_files(_package)
 
 hiddenimports = [
