@@ -145,6 +145,10 @@
           <details id="安全与隐私"><summary>可以完全离线使用吗？</summary><p>可以。新安装时选择「先用内置资料（离线）」即可使用本地检索。如果以前配置了云端模型，改用本机模型或在设置中清空模型名并保存。关闭默认和本次问答补查、定时更新，即可离线查询。</p></details>
           <details><summary>怎样区分回答引用和候选资料？</summary><p>回答中的有效编号对应下方来源卡片。模型没有给出有效编号时，程序会把检索到的资料单独列为候选。活动时间和数值可点开对应版本的官方公告核对。</p></details>
           <details id="发布产物与哈希校验"><summary>便携 ZIP 和单文件版怎么选？</summary><p>推荐便携 ZIP，解压后启动更直接。单文件 EXE 启动时会在 Windows 临时目录解包。需要核对文件时，请使用同一版本发布页提供的 <code>SHA256SUMS.txt</code>。<a href="https://github.com/chaly27yhy/nte-rag/releases/latest">打开发行页</a></p></details>
+          <details id="升级与资料迁移">
+            <summary>如何升级并保留原来的资料？</summary>
+            <p>先在旧版「关于」中确认数据目录，退出程序并备份整个目录。把新版放到新文件夹。如果资料在旧版程序旁的 <code>data</code> 文件夹里，首次启动前将它复制到新程序旁。如果使用账户目录或自定义路径，请按<a href="https://github.com/chaly27yhy/nte-rag/blob/main/docs/troubleshooting.md#升级后看不到原来的资料">资料迁移指南</a>继续使用原目录。确认资料和设置完整后，再清理旧版。</p>
+          </details>
         </div>
       </div>
     </section>

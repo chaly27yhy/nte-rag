@@ -2,7 +2,7 @@
 
 > **文档类型**：现状说明。描述的是**当前代码**的行为，不是提案。
 > 代码才是准的，这一页只做入口索引；发现不一致时以代码为准。
-> 文档时间：2026-09-23。
+> 2026-12-10 按 v1.2.3 复核了配置、数据目录、模型连接和表格抽取。
 
 这一页回答「这个项目现在是怎么跑的」。
 「为什么这样设计、踩过哪些坑」见 [development.md](development.md)（环境、打包与踩坑记录）；
@@ -41,25 +41,21 @@ run.py                             ← 打包入口（先建立包上下文，�
        ├─ 选端口         bind(("127.0.0.1", preferred)) → 失败则 bind(("127.0.0.1", 0))
        ├─ uvicorn        承载 app/server/api.py 的 FastAPI 应用（log_config=None）
        ├─ pywebview      原生窗口（子进程探测 WebView2；不可用则降级为默认浏览器）
-       └─ 生命周期       首次请求后自动导入种子库、启动更新调度器
+       └─ 生命周期       FastAPI 启动时检查并按需导入种子库，随后启动更新调度器
 ```
 
-- **一次性令牌鉴权**：`app/server/api.py` 在启动时生成 `secrets.token_urlsafe(24)`，
-  只在 `GET /` 时下发给浏览器（`HttpOnly` + `SameSite=Strict` 会话 Cookie）。
-  其余接口都要带令牌，比较用 `secrets.compare_digest`（常量时间）。
-  例外：`GET /api/health` 不需要令牌，供就绪轮询用，**只返回 `{"ok": true}`**。
-  它本机任何进程都能读，所以不顺带泄露版本与知识库后端形态；版本与 FTS 状态改由
-  已鉴权的 `GET /api/state` 提供，界面读的也是那里。
+- **会话鉴权**由 `app/server/api.py` 管理。启动时生成会话令牌，访问 `GET /` 时通过带有 `HttpOnly` 和 `SameSite=Strict` 属性的 Cookie 下发。
+  首页、静态界面资源和 `GET /api/health` 无需令牌。健康检查只返回 `{"ok": true}`，供本机就绪轮询使用。
+  默认情况下，`_check()` 用 `secrets.compare_digest` 核对请求头或 Cookie 中的令牌。版本和 FTS 状态由已鉴权的 `GET /api/state` 提供。
 - **Host 白名单**：拒绝非本机 Host 头，防 DNS rebinding。
-- **密钥**：Windows DPAPI（`CryptProtectData`）加密后存 `data/config.json`；
-  接口只回显掩码；所有日志/异常经 `app/core/secrets.py` 的 `scrub()` 脱敏。
-- **探针（「测试连接」「拉取可用模型」）**：这四个接口各服务一个设置分区，体里就是该分区的字段
-  （保存接口发的是套一层的 `{llm: {...}}`，探针两种形态都认）。探针只在 `config.detached_copy()`
-  的一次性副本上动手，活配置的内存与磁盘都不动；请求体里的 Base URL 只有在**同时带来一把新密钥**
-  时才被采用——密钥是请求方自己给的，不存在把用户已存密钥送到外部地址的路径；没带新密钥却要换主机
-  （包括只换服务商，地址来自服务端预设表）就明确报错要求重填，而不是悄悄用旧地址。
-- **数据目录**：`exe同级/data/`（便携模式）或 `%APPDATA%\NTE-RAG`，
-  由 `app/core/paths.py` 判定；只读资源与可写数据严格分开。
+- **数据目录**由 `app/core/paths.py` 的 `data_dir()` 决定。优先使用 `NTE_RAG_DATA_DIR` 指定的路径。
+  `NTE_RAG_PORTABLE=1` 使用程序旁的 `data\`，设为 `0` 则使用账户目录。未指定时，有 `portable.flag` 或程序目录可写即使用便携模式，否则通常使用 `%APPDATA%\NTE-RAG`。
+- **配置与备份**由 `app/config.py` 处理。保存时用 `_atomic_write()` 原子替换文件，正常情况下先备份可解析的旧配置。
+  主文件损坏时优先读取有效备份。主文件缺失且备份有效时，保留备份并提示手动恢复。见[配置恢复步骤](troubleshooting.md#配置文件损坏或只剩备份)。
+- **密钥**由 Windows DPAPI 加密后存入数据目录的 `config.json`。设置接口回显掩码，日志脱敏工具见 `app/core/secrets.py`。
+- **拉取模型、测试连接与保存**共用 `app/server/api.py` 的 `_apply_config()` 校验。探测时 `_probe_config()` 在一次性副本上应用表单字段，不改变当前配置或磁盘文件。
+  已保存密钥时，`_service_origin()` 比较协议、主机和端口。任一项改变都要重新提交完整密钥，掩码无效。仅路径变化可沿用原密钥。自定义模型服务必须填写完整的 HTTP 或 HTTPS 地址。
+- **前端草稿**由 `app/web/app.js` 处理。切换服务时清除未保存的密钥，切换主题或保存其他分区时不提交未保存的模型配置。首启向导与设置页都要覆盖这些交互。
 
 ---
 
@@ -113,6 +109,9 @@ ingest_sources()
 2. **结构化字段优先于表格**。来自启用来源的字段按行入库。BWIKI 异环专区已暂停，相关接口与模板记录见[历史调研](data_sources_cn.md#2026-年-9-月的历史调研)。
 3. **改数据不等于改结论**：新资料与旧结论冲突时不覆盖，并存 + 标注生效时间。
 
+**表格如何进入知识库**　`app/core/fetch.py` 的 `_restore_flat_tables()` 只还原正文中能唯一匹配、有表头且各行等宽的简单表格。遇到嵌套、合并单元格、空单元格或边界不清时保留原文。
+`app/core/tables.py` 用 `find_table_at()` 识别表格边界，再由 `split_table()` 分块。每次调用 `extract_table_facts()` 默认最多处理 8 张表，每表 60 行。
+
 ### 3.3 更新链路（`app/core/autoupdate.py` + `ingest.update_topic()`）
 
 ```
@@ -150,8 +149,8 @@ ingest_sources()
   **按 robots/黑名单规则跳过**＝主动不抓（不是失败），**过滤**＝抓到了但判为垃圾或与主题无关，
   **抓取失败**＝根本没抓到。`取到正文 = 新页面 + 过滤 + 内容未变`。
   排查数据缺口先看「抓取失败」。
-- **构建期**（`tools/seed_builder.py:290-302`）有防退化：新一轮构造出的条目数少于上一次种子时
-  不覆盖，改另存 `seed_kb.partial.json`（可用 `--allow-shrink` 强制）；
+- **构建期**由 `tools/seed_builder.py` 对比同一输出路径中已有种子的事实数。若事实变少，默认另存为 `*.partial.json`。使用新路径时请[单独对照审核](development.md#重建种子知识库)。
+  打包时 `tools/release_seed.py` 从审核种子生成发行种子，过滤暂停来源的记录。
   **运行时的 `load_seed`（`app/core/ingest.py:1257-1378`）没有这层保护**，它只按种子文件指纹
   决定要不要导入，外加新增的「逐条导入有失败就不写指纹、下次重试」，以及按撤回名单
   跳过已证伪页面（种子文件本身不改，理由见 §6）。

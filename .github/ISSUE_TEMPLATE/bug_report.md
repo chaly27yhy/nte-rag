@@ -6,20 +6,13 @@ labels: ['bug']
 assignees: ''
 ---
 
-<!--
-提交前请先确认：
-1. 你用的是最新发行版，或用最新代码 `.venv\Scripts\python.exe run.py` 复现；
-2. 已经跑过 `.venv\Scripts\python.exe run.py --selftest`，并把结果贴在下面对应位置；
-3. 正文与截图里【没有】API Key 或个人文件路径。
--->
+提交前可先查看[使用排障](https://github.com/chaly27yhy/nte-rag/blob/main/docs/troubleshooting.md)。如果涉及密钥泄露、鉴权绕过或未授权访问，请按[安全策略](https://github.com/chaly27yhy/nte-rag/blob/main/SECURITY.md)私下报告。
+
+**这是公开页面。** 请检查文字、截图和日志，遮挡密钥、令牌、个人路径和私人内容。请勿上传配置文件、备份、数据库、完整日志或数据目录。
 
 ## 发生了什么
 
-<!-- 简述现象，再补关键细节；有报错就贴原文。 -->
-
-## 你期望的结果
-
-<!-- 你原本以为会发生什么。 -->
+<!-- 简述实际表现、预期结果和出现频率。若有提示，请只摘录已脱敏的部分。 -->
 
 ## 复现步骤
 
@@ -27,47 +20,30 @@ assignees: ''
 2.
 3.
 
-<!-- 是否稳定复现？每次 / 偶尔 / 只出现过一次 -->
-
 ## 版本与运行环境
 
-- 程序版本（窗口标题栏，或 `.venv\Scripts\python.exe run.py --version` 的输出）：
-- Windows 版本（例如 Windows 11 23H2 x64）：
-- 运行方式：单文件 exe / 解压后的 onedir / 源码运行（`.venv\Scripts\python.exe run.py`）
-- 是否已安装 WebView2 运行时？Windows 11 通常自带；打不开窗口多半是缺它
-- 便携模式？（exe 同目录有 `portable.flag`）
-- 数据目录：`%APPDATA%\NTE-RAG` 还是自定义的 `NTE_RAG_DATA_DIR=`：
+- 程序版本（见「关于」或窗口标题）
+- Windows 版本与系统架构
+- 运行方式（便携 ZIP 解压版 / 单文件 EXE / 源码）
+- 数据位置（程序旁的 `data\` / 账户目录 / 自定义目录 / 不清楚，请勿粘贴完整路径）
+- 首次使用还是从旧版升级？如果是升级，请说明旧版本和是否迁移过数据。
+- 如遇窗口问题，请说明能否在默认浏览器打开，以及是否安装了 WebView2 运行时。
 
-## 自检结果
-
-<!--
-请运行 `.venv\Scripts\python.exe run.py --selftest`（源码方式）或 `NTE-RAG.exe --selftest`（发行版），
-把结尾几行贴进来；它会在数据目录下写一份 JSON 报告，需要的话也一并附上。
--->
-
-```
-（粘贴 --selftest 的输出）
-```
-
-## 日志
+## 自检结果与相关日志（可选）
 
 <!--
-请贴 `%APPDATA%\NTE-RAG\logs\app.log` 的【末尾几十行】（便携模式下在 `data\logs\app.log`）。
-日志里的密钥会被 app/core/secrets.py 自动脱敏，可以放心贴。
+请先退出程序。针对启动或运行异常，可在对应目录打开 PowerShell，任选符合运行方式的一条命令。
+- 便携 ZIP 解压版或单文件版，在 NTE-RAG.exe 所在目录运行 .\NTE-RAG.exe --selftest
+- 源码版，在仓库根目录运行 .\.venv\Scripts\python.exe run.py --selftest
+
+若窗口关闭太快，可在实际数据目录查看 selftest_report.json。只摘录 failed_checks 和相关错误，无法自检时说明现象即可。
+日志位于该目录的 logs\app.log。程序会尝试自动脱敏，粘贴前仍请检查并删除个人信息，只保留问题发生前后的必要几行。
 -->
 
-```
-（粘贴日志末尾）
+```text
+（在此填写已脱敏的失败项或日志片段）
 ```
 
 ## 补充说明
 
-<!-- 已经排除的可能、改过的配置、同时装了哪些会拦网络的软件等。 -->
-
----
-
-- 不需要提供 API Key。日志里的密钥形状会被自动脱敏，贴日志不会泄露 Key。
-- 截图注意：设置页和请求日志上可能显示 Key，带 Key 的截图不要上传。
-  界面只显示掩码，但你自己拼过的配置或第三方工具可能会显示完整值。
-- 如果是安全问题，比如能读到本不该读的数据、能绕过鉴权、能远程触发行为等，
-  请不要用公开 issue，按 [SECURITY.md](../../SECURITY.md) 的私下渠道上报。
+<!-- 例如已尝试的排查方法、近期更改的设置等。 -->

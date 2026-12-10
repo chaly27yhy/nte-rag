@@ -8,7 +8,7 @@ README 只保留**用户使用**部分（快速开始、使用说明、常见问
 返回入口：[`README.md`](../README.md) ｜ 架构与取舍：[`architecture.md`](architecture.md) ｜
 评测集说明：[`../eval/README.md`](../eval/README.md)
 
-准备发布 Windows 新版时，从[正式发版清单](#正式发版清单)开始。
+发布 Windows 新版请按[正式发版清单](#正式发版清单)操作。收尾时核对[清理与保留范围](#本地清理与保留范围)，再补充[发版验收记录](#发版验收记录)。
 
 > 这一页各部分的写作时间不同，正文里出现的数字（断言数、体积、哈希）都是**各自那一步的快照**：
 > 断言总数以当次 `tools/quality_check.py` 的输出为准，发行附件的哈希以对应 Release 的 `SHA256SUMS.txt` 为准。
@@ -27,26 +27,24 @@ README 只保留**用户使用**部分（快速开始、使用说明、常见问
 | [`eval/eval_tables.json`](../eval/eval_tables.json) | **18 题**，聚焦表格类数值（角色初始数值、弧盘效果等） |
 | [`eval/kb_report.json`](../eval/kb_report.json) | 2026-09-21 的历史体检报告。运行 `tools/kb_report.py` 查看当前种子。 |
 
-怎么跑、每题的结构与判分规则（要点覆盖率 / 来源命中率 / 该拒答时能否拒答）、
-以及 A/B 对比的做法，都写在 [`eval/README.md`](../eval/README.md) 里。要点：
+**日常回归**可直接运行下面的命令。第一条使用临时库，检查上面三份题集中符合条件的问题能否命中预期来源。第二条默认检查题目要点在 `seed/seed_kb.json` 中有没有依据。两者都无需联网或模型 Key。
 
 ```powershell
-# 跑主评测集（需要先配好模型；--limit 只跑前 N 题，--web 允许联网补充，--tag 给报告打标记）
-.venv\Scripts\python.exe tools\run_eval.py --limit 10
+.venv\Scripts\python.exe tools\run_eval.py --retrieval-only
+.venv\Scripts\python.exe tools\kb_gap_report.py
 ```
 
-- **评分需要配好可用的模型**，会产生真实 API 费用；不配模型时只有 `tools/kb_gap_report.py`
-  这类**离线**检查可用（它只核对「这道题的期望要点在本地库里有没有依据」，不花钱、不联网）。
-- `eval/report-*.json` 是运行产物，不入库。
+CI 还单独核对准确性题、国服维护公告和首次提问示例。四组命令、完整模型评测及判分规则见[评测说明](../eval/README.md#3-怎么跑)。本地生成的 `eval/report-*.json` 无需提交。
 
 ---
+
 ## 环境搭建、运行与打包
 
 ### 环境要求
 
 - Windows 10/11 x64
 - Python 3.12（本仓库用 3.12.10 验证）
-- 无需 Node.js（前端是原生 HTML/CSS/JS，没有构建链）
+- 运行和打包应用无需 Node.js。运行界面测试需要 Node.js，无需安装 npm 依赖。
 
 ### 安装依赖
 
@@ -155,58 +153,53 @@ NTE_RAG_DEV_SEARCH_API_KEY=你的博查Key
 
 ### 自带诊断工具
 
+**离线检查**可在仓库根目录运行。记录通过数、失败数和跳过原因，具体要求见[贡献指南](../CONTRIBUTING.md)。
+
 ```powershell
-.venv\Scripts\python.exe tools\crawl_probe.py --list  # 列出内置数据源
-.venv\Scripts\python.exe tools\crawl_probe.py --source official_lore  # 试抓某个数据源，看每页抽到多少字
-.venv\Scripts\python.exe tools\crawl_probe.py --url "https://example.com/a" --compare  # 对比多种正文抽取策略（站点改版时定位问题）
-.venv\Scripts\python.exe tools\kb_probe.py "薄荷" --data-dir .seed_check  # 检索诊断：这个问题到底命中了什么
-# 数据质量机制自测：清洗规则 / 来源黑名单 / 官方优先裁决 / 表格抽取 / 抓取失败可见性 / 种子库升级 /
-# 界面与合规 / 可信度派生 / 结构化接口 / JSON 响应不被 HTML 抽取吃掉 / 模板默认值与废话字段 /
-# 重复合并 / 知识库缺口口径 / 证据选择 / 版本与时效 / 评测基线数字与报告 JSON 逐列对账 /
-# 第二来源适配 / 冲突行不许被种子导出丢弃（薄荷生日那次的真 bug）/ 改名回归 / 发布件回归 /
-# 三份审计的修复回归（长问题 500 / 版本号 / superseded 投票 / 接地检验 / 种子指纹）/
-# 第二轮健壮性回归（请求级总超时 / robots 读不到就不抓 / 重试退避与 Retry-After / 连接池复用 /
-# 冷却跨实例共享 / 内容类型分流 / 壁纸边收边判 / 前端竞态与流式节流）/
-# 第三批修复回归（自检壁纸往返 / 畸形 URL / 表格串表 / 授权口径）/ 首启向导的 inert 作用域 /
-# 关于页与 README 的关键信息同步 /
-# 第四批修复回归（robots 语义 / 字词站与视频页的预置黑名单 / 主题相关性闸门）/
-# 第五批修复回归（关于页能脱离 README 单独读 / 模型 API 标成可选）/
-# 第六批修复回归（更新报告的计数口径：取到正文 / 新页面 / 内容未变 / 按规则跳过 / 抓取失败）/
-# 第七批修复回归（已证伪来源的页面级撤回：写入侧、种子导入侧、老库启动迁移）/
-# 第八批修复回归（设置页拉取模型的探针地址采用规则：两种请求体形态、换主机要重填 Key）/
-# 第九批修复回归（CI 工作流能被 GitHub 接受：工作流级只写字面量、数据目录在步骤里设置）/
-# 第十批修复回归（锁文件里的精确配套关系：pydantic 必须与 pydantic-core 同版本）/
-# 离线运行，要求失败 0。--quiet 只打印失败项。
 .venv\Scripts\python.exe tools\quality_check.py --quiet
-.venv\Scripts\python.exe tools\wiki_api_check.py --list  # 结构化接口（BWIKI 模板字段）端到端：--offline 只用缓存
-.venv\Scripts\python.exe tools\wiki_api_check.py --source bwiki_api_arc --limit 46  # 批量取原文（一次 20 页），46 条弧盘约 3 次请求
-.venv\Scripts\python.exe tools\wiki_api_check.py --category 角色 --also 角色图鉴,自机角色  # 分类名被站点改掉时的探针（每个名字 1 次请求）
-.venv\Scripts\python.exe tools\field_report.py  # 字段体检：同一模板/分类里哪些字段「所有页面同值」（= 模板默认值，不能当实体属性入库）
-.venv\Scripts\python.exe tools\field_report.py --caliber  # 口径对照：BWIKI「生命/攻击」与玩一玩「初始生命/初始攻击」能否当同一指标（结论：不能）
-.venv\Scripts\python.exe tools\build_api_eval.py --limit-chars 6 --limit-arcs 6  # 结构化字段专项题集：从缓存出题，自带「旧种子已能答」的区分度守卫
-.venv\Scripts\python.exe tools\run_eval.py --retrieval-only  # 可用来源回归，另列因来源暂停而暂缓的历史题
-.venv\Scripts\python.exe tools\run_eval.py --set eval\eval_api.json --data-dir .eval_data --tag api-new
-# 换种子做 A/B：--seed 指定种子文件，默认用临时库。显式指定 --data-dir 时用空库。
-.venv\Scripts\python.exe tools\run_eval.py --set eval\eval_api.json `
-    --seed <旧的种子文件>.json --data-dir .eval_api_old --tag api-old
-.venv\Scripts\python.exe tools\dedupe_report.py  # 近似重复/冲突体检：扫种子文件或本地库，--merge 才真的合并
-.venv\Scripts\python.exe tools\dedupe_report.py --data-dir .eval_data --merge
-.venv\Scripts\python.exe tools\consistency_report.py --file seed\seed_kb.json --show 40  # 跨来源一致性报告：同一 (实体, 字段) 被几个独立域名写过、值是否一致（默认只预演不落盘）
-.venv\Scripts\python.exe tools\consistency_report.py --data-dir .eval_data --verdict conflict --apply
-.venv\Scripts\python.exe tools\build_eval_set.py --count 60  # 评测集：生成候选题 → 人工审核 eval/eval_set.json → 跑分
-.venv\Scripts\python.exe tools\run_eval.py --tag before
-# 离线核对「这道题的期望要点在本地库里到底有没有依据」（不联网、不花钱、不用模型）：数字缺失=强信号，
-# 措辞缺失=提示；结论由人工写回评测集（kb_gap + review.comment）
-.venv\Scripts\python.exe tools\kb_gap_report.py
-.venv\Scripts\python.exe tools\kb_gap_report.py --include-drop --json-out eval\kb_gap.json
-.venv\Scripts\python.exe tools\run_eval.py --set eval\eval_tables.json --tag tables  # 表格/数值专项题集（18 题，用来单独衡量表格抽取的效果）
-.venv\Scripts\python.exe tools\crawl_probe.py --from-seed --tables  # 离线核对表格解析结果（不联网，直接读种子库里的切片）
-.venv\Scripts\python.exe tools\repair_eval_notes.py --apply --in-place  # 中文批注误写到 JSON 结构外（会让文件无法解析）时迁移回 review.comment
-.venv\Scripts\python.exe tools\secret_scan.py  # 密钥扫描（发布门禁）
-.venv\Scripts\python.exe tools\make_version_info.py  # 生成 exe 用的 Windows 版本资源（--check 只校验是否与 __version__ 一致）
-# 给发行版截图时，完整解压公开 ZIP，在新解压的 NTE-RAG 目录中启动程序。
+node --test tools/test_player_ui.cjs
+.venv\Scripts\python.exe tools\secret_scan.py
+.venv\Scripts\python.exe tools\crawl_probe.py --list
+.venv\Scripts\python.exe tools\crawl_probe.py --from-seed --tables
+.venv\Scripts\python.exe tools\kb_probe.py "薄荷" --use-seed  # 在 .probe_data 空库中导入种子，已有数据时复用该库
+.venv\Scripts\python.exe tools\dedupe_report.py
+.venv\Scripts\python.exe tools\consistency_report.py --file seed\seed_kb.json --show 40
+```
+
+**历史证据与在线诊断**请分开处理。BWIKI 已暂停，`tools/wiki_api_check.py --list` 可查看接口源配置，`tools/field_report.py` 和 `--caliber` 可复核本地缓存。要检查当前启用的来源，可单独运行下面的联网命令。
+
+```powershell
+.venv\Scripts\python.exe tools\crawl_probe.py --source official_lore
+```
+
+**模型评测**会调用配置的模型，使用收费接口时会产生费用。比较两份种子时使用相同的题集、模型和参数。下面两次运行各用一个全新的临时库。
+
+```powershell
+$oldSeed = Read-Host '输入旧种子 JSON 的完整路径'
+if (-not (Test-Path -LiteralPath $oldSeed -PathType Leaf)) { throw '未找到旧种子文件' }
+.venv\Scripts\python.exe tools\run_eval.py --set eval\eval_api.json --tag api-new
+if ($LASTEXITCODE -ne 0) { throw '当前种子评测失败' }
+.venv\Scripts\python.exe tools\run_eval.py --set eval\eval_api.json --seed $oldSeed --tag api-old
+```
+
+**写入操作**只在确认目标并备份后执行。下列工具会修改本地库、题集或生成文件。
+
+| 目的 | 工具与注意事项 |
+|---|---|
+| 合并重复记录、应用冲突裁决 | 先用 `--data-dir` 指向测试库预览。确认后才为 `dedupe_report.py` 添加 `--merge`，或为 `consistency_report.py` 添加 `--apply`。 |
+| 生成候选题 | `build_eval_set.py`、`build_api_eval.py` 用 `--out` 指向新文件，人工审核后再更新正式题集。前者调用已配置的模型，可能产生费用。后者读取历史缓存，可用 `--base-seed` 指定对照种子，跳过已有答案的题目。 |
+| 修复题集批注 | `repair_eval_notes.py --apply --in-place` 会原地写回 JSON。先检查差异并保留副本。 |
+| 核对 Windows 版本资源 | `make_version_info.py --check` 只校验。不加该参数时会生成资源文件。 |
+
+**更新发行截图**时，先完整解压公开 ZIP，在新解压的 `NTE-RAG` 目录中启动程序。
+
+```powershell
 .\NTE-RAG.exe --headless --port 8765
-# 在仓库目录另开 PowerShell。新配置的首次使用向导会由 --fresh 一并截取并关闭。
+```
+
+回到仓库目录另开 PowerShell。新配置的首次使用向导会由 `--fresh` 一并截取并关闭。
+
+```powershell
 .venv\Scripts\python.exe tools\make_readme_shots.py --port 8765 --fresh --out docs\screenshots
 ```
 
@@ -289,22 +282,10 @@ NTE_RAG_DEV_SEARCH_API_KEY=你的博查Key
 > 所以过滤放在 `load_seed()` 里，名单放在代码里。修完重跑同一个问题，回答只剩「薄荷的生日是 6月1日」；
 > 开发库 84 篇/747 条 → 83/744，发行库 82/685 → 81/682。回归断言【33】。
 >
-> **「设置页拉取模型失败、向导却能拉」的那个探针（2026-09-24 发现）。**
-> 现象是设置页里自己填 Base URL 和 Key、点「拉取可用模型」失败，而首启向导里同样配置能拉到。
-> 查出来两层：①界面发的请求体是**扁平**的 section 字段（`llmPayload()` 直接返回 `llm` 的字段），
-> 探针却按 `payload.get(section)` 读，等于整份请求体都没被读到，探针一直在拿旧配置探测；
-> ②即使读到了，探针也会把请求体里的 Base URL 一律丢掉，只认服务端预设表或上一次保存的地址。
-> 向导每一步（选服务商、填 Key、选模型）都先保存再走下一步，它的请求正好打在自己刚存下的地址上，
-> 所以看不出问题。现在探针两种请求体形态都认，地址的采用规则是：带新密钥就采用它带来的地址
-> （密钥是请求方自己给的，没有外泄路径）；不带新密钥却要换主机（包括只换服务商）时明确报
-> 「更换模型服务地址后需要重新填写 API Key」，而不是悄悄用旧地址，也不把已存密钥送到新主机；
-> 没有旧密钥可泄、或主机没变时照用请求里的地址。掩码串不算新密钥，判据
-> `secrets.is_mask_value()` 与 `Config.set_secret` 共用，免得出现「提示重填 Key、填了同样的 Key 仍被拒」。
-> 探针改成模块级函数，只动 `config.detached_copy()` 的一次性副本，活配置的内存与磁盘都不变。
-> 用无头 Edge 真点设置页时还看到两处界面问题，一并修了：失败提示原先不带程序实际请求的地址，
-> 而且程序自己发的那句「更换模型服务地址后需要重新填写 API Key」会被前端错误归类改写成
-> 「模型服务拒绝了这次请求（密钥无效或无权限）」——会被误读成 Key 打错了；现在这句有专门的
-> 归类与提示，判定顺序也被断言钉住。回归断言【34】。
+> **设置页与向导使用同一套连接检查。** 拉取模型和测试连接可接收扁平字段或按设置分区嵌套的请求。
+> `_probe_config()` 在临时副本上调用 `_apply_config()`，采用与保存时相同的地址和密钥校验，探测不会写入配置。
+> 回归时同时检查更换预设、只改变端口、只改路径、提交掩码和自定义地址留空。
+> 还要确认切换主题或保存其他分区不会带上未提交的模型设置。详见[架构与数据流](architecture.md)。
 
 > **CI 工作流被 GitHub 静默拒收（【35】）。** 推送之后，Actions 里出现两条
 > `completed / failure` 但**一个 job 都没有**的记录，页面上写着 `Invalid workflow file:
@@ -318,7 +299,7 @@ NTE_RAG_DEV_SEARCH_API_KEY=你的博查Key
 
 > **Dependabot 提过一个装不上的升级（【36】）。** PR 只改了 `requirements.lock.txt` 里的一行：
 > `pydantic_core` 从 2.46.5 升到 2.49.0。`pydantic` 2.13.5 的元数据里写死了
-> `pydantic-core==2.46.5`，两个包必须同版本，单独升 core 这一对在导入时就会对不上。
+> `pydantic-core==2.46.5`，应按该版 pydantic 声明的精确依赖锁定 core，单独升级 core 可能导致导入失败。
 > CI 当时是绿的：`requirements-dev.txt` 装的是 `requirements.txt` 里的 `>=` 范围，
 > 锁文件自身没有任何人校验，这类「绿着进来、装不上」的 PR 一直没人拦。改法有两处：
 > `.github/dependabot.yml` 的 pip 段忽略 `pydantic-core`（要升就两个包一起升），自检【36】
@@ -328,17 +309,21 @@ NTE_RAG_DEV_SEARCH_API_KEY=你的博查Key
 
 ### 重建种子知识库
 
+常规打包使用仓库内已审核的 `seed/seed_kb.json`。`tools/release_seed.py` 会过滤暂停来源的内容。只想离线查看现有种子时运行以下命令。
+
 ```powershell
-.venv\Scripts\python.exe tools\seed_builder.py --out seed\seed_kb.json `
-    --sources official_lore,official_news,moegirl_yihuan,bwiki_characters `
-    --per-source-limit 8 --with-llm
+.venv\Scripts\python.exe tools\seed_builder.py --inspect
 ```
 
-`--with-llm` 需要 `.env` 里配好模型，会额外抽取结构化知识条目（种子库质量更高）。
+若要重新采集，先检查 `.seed_build` 是否有要保留的中间库。未使用 `--resume` 时，工具会清空该工作目录。下面的联网示例只采集两个官网来源，单独生成候选文件，便于对照审核。
 
-**防退化**：如果本批条目数少于已有种子（多半是数据源被限流或封禁），
-新结果会另存为 `seed_kb.partial.json`，**不会覆盖**原种子。这不是理论问题。
-BWIKI 被 WAF 拦过一次，223 条的种子被覆盖成 110 条，表格条目从 79 掉到 0。
+```powershell
+$candidate = Join-Path '.archive' ("seed-" + [guid]::NewGuid().ToString('N') + '.json')
+.venv\Scripts\python.exe tools\seed_builder.py --out $candidate --sources 'official_lore,official_news' --per-source-limit 8
+```
+
+如需额外的模型抽取，可在配置模型后添加 `--with-llm`，可能产生费用。替换仓库种子前复核来源、授权和资料差异，再跑离线回归。
+仅在输出路径已有可读种子且原事实数大于零时，工具才会比较事实数量。默认情况下，数量减少会另存为 `*.partial.json`。写入新路径时需自行对比。
 
 ### 打包
 
@@ -391,7 +376,7 @@ dist\windows-build-<批次>\SHA256SUMS.txt
 ```powershell
 $manifest = Read-Host '粘贴本次构建末尾打印的 SHA256SUMS.txt 完整路径'
 $batchDir = Split-Path -Parent (Resolve-Path -LiteralPath $manifest -ErrorAction Stop).Path
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\verify_exe.ps1 -Batch $batchDir -PythonExe $releasePython
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\verify_exe.ps1 -Batch $batchDir -PythonExe $releasePython -Port 0
 if ($LASTEXITCODE -ne 0) { throw '本批次成品验收失败' }
 ```
 
@@ -447,17 +432,12 @@ v1.0.0 的历史验证记录（2026-09-24）：
 - GitHub 会自动为标签附带 *Source code (zip/tar.gz)*，那就是源码，不用自己再压一份；
 - 不要提交 `dist/`（已忽略）、`assets/version_info.txt`（构建产物，已忽略）与 `data/`（运行时数据）；
 - Release 说明里建议写明「中文优先、非官方、素材版权归原站」，与 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) 说法一致；
-- 1.0.0 的实测哈希（2026-09-24 最后一次重建，含首启向导 `inert` 修复、「关于」页扩写、抓取闸门修正、更新报告的计数口径修正、已证伪来源的页面级撤回、设置页拉取模型的探针地址修正，以及仓库行尾统一）：
-  `NTE-RAG.exe` =
-  `B390EE2B3D1A37E579BD794B79BDB4157DB5EFC0DE8757F65E5E71A1C8AE12F5`（42,513,558 B），
-  `NTE-RAG-onedir.zip` = `934C2698C536D34BE4AD6278CA8510081F8CD6ACA9A2503A037F223EFD940EEC`（42,773,055 B、
-  2610 条目、顶层只有 `NTE-RAG\`）。
-  重打包后哈希必然变化，请以当次 `build_exe.ps1` 的输出为准。
+- 核验历史版本时，从[对应的发行页](https://github.com/chaly27yhy/nte-rag/releases)取得同一版本的清单和附件。重建的文件可能有不同的哈希，发布前保留实际上传的批次。
 
 #### 正式发版清单
 
 1. **冻结版本与源码。** 在发行分支更新 `app/__init__.py` 的 `__version__`、`CHANGELOG.md` 和 `SECURITY.md` 的支持版本。按[主页同步清单](#仓库介绍与项目主页的同步维护)核对中英文 README、资料署名、截图、图标及下载入口。用 `git status` 检查新增资源已纳入发行提交，记下 `git rev-parse HEAD`。可以从该提交的干净检出构建，避免把开发机的配置和知识库带进包里。
-2. **打包与本地验收。** 执行[打包](#打包)和[发布前验证](#发布前验证)中的命令，记下本次批次的完整路径。在隔离的数据目录中运行 `tools/quality_check.py --quiet`，确认退出码为 0、汇总为「失败 0」，记录本次通过数和跳过原因。核对两份 EXE 的 Windows 文件版本、首次启动导入的资料数量及本版改动。v1.2.1 还检查了两个 EXE 中 16–256 像素的十档图标和浏览器页签。保留通过验收的整个批次供上传和回读比对。
+2. **打包与本地验收。** 执行[打包](#打包)和[发布前验证](#发布前验证)中的命令，记下本次批次的完整路径。在隔离的数据目录中运行 `tools/quality_check.py --quiet`，确认退出码为 0、汇总为「失败 0」，记录本次通过数和跳过原因。核对两份 EXE 的 Windows 文件版本、首次启动导入的资料数量及本版改动。检查两个 EXE 中 16–256 像素的十档图标和浏览器页签。保留通过验收的整个批次供上传和回读比对。
 
    ```powershell
    $previousDataDir = $env:NTE_RAG_DATA_DIR
@@ -483,7 +463,7 @@ v1.0.0 的历史验证记录（2026-09-24）：
    ```
 
 4. **发布 GitHub Release。** 在 Releases 创建草稿，选择刚推送的标签，写明本版变化、Windows 下载方式和便携版升级时如何迁移 `data`。从同一个 `$batchDir` 上传上表三个附件，核对文件名与字节数后发布为最新正式版。标签触发的 `windows-release` 工作会另行构建和验收，并将结果保存在 Actions 的构建产物中。公开下载由这一步上传的 Release 附件提供。[发行页](https://github.com/chaly27yhy/nte-rag/releases)
-5. **从公开入口下载验收。** 在仓库根目录运行下方 PowerShell，用新目录接收最新发行版的三个附件。它会检查最新版标签、GitHub 附件状态和字节数，并把每个下载文件与本地已验收批次逐一比较 SHA256。最后用仓库工具核对下载清单、ZIP 目录结构和压缩数据完整性。
+5. **从公开入口下载验收。** 在仓库根目录运行下方 PowerShell，用新目录接收最新发行版的三个附件。它会检查最新版标签、GitHub 附件状态和字节数，并把每个下载文件与本地已验收批次逐一比较 SHA256。再核对清单、ZIP 结构与压缩数据完整性，并实跑公开下载的单文件版和解压后的便携版。两次验收都使用 `-Port 0` 自动选择可用端口。
 
    ```powershell
    $repoUrl = 'https://github.com/chaly27yhy/nte-rag'
@@ -502,12 +482,32 @@ v1.0.0 的历史验证记录（2026-09-24）：
    }
    & $releasePython tools\release_checks.py check $downloadDir
    if ($LASTEXITCODE -ne 0) { throw '公开下载的清单或 ZIP 校验失败' }
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\verify_exe.ps1 -Batch $downloadDir -PythonExe $releasePython -Port 0
+   if ($LASTEXITCODE -ne 0) { throw '公开下载的两种 Windows 成品验收失败' }
    ```
 
-6. **验收主页与 GitHub Actions。** 等 Pages 部署到本次合并提交，用桌面和手机宽度打开[公开主页](https://chaly27yhy.github.io/nte-rag/)，实际检查下载按钮、图标、截图切换和资料来源链接。确认来源指向本次标签，更新过的图片与本地文件一致。收尾前在 [Actions](https://github.com/chaly27yhy/nte-rag/actions) 确认 `main`、标签的质量检查、标签的 `windows-release` 和 Pages 部署全部成功。
-7. **清理本轮临时文件。** 关闭验收用的程序和浏览器，记下本地正式批次、标签、合并提交及验收结果。逐个核对本轮创建的绝对路径，清理专用虚拟环境、临时源码副本、构建中间文件、截图浏览器配置和回读下载副本。源码副本中产生的正式批次先移至需保留的 `dist/windows-build-…` 目录。仓库下的 `.tmp` 可能包含登记中的工作树，可用 `git worktree list` 核对。保留正式批次、开发环境、用户数据库与配置和历史审计资料。最后运行 `git status --short --branch` 核对本地分支与远端同步。
+6. **验收主页与 GitHub Actions。** 等 Pages 部署到本次合并提交，用桌面、手机和 320 像素窄屏宽度打开[公开主页](https://chaly27yhy.github.io/nte-rag/)，实际检查下载按钮、图标、截图切换和资料来源链接。确认来源指向本次标签，更新过的图片与本地文件一致。收尾前在 [Actions](https://github.com/chaly27yhy/nte-rag/actions) 确认 `main`、标签的质量检查、标签的 `windows-release` 和 Pages 部署全部成功。
+7. **记录结果并清理。** 记下标签、合并提交、正式批次路径和检查结果。若在临时源码目录打包，先将完整批次移到保留位置，再按[本地清理与保留范围](#本地清理与保留范围)收尾。将可公开的结果补入下表，机器路径和私有报告仅留在本地。
 
-**v1.2.1 实例（2026-12-04）**　PR #24 合并至 `fe4e611`，`main` 与标签 `v1.2.1` 指向同一提交。本地 885 项质量检查通过，两份 Windows 成品验收通过，公开下载的三个文件与本地批次一致。主页按 1366 × 900 和 390 × 844 两种宽度验收，清理本轮临时文件约 507 MiB。此段数字仅记录本次发版。[PR #24](https://github.com/chaly27yhy/nte-rag/pull/24) · [v1.2.1 发行记录](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.1) · [标签构建与验收](https://github.com/chaly27yhy/nte-rag/actions/runs/47157155695)
+#### 发版验收记录
+
+以下数字记录发版当天的结果。后续验收以当次检查输出和对应版本的校验清单为准。
+
+| 版本与日期（北京时间） | 合并提交 | 本地检查及公开下载 | 线上验收 |
+|---|---|---|---|
+| [v1.2.3](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.3) · 2026-12-10 | [#29](https://github.com/chaly27yhy/nte-rag/pull/29) · `8256e0c` | 质量检查 931 项、界面测试 10 项、离线检索 99 题通过。三个附件与本地批次一致，两种 Windows 成品实跑通过 | [标签构建](https://github.com/chaly27yhy/nte-rag/actions/runs/48567500243) · [Pages](https://github.com/chaly27yhy/nte-rag/actions/runs/48567445630) · 1440 × 900、390 × 844、320 × 700 |
+| [v1.2.2](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.2) · 2026-12-10 | [#28](https://github.com/chaly27yhy/nte-rag/pull/28) · `e145702` | 质量检查 892 项、界面测试 6 项、离线检索 99 题通过。两种 Windows 成品下载后实跑通过 | [标签构建](https://github.com/chaly27yhy/nte-rag/actions/runs/48560486343) · [Pages](https://github.com/chaly27yhy/nte-rag/actions/runs/48560016459) · 1366 × 900、390 × 844 |
+| [v1.2.1](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.1) · 2026-12-04 | [#24](https://github.com/chaly27yhy/nte-rag/pull/24) · `fe4e611` | 质量检查 885 项、两种 Windows 成品验收通过。三个公开附件与本地批次一致，清理约 507 MiB 临时文件 | [标签构建](https://github.com/chaly27yhy/nte-rag/actions/runs/47157155695) · 1366 × 900、390 × 844 |
+
+v1.2.3 另用模拟服务验证了向导的 289 种预设切换组合。两种成品的文件版本均为 `1.2.3.0`，首次启动导入 37 篇文档、99 个片段和 266 条事实。[下载该版 SHA256SUMS.txt](https://github.com/chaly27yhy/nte-rag/releases/download/v1.2.3/SHA256SUMS.txt)
+
+#### 本地清理与保留范围
+
+1. 关闭本轮验收启动的程序和浏览器。核对绝对路径，逐项清理专用临时环境、源码副本、构建中间文件、浏览器测试配置和下载副本。只清除有对应源码的 Python 字节码及清空后的缓存目录。
+2. 保留最新验收通过的完整 `dist/windows-build-…` 批次。旧批次须先核对对应 Release 的三个附件、解压目录和 ZIP 内容。若发现额外文件、用户数据或校验不符，保留该批次待复核。
+3. 保留开发环境 `.venv`、`.env`、用户配置和备份、知识库及其备份、种子库、评测题集和 `eval/kb_report.json`。`data/cache/wiki_api/` 用于离线复核历史证据，清理时保留。
+4. 历史评测报告可按原相对路径压缩到本机 `.archive/`。核对文件清单、压缩包完整性和逐文件 SHA256 后再移除散件。归档可能含问题和回答，仅在本机保存。
+5. 用 `git worktree list --porcelain` 核对工作树。先运行 `git worktree prune --dry-run --verbose`，确认过期记录只指向已移除的临时目录，再运行 `git worktree prune --verbose`。最后执行 `git status --short --branch`，检查预期改动与分支状态。
 
 ### 仓库介绍与项目主页的同步维护
 

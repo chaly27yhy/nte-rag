@@ -32,7 +32,9 @@ When an answer contains a valid reference number such as `[1]`, the matching sou
 
 The portable ZIP is the recommended build. The alternative single-file EXE unpacks itself into the Windows temporary directory at startup. If that step is blocked, use the ZIP. When the native WebView2 window is unavailable, the app opens its local interface in your default browser.
 
-For startup logs, search failures and update report counts, see the [troubleshooting guide](docs/troubleshooting.md) (in Chinese).
+For a custom model service, enter the full HTTP or HTTPS URL. If you already saved a key, re-enter the appropriate key after changing the scheme, host or port. A masked preview cannot be used as a key.
+
+If your library looks empty after an upgrade, check the data directory in **关于** (About). Back up that directory before restoring settings. `config.json.bak` contains settings only. Your knowledge base lives in `knowledge.db`. See the [troubleshooting guide](docs/troubleshooting.md) (in Chinese) for recovery steps, startup logs and update reports.
 
 To verify a download, run `Get-FileHash -Algorithm SHA256 .\NTE-RAG-onedir.zip` in PowerShell and compare the result with the matching filename in `SHA256SUMS.txt` from the same release. [Releases and checksums](https://github.com/chaly27yhy/nte-rag/releases)
 
