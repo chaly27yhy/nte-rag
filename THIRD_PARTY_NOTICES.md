@@ -66,9 +66,10 @@
 | [FastAPI](https://github.com/fastapi/fastapi) | MIT | 本机 HTTP 服务；依赖 [OpenTelemetry API](https://github.com/open-telemetry/opentelemetry-python)（Apache-2.0，仅 API，不含 SDK 或导出器） |
 | [uvicorn](https://github.com/encode/uvicorn) | BSD-3-Clause | ASGI 服务器 |
 | [httpx](https://github.com/encode/httpx) | BSD-3-Clause | HTTP 客户端 |
+| [certifi](https://github.com/certifi/python-certifi) | MPL-2.0 | HTTPS 连接使用的 CA 根证书包 |
 | [BeautifulSoup4](https://www.crummy.com/software/BeautifulSoup/) | MIT | HTML 解析（依赖 soupsieve，MIT） |
 | [lxml](https://lxml.de/) | BSD-3-Clause | 解析后端 |
-| [trafilatura](https://github.com/adbar/trafilatura) | Apache-2.0 | 正文抽取（随包 `justext` BSD-2-Clause、`courlan` Apache-2.0、`htmldate` Apache-2.0、`dateparser` BSD-3-Clause） |
+| [trafilatura](https://github.com/adbar/trafilatura) | Apache-2.0 | 正文抽取（随包 `charset-normalizer` MIT、`courlan` Apache-2.0、`htmldate` Apache-2.0、`dateparser` BSD-3-Clause） |
 | [ddgs](https://github.com/deedy5/ddgs) | MIT | 联网检索 |
 | [pydantic](https://docs.pydantic.dev/) | MIT | 接口请求体校验（`app/server/api.py` 直接 import） |
 | [starlette](https://www.starlette.io/) | BSD-3-Clause | FastAPI 的底层 ASGI 框架（`app/server/api.py` 直接 import） |
@@ -95,10 +96,6 @@
 - 以上依赖**均未做修改**，各自遵循其自身许可证。若你需要严格的自证清单与哈希，
   `requirements.lock.txt` 记录了本项目实测通过的精确版本，但**不含**各包的许可正文。
   需要许可全文时请从上游发行版获取。
-- 传递依赖中有两个许可证与上表不同族：`certifi`（**MPL-2.0**，httpx 的 CA 证书包）
-  与 `tld`（**MPL-1.1 / GPL-2.0-only / LGPL-2.1-or-later 三选一**，courlan 的依赖）。
-  二者都以未修改的二进制形式随包分发，符合其许可条款；
-  如果你的分发场景对 MPL/LGPL 有额外要求，请自行评估。
 
 ## 4. 商标与同人声明
 
