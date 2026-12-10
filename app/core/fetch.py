@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import copy
 import ipaddress
 import re
 import threading
@@ -840,6 +841,23 @@ def pick_container(soup: Any, selectors: Sequence[str] = CONTENT_SELECTORS):
     return soup.body or soup
 
 
+def _standalone_table_article(soup: Any):
+    """只在数据表所属文章承载整页正文时缩小抽取范围。"""
+    body = soup.body or soup
+    if body.find("table") is None or body.find("article") is None:
+        return None
+    # 在副本中去除导航、侧栏等干扰，保留原页面供后续提取和兜底。
+    content = copy.copy(body)
+    _clean_soup(content)
+    articles = content.find_all("article", limit=2)
+    if len(articles) != 1:
+        return None
+    article = articles[0]
+    if article.select_one("table:has(th) td") is None or content.get_text(strip=True) != article.get_text(strip=True):
+        return None
+    return article
+
+
 def extract_content(
     html: str,
     url: str = "",
@@ -887,10 +905,8 @@ def extract_content(
     # 1) 指定/通用容器 + trafilatura（对容器内 HTML 再抽一次，效果最好）
     container = pick_container(soup, selectors) if selectors else None
     # 短公告可能达不到容器的 200 字门槛。连同导航一起抽取时，表格会被压成一行。
-    if (container is None or container is soup.body) and soup.find("table") is not None:
-        articles = soup.find_all("article", limit=2)
-        if len(articles) == 1 and articles[0].select_one("table:has(th) td") is not None:
-            container = articles[0]
+    if container is None or container is soup.body:
+        container = _standalone_table_article(soup) or container
     try:
         import trafilatura
 

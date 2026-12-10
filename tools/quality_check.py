@@ -417,6 +417,15 @@ def test_tables() -> None:
               and all(value in answers[1] for value in ("白帆", "所需印章：230", "兑换上限：5")),
               repr(answers))
 
+    paragraphs = "<p>活动结束前请及时核对领取进度和兑换记录。</p>" * 12
+    main = f"<main><p>公告正文开始。</p>{paragraphs}<p>公告正文结束。</p></main>"
+    for wrapper in ("aside", "div"):
+        page = notice.replace("<article>", f"{main}<{wrapper}><article>")
+        page = page.replace("</article>", f"</article></{wrapper}>")
+        text, _, _ = extract_content(page)
+        check(f"主公告与带表格的推荐文章并存时保留正文（{wrapper}）",
+              "公告正文开始" in text and "公告正文结束" in text, text[:80])
+
     parsed = table_mod.parse_tables(SAMPLE_TABLE_PAGE)
     check("能从正文里解析出表格", len(parsed) == 1, f"解析出 {len(parsed)} 张表")
     header, rows = parsed[0]
