@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -48,19 +49,69 @@ def manifest_text(batch):
     return "\n".join(entries) + "\n"
 
 
+def _check_zip_members(archive):
+    """解压或执行前检查整个目录树，避免 Windows 将不同条目写到同一个文件。"""
+    seen = set()
+    files = set()
+    for member in archive.infolist():
+        # Compress-Archive 使用反斜杠。检查原始名称，避免 zipfile 截断空字符后隐藏异常。
+        name = member.orig_filename.replace("\\", "/")
+        path = name.removesuffix("/")
+        parts = path.split("/")
+        if parts[0] != "NTE-RAG" or any(
+            not part or part.endswith((" ", ".")) or PureWindowsPath(part).is_reserved()
+            or re.search(r'[<>:"|?*\x00-\x1f]', part)
+            for part in parts
+        ):
+            raise ValueError(f"异常 ZIP 路径 {name!r}")
+
+        is_dir = name.endswith("/")
+        kind = stat.S_IFMT(member.external_attr >> 16)
+        if (
+            kind not in (0, stat.S_IFDIR if is_dir else stat.S_IFREG)
+            or (member.external_attr & stat.FILE_ATTRIBUTE_DIRECTORY and not is_dir)
+            or member.external_attr & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or (is_dir and member.file_size)
+        ):
+            raise ValueError(f"异常 ZIP 文件类型 {name!r}")
+        key = path.casefold()
+        if key in seen:
+            raise ValueError(f"Windows 下的重复 ZIP 路径 {name!r}")
+        seen.add(key)
+
+        # 仅程序同级的 data 是用户目录，依赖库也可能自带合法的 data 子目录。
+        lower = key.split("/")
+        leaf = lower[-1]
+        if (
+            lower[1:2] == ["data"] or "logs" in lower
+            or leaf in {"portable.flag", "selftest_report.json", ".env"}
+            or leaf.startswith(("config.json.", ".env."))
+            or leaf == "config.json" or leaf.endswith((".key", ".bak", ".broken", ".tmp"))
+            or re.search(r"\.(?:log|db|sqlite3?)(?:[.-]|$)", leaf)
+        ):
+            raise ValueError(f"便携 ZIP 含运行数据或私密文件 {name!r}")
+        if not is_dir:
+            files.add(path)
+
+    # 同一路径不能既是普通文件又是其它条目的父目录，检查结果不依赖打包顺序。
+    file_keys = {path.casefold() for path in files}
+    for key in seen:
+        parent = key.rpartition("/")[0]
+        while parent:
+            if parent in file_keys:
+                raise ValueError(f"ZIP 文件与目录冲突 {parent!r}")
+            parent = parent.rpartition("/")[0]
+    required = {"NTE-RAG/" + n for n in ("NTE-RAG.exe", "LICENSE", "DATA_LICENSE.md", "THIRD_PARTY_NOTICES.md")}
+    if not required <= files or not any(p.startswith("NTE-RAG/_internal/") for p in files):
+        raise ValueError("便携 ZIP 缺少程序、依赖目录或随附的许可文件")
+
+
 def check_batch(batch, extract_to=None):
     expected = manifest_text(batch)
     if (batch / MANIFEST).read_text(encoding="utf-8").splitlines() != expected.splitlines():
         raise ValueError("SHA256SUMS.txt 与本批次的两个附件不一致")
     with zipfile.ZipFile(batch / ASSETS[1]) as archive:
-        paths = {member.filename.rstrip("/") for member in archive.infolist()}
-        required = {"NTE-RAG/" + n for n in ("NTE-RAG.exe", "LICENSE", "DATA_LICENSE.md", "THIRD_PARTY_NOTICES.md")}
-        if not required <= paths or not any(p.startswith("NTE-RAG/_internal/") for p in paths):
-            raise ValueError("便携 ZIP 缺少程序、依赖目录或随附的许可文件")
-        for path in paths:
-            win = PureWindowsPath(path)
-            if not win.parts or win.parts[0] != "NTE-RAG" or ".." in win.parts or ":" in path or "\\" in path:
-                raise ValueError(f"异常 ZIP 路径 {path!r}")
+        _check_zip_members(archive)
         if extract_to:
             if any(extract_to.iterdir()):
                 raise ValueError("请指定空目录解压验证")

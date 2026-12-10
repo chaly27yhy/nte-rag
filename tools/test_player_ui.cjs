@@ -54,6 +54,151 @@ test('输入法确认候选词、普通回车、Shift+Enter', () => {
   }
 });
 
+test('点推荐问题时保留未发送的草稿，输入框空白时才发送推荐内容', () => {
+  const sent = [], notices = [];
+  const { run, element } = page({ sent, notices });
+  run(`
+    toast = msg => services.notices.push(msg);
+    autoGrowQuestion = () => {};
+    sendQuestion = () => services.sent.push($('question').value);
+    bindEvents();
+  `);
+  const question = element('question');
+  const chip = { dataset: { ask: '薄荷的生日是哪天？' } };
+  const click = () => element('starter-asks').listeners.click({ target: { closest: () => chip } });
+  question.value = '  写到一半的草稿  ';
+  click();
+  assert.equal(question.value, '  写到一半的草稿  ');
+  assert.equal(run("document.activeElement === $('question')"), true);
+  assert.match(notices[0], /未发送/);
+  assert.deepEqual(sent, []);
+  question.value = '   ';
+  click();
+  assert.deepEqual(sent, [chip.dataset.ask]);
+  question.value = '';
+  run('CHAT_ABORT = {}');
+  click();
+  assert.equal(question.value, '');
+  assert.equal(sent.length, 1);
+});
+
+function settingsPage() {
+  const config = {
+    llm: { preset: 'saved', provider: 'openai', base_url: 'https://saved.invalid/v1', model: 'saved-model',
+      temperature: 0.3, max_tokens: 3000, timeout: 120, key: { set: true, preview: '****1234' } },
+    search: { provider: 'bocha', max_results: 6, free_fallback: true },
+    auto_update: { enabled: false, interval_hours: 24, blocked_domains: [] }, ui: { theme: 'dark' }
+  };
+  const calls = [];
+  const services = { config, async request(url, options) {
+    calls.push({ url, body: options && JSON.parse(JSON.stringify(options.body)) });
+    const reply = JSON.parse(JSON.stringify(config));
+    if (url !== '/api/config') return { ok: true };
+    return options ? { config: reply } : reply;
+  } };
+  const { run, element } = page(services);
+  run(`
+    api = (...args) => services.request(...args);
+    toast = loadState = applyTheme = applyWallpaper = () => {};
+    PROVIDER_MAP = {
+      saved: {id:'saved', protocol:'openai', base_url:'https://saved.invalid/v1'},
+      other: {id:'other', protocol:'anthropic', base_url:'https://other.invalid/v1'}
+    };
+    bindEvents();
+    fillConfig(JSON.parse(JSON.stringify(services.config)));
+  `);
+  return { run, element, services, config, calls };
+}
+
+test('切换主题、局部保存和重进设置后，测试连接使用整份草稿，保存仅清空本组已提交的 Key', async () => {
+  const { run, element, config, calls } = settingsPage();
+  element('llm-preset').value = 'other';
+  element('llm-preset').listeners.change();
+  element('llm-key').value = 'draft-for-other';
+  element('llm-model').value = 'draft-model';
+  element('search-provider').value = 'tavily';
+  element('search-tavily').value = 'draft-for-search';
+  element('auto-interval').value = '18';
+  await run("saveConfig({ui:{theme:'light'}})");
+  await run("saveConfig({auto_update:{blocked_domains:[]}})");
+  assert.equal(element('auto-interval').value, '18');
+  await run('loadConfig()');
+  await element('llm-test').listeners.click();
+  const llmCall = calls.at(-1);
+  assert.equal(llmCall.url, '/api/config/test-llm');
+  assert.deepEqual(llmCall.body, {
+    preset: 'other', provider: 'anthropic', base_url: 'https://other.invalid/v1', model: 'draft-model',
+    api_key: 'draft-for-other', temperature: 0.3, max_tokens: 3000, timeout: 120
+  });
+  const { api_key, ...publicFields } = llmCall.body;
+  config.llm = { ...publicFields, key: { set: true, preview: '****5678' } };
+  assert.equal(await element('llm-save').listeners.click(), true);
+  assert.deepEqual(calls.at(-1).body, { llm: llmCall.body });
+  assert.equal(element('llm-key').value, '');
+  assert.match(element('llm-key-state').textContent, /5678/);
+  await element('search-test').listeners.click();
+  assert.equal(calls.at(-1).body.provider, 'tavily');
+  assert.equal(calls.at(-1).body.tavily_key, 'draft-for-search');
+  config.search.provider = 'tavily';
+  await element('search-save').listeners.click();
+  assert.equal(element('search-tavily').value, '');
+  config.llm.model = 'reset-model';
+  await run('loadConfig()');
+  assert.equal(element('llm-model').value, 'reset-model');
+});
+
+test('保存失败或旧请求返回时保留新草稿，换地址或服务商时清除原地址的临时密钥', async () => {
+  const { run, element, services, config } = settingsPage();
+  const key = element('llm-key');
+  key.value = 'first-draft';
+  services.request = async () => { throw new Error('save failed'); };
+  assert.equal(await element('llm-save').listeners.click(), false);
+  assert.equal(key.value, 'first-draft');
+  let finish;
+  services.request = () => new Promise(resolve => { finish = resolve; });
+  const saving = element('llm-save').listeners.click();
+  key.value = 'next-draft';
+  finish({ config });
+  assert.equal(await saving, true);
+  assert.equal(key.value, 'next-draft');
+  element('llm-base').value = 'https://new.invalid/v1';
+  element('llm-base').listeners.input();
+  assert.equal(key.value, '');
+  key.value = 'new-host-only';
+  element('llm-preset').value = 'other';
+  element('llm-preset').listeners.change();
+  assert.equal(key.value, '');
+  assert.equal(element('llm-model').value, '');
+  assert.equal(element('llm-base').value, 'https://other.invalid/v1');
+  assert.equal(run('llmPayload().api_key'), undefined);
+});
+
+test('向导局部保存不冒充设置页提交，完整保存后迟到的旧读取不能回滚设置', async () => {
+  const { run, element, services, config } = settingsPage();
+  const old = JSON.parse(JSON.stringify(config));
+  element('llm-model').value = 'pending-model';
+  element('llm-key').value = 'pending-key';
+  config.llm.model = 'wizard-model';
+  await run("saveConfig({llm:{model:'wizard-model'}, ui:{wizard_done:true}})");
+  assert.equal(run('CURRENT_CONFIG.llm.model'), 'wizard-model');
+  assert.equal(element('llm-model').value, 'pending-model');
+  assert.equal(element('llm-key').value, 'pending-key');
+  let finishRead;
+  const request = services.request;
+  services.request = (url, options) => options ? request(url, options)
+    : new Promise(resolve => { finishRead = resolve; });
+  const loading = run('loadConfig()');
+  config.llm.model = 'pending-model';
+  element('search-bocha').value = 'search-key';
+  await run('saveConfig({llm:llmPayload(), search:searchPayload(), ...miscPayload()})');
+  finishRead(old);
+  await loading;
+  assert.equal(run('CURRENT_CONFIG.llm.model'), 'pending-model');
+  assert.equal(element('llm-model').value, 'pending-model');
+  assert.equal(element('llm-key').value, '');
+  assert.equal(element('search-bocha').value, '');
+});
+
 test('向导沿用自定义配置，只写改动的字段，保存失败后可原地重试', async () => {
   let payload, closed = false, success = false;
   const { run, element } = page({
@@ -76,8 +221,13 @@ test('向导沿用自定义配置，只写改动的字段，保存失败后可�
   assert.deepEqual(payload, { llm: { model: 'new' }, ui: { wizard_done: true } });
   assert.equal(closed, false);
   assert.equal(run('WIZARD_STEP'), 4);
+  element('wizard-key').value = 'fixture-key';
   success = true;
   await run('wizardNext()');
+  assert.deepEqual(payload.llm, {
+    preset: 'custom', provider: 'openai', base_url: 'http://127.0.0.1:9000/v1',
+    model: 'new', api_key: 'fixture-key'
+  });
   assert.equal(closed, true);
 });
 

@@ -100,41 +100,32 @@ def find_table_at(lines: Sequence[str], start: int = 0) -> Optional[Tuple[int, i
     按「第一个分隔行」解析，表头会变成 `['添加弧盘','']`，于是每一行的
     列名都对不上、全部被丢弃——这正是「弧盘图鉴抓到了却 0 条数值条目」的原因。
 
-    这里的做法：把每个分隔行都当成候选，选**列数最吻合数据行**的那个。
+    按原文顺序找第一张有匹配数据行的表。按钮行后面紧跟下一张表的表头，
+    没有自己的数据；后面更长的表也不能挤掉前面的短表。
     """
-    separators = [i for i, line in enumerate(lines) if i >= start and is_separator_row(line)]
-
-    best: Optional[Tuple[int, int, int]] = None
-    best_score = 0
-    for index in separators:
-        if index == 0:
+    for index in range(start + 1, len(lines) - 1):
+        if not is_separator_row(lines[index]) or is_separator_row(lines[index - 1]):
             continue
         header = split_cells(lines[index - 1])
         if not _looks_like_header(header):
             continue
-        nxt = next((item for item in separators if item > index), len(lines))
-        # 下一个分隔行的**上一行**通常是下一张表的表头：那是下一张表的行，不是本表的数据行。
-        # 旧实现直接把 `nxt` 当本表数据结束位置，于是下一张表的表头被当成本表的一行数据，
-        # 产出以列名为标题、confidence 0.9 的假事实（`c（P）` / `b：d`）。
-        # 只有当那一行确实像表头时才把边界前移一行让给下一张表，否则本表一直吃到 `nxt`。
-        end = nxt
-        if nxt < len(lines) and nxt - 1 > index:
-            candidate = lines[nxt - 1]
-            if not is_separator_row(candidate) and _looks_like_header(split_cells(candidate)):
-                end = nxt - 1
-        score = 0
-        for cursor in range(index + 1, end):
-            cells = split_cells(lines[cursor])
-            if not any(cells):
-                continue
-            diff = abs(len(cells) - len(header))
-            if diff == 0:
-                score += 2
-            elif diff == 1:
-                score += 1      # 末尾多/少一个空单元格很常见，宽容处理
-        if score > best_score:
-            best, best_score = (index - 1, index, end), score
-    return best
+        end = index + 1
+        # 兼容数据行省略外侧竖线的旧表。完整带框的表遇到「栏目 | 说明」即结束。
+        framed = is_table_row(lines[end])
+        matched = False
+        while end < len(lines):
+            line = lines[end]
+            if "|" not in line or (framed and not is_table_row(line)) or is_separator_row(line):
+                break
+            cells = split_cells(line)
+            if end + 1 < len(lines) and is_separator_row(lines[end + 1]) and _looks_like_header(cells):
+                break  # 下一张表的表头不能算作本表的数据行
+            if any(cells) and cells != header and abs(len(cells) - len(header)) <= 1:
+                matched = True  # 末尾多/少一个空单元格很常见
+            end += 1
+        if matched:
+            return index - 1, index, end
+    return None
 
 
 def looks_like_table(block: str) -> bool:
@@ -162,41 +153,43 @@ def split_table(block: str, size: int) -> List[str]:
     「输出 / 爆发输出」这些值属于哪一列。
     """
     lines = [line for line in (block or "").splitlines() if line.strip()]
-    if not lines:
-        return []
-    found = find_table_at(lines)
-    if found:
-        head_index, separator, end = found
-        header = lines[head_index : separator + 1]   # 表头 + 分隔行
-        body = lines[separator + 1 : end]
-        rest = lines[end:]
-    else:
-        header, body, rest = lines[:1], lines[1:], []
-    if not body:
-        return [block]
-
-    header_len = sum(len(item) + 1 for item in header)
     pieces: List[str] = []
-    current: List[str] = []
-    length = header_len
-    for row in body:
-        if current and length + len(row) + 1 > size:
-            pieces.append("\n".join(header + current))
-            current, length = [], header_len
-        current.append(row)
-        length += len(row) + 1
-    if current:
-        pieces.append("\n".join(header + current))
-    if rest:
-        pieces.extend(split_table("\n".join(rest), size))
-    return pieces or [block]
+    start = 0
+    # 按游标处理连续小表，避免每张表都复制剩余全文并递归调用。
+    while start < len(lines):
+        found = find_table_at(lines, start)
+        if found:
+            head_index, separator, end = found
+            # 表间的小标题只跟随下一张表的首片，不带入 BWIKI 按钮行。
+            prefix = [line for line in lines[start:head_index] if not is_table_row(line)]
+            header = lines[head_index : separator + 1]
+            body = lines[separator + 1 : end]
+        else:
+            prefix, header, body = [], lines[start : start + 1], lines[start + 1 :]
+            end = len(lines)
+        if not body:
+            pieces.extend(header)
+            break
+
+        header_len = sum(len(item) + 1 for item in header)
+        current: List[str] = []
+        length = header_len + sum(len(item) + 1 for item in prefix)
+        for row in body:
+            if current and length + len(row) + 1 > size:
+                pieces.append("\n".join(prefix + header + current))
+                prefix = []
+                current, length = [], header_len
+            current.append(row)
+            length += len(row) + 1
+        pieces.append("\n".join(prefix + header + current))
+        start = end
+    return pieces
 
 
 def parse_tables(text: str) -> List[Tuple[List[str], List[List[str]]]]:
     """从文本里解析出所有 markdown 表格，返回 [(表头, 数据行)]。
 
-    定位表头交给 `find_table_at`（它会挑出列数最吻合的那个分隔行），
-    这里只负责把数据行整理干净。
+    `find_table_at` 按顺序定位每张表的起止位置，这里只负责把数据行整理干净。
     """
     tables: List[Tuple[List[str], List[List[str]]]] = []
     lines = (text or "").splitlines()

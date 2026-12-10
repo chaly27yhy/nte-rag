@@ -176,11 +176,12 @@ class LLMClient:
         max_tokens: int = 3000,
         timeout: float = 120,
         extra_headers: Optional[Dict[str, str]] = None,
+        allow_default_url: bool = True,
     ) -> None:
         self.provider = (provider or "openai").lower()
         if self.provider not in PROVIDERS:
             self.provider = "openai"
-        self.base_url = normalize_base_url(self.provider, base_url)
+        self.base_url = normalize_base_url(self.provider, base_url) if allow_default_url else base_url
         self.api_key = api_key or ""
         self.model = model or ""
         self.temperature = float(temperature)
@@ -219,21 +220,23 @@ class LLMClient:
     # ------------------------------------------------------------------
 
     def _endpoint(self) -> str:
+        if not self.base_url:
+            return ""
         if self.provider == "openai":
-            base = self.base_url or DEFAULT_BASE_URLS["openai"]
+            base = self.base_url
             if base.endswith("/chat/completions"):
                 return base
             if base.endswith("/v1") or "/v1" in base or base.endswith("/v1beta"):
                 return _join_url(base, "chat/completions")
             return _join_url(base, "v1/chat/completions")
         if self.provider == "anthropic":
-            base = self.base_url or DEFAULT_BASE_URLS["anthropic"]
+            base = self.base_url
             if base.endswith("/messages"):
                 return base
             if base.endswith("/v1"):
                 return _join_url(base, "messages")
             return _join_url(base, "v1/messages")
-        base = self.base_url or DEFAULT_BASE_URLS["gemini"]
+        base = self.base_url
         # 用户直接填了完整方法路径（…/models/gemini-x:generateContent）时原样使用。
         # 必须同时命中已知动作名：`http://127.0.0.1:8000` 这种带端口的裸地址最后一段
         # 也含冒号，只看冒号会把请求 POST 到裸主机上，报一个看不懂的 404。
@@ -322,6 +325,8 @@ class LLMClient:
     # ------------------------------------------------------------------
 
     def _ensure_ready(self) -> None:
+        if not self.base_url:
+            raise LLMError("请填写自定义模型服务的完整地址")
         if not self.api_key:
             raise LLMError("尚未配置模型 API Key，请到「设置」页填写并保存。")
         if not self.model:
@@ -534,7 +539,9 @@ class LLMClient:
     # ------------------------------------------------------------------
 
     def _models_url(self) -> str:
-        base = self.base_url or DEFAULT_BASE_URLS.get(self.provider, "")
+        base = self.base_url
+        if not base:
+            return ""
         if self.provider == "openai":
             if base.endswith("/models"):
                 return base
@@ -560,6 +567,8 @@ class LLMClient:
         界面长时间没有反应会被当成程序卡死。
         """
         url = self._models_url()
+        if not url:
+            raise LLMError("请填写自定义模型服务的完整地址")
         headers = self._headers()
         headers["Accept"] = "application/json"
         limit = min(self.timeout, 30) if timeout is None else max(1.0, float(timeout))
@@ -695,6 +704,21 @@ def extract_json(text: str) -> Any:
     raise LLMError(f"模型返回的内容不是合法 JSON：{secrets.scrub(text[:200])}")
 
 
+def resolve_llm_endpoint(section: Dict[str, Any]) -> tuple[str, str]:
+    """让保存设置、测试连接和实际请求使用完全相同的预设及默认地址。"""
+    from . import providers
+
+    preset = str(section.get("preset") or "")
+    base_url = str(section.get("base_url") or "").strip() or providers.default_base_url(preset)
+    provider = (str(section.get("provider") or "").strip() or providers.protocol_of(preset)).lower()
+    if provider not in PROVIDERS:
+        provider = "openai"
+    # 旧配置可能只有自定义预设和密钥。此时不得回落到协议的默认服务。
+    if preset.strip().lower() == "custom" and not base_url:
+        return provider, ""
+    return provider, normalize_base_url(provider, base_url)
+
+
 def build_llm(config: Any) -> LLMClient:
     """从 Config 构造对话客户端。
 
@@ -705,15 +729,12 @@ def build_llm(config: Any) -> LLMClient:
     模型名**不做任何猜测**：没填就直接报错让用户去「拉取可用模型」选，
     否则预填的名字一旦过时，界面会显示一个其实不存在的模型。
     """
-    from . import providers
-
     section = config.section("llm")
-    preset = str(section.get("preset") or "")
-    base_url = str(section.get("base_url") or "").strip() or providers.default_base_url(preset)
-    provider = str(section.get("provider") or "").strip() or providers.protocol_of(preset)
+    provider, base_url = resolve_llm_endpoint(section)
     return LLMClient(
         provider=provider,
         base_url=base_url,
+        allow_default_url=False,
         api_key=config.get_secret("key_enc", "llm"),
         model=str(section.get("model") or "").strip(),
         temperature=section.get("temperature", 0.3),

@@ -417,6 +417,39 @@ def test_tables() -> None:
               and all(value in answers[1] for value in ("白帆", "所需印章：230", "兑换上限：5")),
               repr(answers))
 
+    def notice_rows(extra="", label="蓝灯"):
+        page = notice.replace("蓝灯", label).replace("</article>", extra + "</article>")
+        text, title, _ = extract_content(page)
+        cleaned = quality.validate_page(title, text).cleaned_text
+        return text, [row["answer"] for row in table_mod.extract_table_facts(cleaned, title)]
+
+    for label in ("蓝  灯", "蓝&nbsp;灯", "蓝<span>灯</span>"):
+        _, answers = notice_rows(label=label)
+        check(f"表格单元格中的空白和行内标记不影响数值对齐（{label}）",
+              len(answers) == 2 and "蓝灯" in answers[0].replace(" ", "")
+              and "所需印章：120" in answers[0] and "所需印章：230" in answers[1], repr(answers))
+
+    text, answers = notice_rows("<p>领取期间 | 活动积分 | 账户中心</p>")
+    check("表后的栏目文字保留在正文，但不成为兑换条目",
+          "账户中心" in text and len(answers) == 2 and "蓝灯" in answers[0] and "白帆" in answers[1],
+          repr(answers))
+    extra_table = (
+        "<table><thead><tr><th>名称</th><th>兑换印章</th><th>公示次数</th></tr></thead>"
+        "<tbody><tr><td>紫卡</td><td>5</td><td>8</td></tr><tr><td>红卡</td><td>6</td><td>9</td></tr>"
+        "<tr><td>黑卡</td><td>7</td><td>10</td></tr></tbody></table>"
+    )
+    for heading in ("", "<h2>附表新公告</h2>"):
+        text, answers = notice_rows(heading + extra_table)
+        labels = ("蓝灯", "白帆", "紫卡", "红卡", "黑卡")
+        check(f"后一张长表不挤掉前表，各表使用自己的表头（有小标题={bool(heading)}）",
+              len(answers) == 5 and all(label in answer for label, answer in zip(labels, answers))
+              and "所需印章：120" in answers[0] and "公示次数：10" in answers[-1], repr(answers))
+    check("表格切片保留两表之间的小标题且只出现一次",
+          "\n".join(table_mod.split_table(text, 100)).count("附表新公告") == 1)
+
+    repeated = "| 名称 | 数值 |\n| --- | --- |\n| 甲 | 1 |\n" * 1050
+    check("大量连续小表分片不依赖递归深度", len(split_table(repeated, 100)) == 1050)
+
     complete = notice.replace("<nav>站点导航</nav>", "")
     complete = complete.replace('<h1>活动安排</h1><time datetime="2026-11-25">发布时间</time>',
                                 "<h2>12月12日限定活动时间与奖励</h2>")
@@ -2963,6 +2996,12 @@ def test_packaging_scripts() -> None:
         "function Stop-ExeProcesses" in verify_text
         and verify_text.count("Stop-ExeProcesses -ExePath $targetExe") >= 2,
     )
+    check("成品自解包目录限制在验收工作区且进程启动后恢复环境",
+          "$processTemp = Join-Path $workspace 'temp'" in verify_text
+          and "$env:TEMP = $env:TMP = $processTemp" in verify_text
+          and "$env:TEMP = $oldTemp" in verify_text and "$env:TMP = $oldTmp" in verify_text)
+    check("服务验收核对实例数据目录和版本，避免误用其他实例",
+          "$state.paths.data_dir -ne $dataDir" in verify_text and "$state.version -ne $report.version" in verify_text)
     check(
         "服务没停干净会判失败，不再静默放过",
         "server-not-stopped" in verify_text,
@@ -2970,7 +3009,7 @@ def test_packaging_scripts() -> None:
     check(
         "临时验证目录没删掉会判失败，不再静默放过",
         "workspace-not-removed" in verify_text
-        and verify_text.count("Test-Path $workspace") >= 2,
+        and verify_text.count("Test-Path -LiteralPath $workspace") >= 2,
     )
     check(
         "每次成品验证分配独立工作区，目录冲突时终止",
@@ -3531,11 +3570,33 @@ def test_release_assets() -> None:
         sample = Path(scratch)
         exe, portable = (sample / name for name in ASSETS)
         exe.write_bytes(b"sample exe")
-        with zipfile.ZipFile(portable, "w") as archive:
-            for name in ("NTE-RAG.exe", "LICENSE", "DATA_LICENSE.md", "THIRD_PARTY_NOTICES.md", "_internal/example"):
-                archive.writestr(f"NTE-RAG/{name}", name)
         manifest = sample / MANIFEST
-        manifest.write_text(manifest_text(sample), encoding="ascii")
+
+        def write_sample(extra=None, license_name="LICENSE"):
+            with zipfile.ZipFile(portable, "w") as archive:
+                for name in ("NTE-RAG.exe", license_name, "DATA_LICENSE.md", "THIRD_PARTY_NOTICES.md",
+                             "_internal/trafilatura/data/tei_corpus.dtd"):
+                    archive.writestr(f"NTE-RAG/{name}", name)
+                if extra:
+                    archive.writestr(f"NTE-RAG/{extra}", "unexpected")
+            manifest.write_text(manifest_text(sample), encoding="ascii")
+
+        unpacked = sample / "unpacked"
+        unpacked.mkdir()
+        for extra in ("license", "data/config.json.bak", "_internal/knowledge.db-wal", "logs/app.log.1",
+                      "_internal/../outside", "CON.txt", "trailing.", "LICENSE/child", "LICENSE/"):
+            if extra == "LICENSE/":
+                write_sample(license_name=extra)
+            else:
+                write_sample(extra)
+            try:
+                check_batch(sample, unpacked)
+            except ValueError:
+                rejected = not any(unpacked.iterdir())
+            else:
+                rejected = False
+            check(f"校验清单一致时也在解压前拒绝异常 ZIP 项（{extra}）", rejected)
+        write_sample()
         check_batch(sample)
         exe.write_bytes(b"changed exe")
         try:
@@ -4140,6 +4201,37 @@ def test_fixes_round3() -> None:
               f"{reloaded.get('llm', 'model')!r}")
         check("保存配置会留一份 config.json.bak（坏文件可恢复）",
               (cfg_dir / "config.json.bak").exists())
+        from unittest.mock import patch
+
+        backup = cfg_path.with_suffix(".json.bak")
+        reloaded.set("llm", "model", "new-model")
+        good = backup.read_bytes()
+        cfg_path.write_bytes(b"{invalid")
+        recovered = Config(path=cfg_path)
+        check("主文件损坏时从上一次有效备份恢复并提示",
+              recovered.get("llm", "model") == "BOM-测试模型" and bool(recovered.load_warning))
+        with patch("app.config.os.replace", side_effect=PermissionError("busy")):
+            try:
+                recovered.save()
+            except PermissionError:
+                pass
+        check("恢复后保存中断仍可重启，备份完好且没有临时文件",
+              backup.read_bytes() == good and not list(cfg_dir.glob("*.tmp"))
+              and Config(path=cfg_path).get("llm", "model") == "BOM-测试模型")
+        recovered.save()
+        check("恢复后首次保存不把损坏的主文件轮换到备份", backup.read_bytes() == good)
+        cfg_path.unlink()
+        fresh = Config(path=cfg_path)
+        fresh.save()
+        fresh.save()
+        check("只有备份时不擅自恢复旧设置，启动自动保存后仍可手动恢复",
+              fresh.get("llm", "model") != "BOM-测试模型" and "config.json.bak" in fresh.load_warning
+              and backup.read_bytes() == good)
+        cfg_path.write_text('{"llm":{"model":"keep"},"auto_update":null,"search":[],"ui":"bad"}', encoding="utf-8")
+        partial = Config(path=cfg_path)
+        check("异常配置节使用默认值，其余设置保留且可打开设置页",
+              partial.masked_summary()["llm"]["model"] == "keep" and bool(partial.get("auto_update", "topics"))
+              and bool(partial.section("search")) and bool(partial.section("ui")) and "bad" not in partial.load_warning)
         os.environ.pop(env_mod.DEV_ENV, None)
         check("开发环境变量默认不生效（必须显式 NTE_RAG_DEV_ENV=1）",
               Config(path=cfg_path).apply_dev_env() is False)
@@ -4958,17 +5050,16 @@ def test_fixes_round7() -> None:
     check("探针是模块级函数（自检能直接调它，不再藏在 create_app 里）",
           "def _probe_config(config: Config, section: str, payload: Dict[str, Any]) -> Config:"
           in api_src)
-    check("请求体里的地址不再被无条件丢弃",
-          'submitted.pop("base_url", None)' in api_src
-          and 'clean.pop("base_url", None)' not in api_src)
+    check("探针只在独立副本上应用本次提交的设置",
+          "_apply_config(probe, {section: submitted}, persist=False)" in api_src)
     check("「这次带没带新密钥」与 set_secret 共用同一套掩码判据",
           "brings_key" in api_src
           and "secrets.is_mask_value(submitted_key, stored_key)" in api_src
           and "secrets.is_mask_value(value, self.get_secret(enc_field, section))" in cfg_src
           and "len(set(" not in cfg_src)
-    check("换主机又没有新密钥时抛 400，文案与保存路径一致",
-          "_host_of(wanted_url) != _host_of(saved_url)" in api_src
-          and api_src.count("更换模型服务地址后需要重新填写 API Key") >= 2)
+    check("保存与探针共用更换地址的密钥检查",
+          "_service_origin(section, saved)" in api_src
+          and "更换模型服务地址后需要重新填写 API Key" in api_src)
     check("四处探针接口都改用新签名",
           api_src.count('_probe_config(ctx.config, "llm", payload)') == 2
           and api_src.count('_probe_config(ctx.config, "embedding", payload)') == 1
@@ -5064,6 +5155,58 @@ def test_fixes_round7() -> None:
           status_of(dict(no_key, api_key=masked))[0] == 400)
     check("重新粘贴同一把真实密钥也算带了新密钥",
           base_of(dict(no_key, api_key=saved_key)) == mock)
+
+    # 保存和探针必须在修改任何一项设置前，按实际生效的目标地址核对凭据。
+    def rejects_change(config, section, changes, probe=False):
+        original = config.as_dict()
+        try:
+            if probe:
+                apimod._probe_config(config, section, changes)
+            else:
+                apimod._apply_config(config, {"ui": {"theme": "light"}, section: changes}, persist=False)
+        except apimod.HTTPException as exc:
+            return exc.status_code == 400 and config.as_dict() == original
+        return False
+
+    for key in (masked, "***"):
+        check(f"保存时掩码不能授权已存密钥切换地址（长度 {len(key)}）",
+              rejects_change(cfg.detached_copy(), "llm", dict(no_key, api_key=key)))
+    for bad_url in ([mock], mock + "x" * 4000, "https://", "https://example.org:bad"):
+        bad_change = {"base_url": bad_url, "api_key": typed_key}
+        check(f"无效地址不能被丢弃后将新密钥配给旧服务（{str(bad_url)[:28]}）",
+              rejects_change(cfg, "llm", bad_change) and rejects_change(cfg, "llm", bad_change, probe=True))
+    custom_blank = {"preset": "custom", "base_url": " ", "api_key": typed_key}
+    check("自定义服务地址留空时，保存和探针均拒绝提交密钥",
+          rejects_change(cfg, "llm", custom_blank) and rejects_change(cfg, "llm", custom_blank, probe=True))
+    legacy = cfg.detached_copy()
+    legacy.update_section("llm", {"preset": "custom", "base_url": ""}, autosave=False)
+    client = build_llm(legacy)
+    check("旧版自定义配置缺少地址时禁止回落到其他服务",
+          not client._endpoint() and not client._models_url()
+          and _raises(client._ensure_ready, apimod.LLMError)
+          and _raises(client.list_models, apimod.LLMError))
+    preset_change = {"preset": "moonshot", "api_key": typed_key}
+    same_target = cfg.detached_copy()
+    apimod._apply_config(same_target, {"llm": preset_change}, persist=False)
+    check("仅提交新预设和凭据时，保存和探针都使用新预设地址",
+          same_target.get("llm", "base_url") == base_of(preset_change) == providers.default_base_url("moonshot"))
+    embed = cfg.detached_copy()
+    embed.update_section("embedding", {"base_url": dead}, autosave=False)
+    embed.set_secret("key_enc", saved_key, section="embedding", autosave=False)
+    for probe in (False, True):
+        check(f"嵌入服务换主机时保护原密钥（探针={probe}）",
+              rejects_change(embed, "embedding", {"base_url": mock}, probe))
+        check(f"同主机更改协议不能复用已存密钥（探针={probe}）",
+              rejects_change(cfg, "llm", {"base_url": dead.replace("http:", "https:")}, probe))
+    preset = cfg.detached_copy()
+    preset.update_section("llm", {"preset": "deepseek", "base_url": ""}, autosave=False)
+    apimod._apply_config(preset, {"llm": {"model": "updated"}, "ui": {"theme": "light"}}, persist=False)
+    check("空地址沿用原预设，允许修改模型和主题，切换服务商仍需新凭据",
+          preset.get("llm", "model") == "updated" and preset.get_secret("key_enc") == saved_key
+          and rejects_change(preset, "llm", {"preset": "openai"}))
+    apimod._apply_config(preset, {"llm": typed}, persist=False)
+    check("显式重填凭据可连同目标地址一起保存",
+          preset.get("llm", "base_url") == mock and preset.get_secret("key_enc") == typed_key)
 
     # ---- 5. 活配置与磁盘都不动
     check("探针全程不改活配置，也不落任何探针文件",

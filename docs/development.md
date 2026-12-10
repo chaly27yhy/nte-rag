@@ -406,7 +406,7 @@ if ($LASTEXITCODE -ne 0) { throw '本批次成品验收失败' }
 6. 对 exe 二进制做密钥扫描；
 7. 分发目录清洁度检查（不含 `.env` 与私钥文件）。
 
-按批次验证会核对两个附件与 `SHA256SUMS.txt`，检查 ZIP 的目录结构，分别运行单文件 EXE 和从 ZIP 实际解压的 EXE。用 `-Exe` 可以单独排查某个程序。
+按批次验证会核对两个附件与 `SHA256SUMS.txt`，检查 ZIP 的目录结构，分别运行单文件 EXE 和从 ZIP 实际解压的 EXE。用 `-Exe` 可以单独排查某个程序。默认验收端口被占用时，可传 `-Port 0` 自动分配空闲端口。脚本会核对服务返回的版本和数据目录，并把单文件版的临时解包文件限制在本次验收目录内。仅排查问题时使用 `-KeepWorkspace` 保留该目录。
 
 ### 平台要求与验证结论
 
@@ -514,7 +514,7 @@ v1.0.0 的历史验证记录（2026-09-24）：
 每次发版，或功能、界面、下载方式有变化时，按本次改动核对下面几项。GitHub Pages 从根目录的 `index.html` 发布，修改 README 后也要检查网页上对应的内容。[中文 README](../README.md) · [英文 README](../README.en.md) · [主页源码](../index.html)
 
 - [ ] **项目定位或网址有变化时**，在 GitHub 仓库首页的 About 区更新受影响的 Description、Website 或 Topics。这些字段保存在 GitHub 上。同时核对两份 README 的首段，以及网页的标题、简介和链接分享预览。[仓库首页](https://github.com/chaly27yhy/nte-rag)
-- [ ] **发布 Windows 新版时**，对照 `CHANGELOG.md`、本次 Release 的说明和实际附件。两份 README 和网页的主下载按钮都应能从 `releases/latest/download/NTE-RAG-onedir.zip` 取到便携包。附件改名时同步改链接，并核对单文件版入口和 `SHA256SUMS.txt` 中的文件名。
+- [ ] **发布 Windows 新版时**，对照 `CHANGELOG.md`、本次 Release 的说明和实际附件。升级说明要区分便携目录和账户目录。旧版使用 `%APPDATA%\NTE-RAG` 时，新目录可写会使默认位置改变，需说明 `NTE_RAG_PORTABLE=0` 和 `NTE_RAG_DATA_DIR` 的优先级。两份 README 和网页的主下载按钮都应能从 `releases/latest/download/NTE-RAG-onedir.zip` 取到便携包。附件改名时同步改链接，并核对单文件版入口和 `SHA256SUMS.txt` 中的文件名。
 - [ ] **内置资料有变化时**，以同一发行包的种子文件核对资料篇数和结构化事实条数。便携版构建时生成的文件是 `build/release-seed/onedir/seed_kb.json`。同步两份 README、网页资料栏和资料授权说明里的数字与版本，把网页的「查看资料来源」链接指向对应标签下的说明。[资料授权说明](../DATA_LICENSE.md)
 - [ ] **界面或操作步骤有变化时**，用对应发行版走一遍受影响的流程，例如跳过模型配置后提问、打开资料出处或关闭联网补查。用 `tools/make_readme_shots.py` 更新相应截图，同时核对两份 README、网页预览和常见问题。沿用旧截图时，图注保留实际拍摄的版本。[共用截图目录](screenshots/)
 - [ ] **应用图标有变化时**，更新 [PNG 源图](../app/web/icon.png)，运行 `python tools/make_icon.py` 并提交生成的 [Windows 图标](../assets/icon.ico)。核对单文件版、便携版、浏览器页签和项目主页的图标，在 16 和 32 像素下检查是否清晰。
