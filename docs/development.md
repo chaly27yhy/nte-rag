@@ -8,8 +8,10 @@ README 只保留**用户使用**部分（快速开始、使用说明、常见问
 返回入口：[`README.md`](../README.md) ｜ 架构与取舍：[`architecture.md`](architecture.md) ｜
 评测集说明：[`../eval/README.md`](../eval/README.md)
 
+准备发布 Windows 新版时，从[正式发版清单](#正式发版清单)开始。
+
 > 这一页各部分的写作时间不同，正文里出现的数字（断言数、体积、哈希）都是**各自那一步的快照**：
-> 断言总数与产物哈希的最新值以 [`README.md`](../README.md) 和 `tools/quality_check.py` 的实际输出为准。
+> 断言总数以当次 `tools/quality_check.py` 的输出为准，发行附件的哈希以对应 Release 的 `SHA256SUMS.txt` 为准。
 
 ---
 
@@ -340,14 +342,18 @@ BWIKI 被 WAF 拦过一次，223 条的种子被覆盖成 110 条，表格条目
 
 ### 打包
 
-正式打包使用 Python 3.12 的独立虚拟环境。可以放在项目目录外，已有符合锁文件的环境也可复用。
+从已冻结的发行源码根目录打开 Windows PowerShell。以下命令创建本次专用的 Python 3.12 x64 环境。后续命令沿用同一个 PowerShell 窗口中的变量。
 
 ```powershell
-$releaseEnv = Join-Path $env:TEMP 'nte-rag-release-env'
+$releaseTemp = Join-Path ([IO.Path]::GetTempPath()) ('nte-rag-release-' + [guid]::NewGuid().ToString('N'))
+$releaseEnv = Join-Path $releaseTemp 'venv'
 py -3.12 -m venv $releaseEnv
+if ($LASTEXITCODE -ne 0) { throw '创建发行环境失败' }
 $releasePython = Join-Path $releaseEnv 'Scripts\python.exe'
 & $releasePython -m pip install -r requirements-dev.txt -c requirements.lock.txt
-powershell -ExecutionPolicy Bypass -File tools\build_exe.ps1 -PythonExe $releasePython
+if ($LASTEXITCODE -ne 0) { throw '安装锁定依赖失败' }
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\build_exe.ps1 -PythonExe $releasePython
+if ($LASTEXITCODE -ne 0) { throw '构建失败，请查看本次构建日志' }
 ```
 
 脚本核对依赖版本与依赖关系，生成 Windows 版本资源，执行源码检查，构建并扫描两种发行附件。当前批次的校验清单随附件写入同一目录。
@@ -383,14 +389,16 @@ dist\windows-build-<批次>\SHA256SUMS.txt
 ### 发布前验证
 
 ```powershell
-# $batchDir 使用本次构建输出的绝对路径
-powershell -ExecutionPolicy Bypass -File tools\verify_exe.ps1 -Batch $batchDir -PythonExe $releasePython
+$manifest = Read-Host '粘贴本次构建末尾打印的 SHA256SUMS.txt 完整路径'
+$batchDir = Split-Path -Parent (Resolve-Path -LiteralPath $manifest -ErrorAction Stop).Path
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\verify_exe.ps1 -Batch $batchDir -PythonExe $releasePython
+if ($LASTEXITCODE -ne 0) { throw '本批次成品验收失败' }
 ```
 
 该脚本会在**全新的空目录**里模拟用户首次拿到产物的场景，逐项验证：
 
 1. 产物信息（体积、SHA256、形态自动识别）；
-2. `--selftest` 独立自检（11 项）：鉴权是否生效、静态资源是否齐全、知识库可读写、种子库是否导入、
+2. `--selftest` 独立自检：鉴权是否生效、静态资源是否齐全、知识库可读写、种子库是否导入、
    **界面结构完整（`ui_markup`）**、**壁纸接口读写后会原样还原用户既有壁纸（`wallpaper_roundtrip`）**；
 3. 窗口冒烟测试（`--window-test`，开窗数秒后自动关闭，不留残留）；
 4. `--headless` 实跑：轮询 HTTP 健康检查，验证无令牌请求被拒绝（403）、带令牌可正常访问；
@@ -426,7 +434,7 @@ v1.0.0 的历史验证记录（2026-09-24）：
 
 仓库里只放源码，不放构建产物。`dist/` 已被 `.gitignore` 忽略，任何 exe / zip 都不进版本库
 （二进制会迅速把仓库体积撑大，而且 Git 无法给出有意义的 diff，也容易被误以为源码可直接运行）。
-从已验收的提交打版本标签。创建 GitHub Release 草稿，选择该标签，填入本版变更说明，再上传同一构建批次的三个文件。附件上传完整后发布，核对最新版本入口和公开下载的哈希。
+从已验收的提交打版本标签。按下面的清单完成发布，并用公开下载复核下列三个附件。
 
 | Release 附件 | 用途 |
 |---|---|
@@ -445,6 +453,61 @@ v1.0.0 的历史验证记录（2026-09-24）：
   `NTE-RAG-onedir.zip` = `934C2698C536D34BE4AD6278CA8510081F8CD6ACA9A2503A037F223EFD940EEC`（42,773,055 B、
   2610 条目、顶层只有 `NTE-RAG\`）。
   重打包后哈希必然变化，请以当次 `build_exe.ps1` 的输出为准。
+
+#### 正式发版清单
+
+1. **冻结版本与源码。** 在发行分支更新 `app/__init__.py` 的 `__version__`、`CHANGELOG.md` 和 `SECURITY.md` 的支持版本。按[主页同步清单](#仓库介绍与项目主页的同步维护)核对中英文 README、资料署名、截图、图标及下载入口。用 `git status` 检查新增资源已纳入发行提交，记下 `git rev-parse HEAD`。可以从该提交的干净检出构建，避免把开发机的配置和知识库带进包里。
+2. **打包与本地验收。** 执行[打包](#打包)和[发布前验证](#发布前验证)中的命令，记下本次批次的完整路径。在隔离的数据目录中运行 `tools/quality_check.py --quiet`，确认退出码为 0、汇总为「失败 0」，记录本次通过数和跳过原因。核对两份 EXE 的 Windows 文件版本、首次启动导入的资料数量及本版改动。v1.2.1 还检查了两个 EXE 中 16–256 像素的十档图标和浏览器页签。保留通过验收的整个批次供上传和回读比对。
+
+   ```powershell
+   $previousDataDir = $env:NTE_RAG_DATA_DIR
+   try {
+       $env:NTE_RAG_DATA_DIR = Join-Path $releaseTemp 'quality-data'
+       & $releasePython tools\quality_check.py --quiet
+       if ($LASTEXITCODE -ne 0) { throw '源码质量检查失败' }
+   } finally {
+       $env:NTE_RAG_DATA_DIR = $previousDataDir
+   }
+   ```
+
+3. **推送、合并、打标签。** 在发行分支执行 `git push -u origin HEAD` 并向 `main` 创建 PR。待 GitHub 上范围依赖与锁定依赖两组检查通过后合并，其中包含界面检查和四组离线检索回归。回到本地运行 `git switch main`、`git pull --ff-only origin main`，将 `git rev-parse HEAD` 与 GitHub 上的合并提交核对。用 `git diff <已验收的发行提交> HEAD --` 比较两棵源码树。若打包输入发生变化，从合并后的源码重新打包并验收。逐条执行下面的命令，给确认过的提交创建新的附注标签。
+
+   ```powershell
+   $version = & $releasePython -B -c "from app import __version__; print(__version__)"
+   if ($LASTEXITCODE -ne 0) { throw '读取程序版本失败' }
+   $tag = 'v' + $version.Trim()
+   git tag -a $tag -m "NTE-RAG $tag" HEAD
+   if ($LASTEXITCODE -ne 0) { throw '创建标签失败，请核对版本和已有标签' }
+   git push origin "refs/tags/$tag"
+   if ($LASTEXITCODE -ne 0) { throw '推送标签失败' }
+   ```
+
+4. **发布 GitHub Release。** 在 Releases 创建草稿，选择刚推送的标签，写明本版变化、Windows 下载方式和便携版升级时如何迁移 `data`。从同一个 `$batchDir` 上传上表三个附件，核对文件名与字节数后发布为最新正式版。标签触发的 `windows-release` 工作会另行构建和验收，并将结果保存在 Actions 的构建产物中。公开下载由这一步上传的 Release 附件提供。[发行页](https://github.com/chaly27yhy/nte-rag/releases)
+5. **从公开入口下载验收。** 在仓库根目录运行下方 PowerShell，用新目录接收最新发行版的三个附件。它会检查最新版标签、GitHub 附件状态和字节数，并把每个下载文件与本地已验收批次逐一比较 SHA256。最后用仓库工具核对下载清单、ZIP 目录结构和压缩数据完整性。
+
+   ```powershell
+   $repoUrl = 'https://github.com/chaly27yhy/nte-rag'
+   $latest = Invoke-RestMethod 'https://api.github.com/repos/chaly27yhy/nte-rag/releases/latest' -ErrorAction Stop
+   if ($latest.tag_name -cne $tag -or $latest.draft -or $latest.prerelease) { throw "最新版与 $tag 不符" }
+   $downloadDir = Join-Path $releaseTemp ('public-downloads-' + [guid]::NewGuid().ToString('N'))
+   New-Item -ItemType Directory -Path $downloadDir -ErrorAction Stop | Out-Null
+   foreach ($name in 'NTE-RAG.exe', 'NTE-RAG-onedir.zip', 'SHA256SUMS.txt') {
+       $asset = @($latest.assets | Where-Object name -eq $name)
+       if ($asset.Count -ne 1 -or $asset[0].state -ne 'uploaded') { throw "公开附件异常：$name" }
+       $file = Join-Path $downloadDir $name
+       Invoke-WebRequest -UseBasicParsing "$repoUrl/releases/latest/download/$name" -OutFile $file -ErrorAction Stop
+       $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
+       $expected = (Get-FileHash -LiteralPath (Join-Path $batchDir $name) -Algorithm SHA256 -ErrorAction Stop).Hash
+       if ((Get-Item -LiteralPath $file).Length -ne $asset[0].size -or $actual -ne $expected) { throw "下载不匹配：$name" }
+   }
+   & $releasePython tools\release_checks.py check $downloadDir
+   if ($LASTEXITCODE -ne 0) { throw '公开下载的清单或 ZIP 校验失败' }
+   ```
+
+6. **验收主页与 GitHub Actions。** 等 Pages 部署到本次合并提交，用桌面和手机宽度打开[公开主页](https://chaly27yhy.github.io/nte-rag/)，实际检查下载按钮、图标、截图切换和资料来源链接。确认来源指向本次标签，更新过的图片与本地文件一致。收尾前在 [Actions](https://github.com/chaly27yhy/nte-rag/actions) 确认 `main`、标签的质量检查、标签的 `windows-release` 和 Pages 部署全部成功。
+7. **清理本轮临时文件。** 关闭验收用的程序和浏览器，记下本地正式批次、标签、合并提交及验收结果。逐个核对本轮创建的绝对路径，清理专用虚拟环境、临时源码副本、构建中间文件、截图浏览器配置和回读下载副本。源码副本中产生的正式批次先移至需保留的 `dist/windows-build-…` 目录。仓库下的 `.tmp` 可能包含登记中的工作树，可用 `git worktree list` 核对。保留正式批次、开发环境、用户数据库与配置和历史审计资料。最后运行 `git status --short --branch` 核对本地分支与远端同步。
+
+**v1.2.1 实例（2026-12-04）**　PR #24 合并至 `fe4e611`，`main` 与标签 `v1.2.1` 指向同一提交。本地 885 项质量检查通过，两份 Windows 成品验收通过，公开下载的三个文件与本地批次一致。主页按 1366 × 900 和 390 × 844 两种宽度验收，清理本轮临时文件约 507 MiB。此段数字仅记录本次发版。[PR #24](https://github.com/chaly27yhy/nte-rag/pull/24) · [v1.2.1 发行记录](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.1) · [标签构建与验收](https://github.com/chaly27yhy/nte-rag/actions/runs/47157155695)
 
 ### 仓库介绍与项目主页的同步维护
 

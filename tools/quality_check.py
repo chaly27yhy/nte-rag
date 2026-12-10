@@ -394,6 +394,28 @@ def test_tables() -> None:
 
     from app.core import tables as table_mod
     from app.core.chunk import chunk_text, looks_like_table, split_table
+    from app.core.fetch import extract_content
+
+    # 从原始 HTML 走过正文提取与清洗，捕捉表格在交给解析器前就被压平的退化。
+    notice = """<html><head><title>异环活动安排</title></head><body>
+    <nav>站点导航</nav><article><h1>活动安排</h1><time datetime="2026-11-25">发布时间</time>
+    <p>本次活动分为两个阶段，参与者可以在指定时间段内前往活动页面领取对应的纪念印章。每日首次完成任务后，活动页面会更新当日记录，请及时查看自己的参与进度。</p>
+    <p>活动结束后，参与者仍可在公示期内查看提交记录与兑换清单。两期活动分别统计，请根据下表中的活动名称、所需数量和兑换上限进行核对。具体兑换规则请以活动页面为准。</p>
+    <table><thead><tr><th>名称</th><th>所需印章</th><th>兑换上限</th></tr></thead>
+    <tbody><tr><td>蓝灯</td><td>120</td><td>3</td></tr>
+    <tr><td>白帆</td><td>230</td><td>5</td></tr></tbody></table>
+    </article></body></html>"""
+    for selectors in ((), ("article",)):
+        text, title, published = extract_content(notice, "https://example.org/event", selectors)
+        verdict = quality.validate_page(title, text)
+        rows = table_mod.extract_table_facts(verdict.cleaned_text, title)
+        answers = [row["answer"] for row in rows]
+        check(f"短公告保留表格行列、发布时间和正文（选择器 {selectors}）",
+              verdict.ok and published == "2026-11-25" and "站点导航" not in text
+              and "公示期" in text and len(answers) == 2
+              and all(value in answers[0] for value in ("蓝灯", "所需印章：120", "兑换上限：3"))
+              and all(value in answers[1] for value in ("白帆", "所需印章：230", "兑换上限：5")),
+              repr(answers))
 
     parsed = table_mod.parse_tables(SAMPLE_TABLE_PAGE)
     check("能从正文里解析出表格", len(parsed) == 1, f"解析出 {len(parsed)} 张表")

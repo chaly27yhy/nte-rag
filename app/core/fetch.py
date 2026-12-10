@@ -886,6 +886,11 @@ def extract_content(
     selectors = tuple(container_selectors) if container_selectors else ()
     # 1) 指定/通用容器 + trafilatura（对容器内 HTML 再抽一次，效果最好）
     container = pick_container(soup, selectors) if selectors else None
+    # 短公告可能达不到容器的 200 字门槛。连同导航一起抽取时，表格会被压成一行。
+    if (container is None or container is soup.body) and soup.find("table") is not None:
+        articles = soup.find_all("article", limit=2)
+        if len(articles) == 1 and articles[0].select_one("table:has(th) td") is not None:
+            container = articles[0]
     try:
         import trafilatura
 
