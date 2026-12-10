@@ -22,7 +22,7 @@ pywebview==6.2.1
 regex==2026.11.30
 soupsieve==4.1.4
 starlette==1.10.0
-trafilatura==2.2.0
+trafilatura==2.4.0
 uvicorn==0.54.0
 
 # ---- 开发/打包期依赖（requirements-dev.txt 的直接依赖）----

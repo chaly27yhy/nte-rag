@@ -16,7 +16,7 @@ certifi>=2026.10.18
 beautifulsoup4>=4.12
 soupsieve>=4.1.4
 lxml>=5.3
-trafilatura>=1.12
+trafilatura>=2.4.0
 # 经 dateparser 引入；下限包含上游的内存安全修复。
 regex>=2026.11.24
 ddgs>=9.0
