@@ -45,7 +45,7 @@
   以及海外中文版 `nte.perfectworld.com`（仅见于早期开发记录，**不是**自动来源）。
 - 已被**移除**的来源与原因（如 `9game.cn` 疑为 AI 生成内容、混淆了《异环》与其它游戏的角色）
   记录在 `app/core/sources.py` 的注释与 `docs/` 的数据来源文档中。
-- `app/core/trust.py` 根据来源等级、提取方式、跨源一致性和时效计算可信度。计算方法见[架构说明](https://github.com/chaly27yhy/nte-rag/blob/main/docs/architecture.md)。
+- `app/core/trust.py` 根据来源等级、提取方式、跨源一致性和时效计算可信度。计算方法见[架构说明](https://github.com/chaly27yhy/nte-rag/blob/v1.2.4/docs/architecture.md)。
 
 ## 2. 评测集与审计记录
 

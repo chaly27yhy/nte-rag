@@ -7,7 +7,7 @@
 - 安装与使用请看[项目首页](../README.md)。升级后找不到资料，先[核对数据目录](troubleshooting.md#升级后看不到原来的资料)。遇到配置警告，请按[配置恢复步骤](troubleshooting.md#配置文件损坏或只剩备份)处理。
 - 开发与打包请看[架构与数据流](architecture.md)和[正式发版清单](development.md#正式发版清单)。
 - 查公告和卡池可以按[两组连续追问示例](../README.md#按版本查公告和卡池)试用。提示「无法确认」时，先核对[版本、期次和补查方式](troubleshooting.md#查询某个版本时提示无法确认)。
-- 维护资料时可查[离线回归](../eval/README.md#3-怎么跑)、[本地候选版核验](development.md#本地候选版核验)、[发版验收记录](development.md#发版验收记录)和[本地清理与保留范围](development.md#本地清理与保留范围)。各版本功能变化见[更新日志](../CHANGELOG.md)。
+- 维护资料时可查[离线回归](../eval/README.md#3-怎么跑)、[本地发行核验](development.md#本地发行核验)、[发版验收记录](development.md#发版验收记录)和[本地清理与保留范围](development.md#本地清理与保留范围)。各版本功能变化见[更新日志](../CHANGELOG.md)。
 
 ---
 

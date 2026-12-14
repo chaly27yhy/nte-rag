@@ -4,7 +4,7 @@ Ask about characters, equipment (弧盘) and mainland China server announcements
 
 **[Download the portable Windows ZIP](https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip)** · [Release notes and single-file EXE](https://github.com/chaly27yhy/nte-rag/releases/latest) · [Project homepage (Chinese)](https://chaly27yhy.github.io/nte-rag/) · [中文主文档](README.md)
 
-The download links point to the latest stable release. The screenshots and [game version examples](#checking-game-versions-and-banners) show the unreleased v1.2.4 candidate.
+**[v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4) · December 14, 2026**  The app checks the game version, server and banner phase before showing results. If it cannot find matching evidence, it tells you what it could not confirm. [See the follow-up examples](#checking-game-versions-and-banners).
 
 ## Quick start
 
@@ -24,7 +24,7 @@ The web lookup checkbox beside the chat input applies to the next question. When
 
 ## Checking game versions and banners
 
-Start with the server, game version and the detail you need. These examples use the v1.2.4 candidate’s bundled data with web lookup off and no model configured. Your results may change as you add sources.
+Start with the server, game version and the detail you need. These examples use the data bundled with v1.2.4 with web lookup off and no model configured. Your results may change as you add sources.
 
 | Ask in sequence | What the local data supports |
 | --- | --- |
@@ -39,8 +39,8 @@ Start with the server, game version and the detail you need. These examples use 
 
 - Retrieval runs on your machine. A configured cloud model receives the question, relevant conversation context and selected evidence. A search provider receives the lookup query when web lookup runs.
 - To switch an existing cloud configuration to offline use, select a local model or clear the model name in Settings and save. Turn off default web lookup, clear the chat checkbox and disable scheduled updates. API keys saved in Settings are encrypted with Windows DPAPI for the current Windows account.
-- The v1.2.4 Windows release candidate contains **38 documents, 100 text passages and 266 structured facts**. It includes linked AI summaries of the November 26 maintenance schedule and the [December 9 mainland China v1.6 preview](https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html). BWIKI’s NTE section is paused and its records are excluded from the Windows bundle. See the [source inventory](docs/data_sources_cn.md) and [data credits and removal process](DATA_LICENSE.md).
-- Before upgrading, check the data directory in About, quit the app and extract the new ZIP into a separate folder. For portable installations, copy the old `data\` folder next to the new executable. Verify your settings and knowledge base before removing the old folder. Re-enter keys after switching machines or Windows accounts.
+- The v1.2.4 Windows release contains **38 documents, 100 text passages and 266 structured facts**. It includes linked AI summaries of the November 26 maintenance schedule and the [December 9 mainland China v1.6 preview](https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html). BWIKI’s NTE section is paused and its records are excluded from the Windows bundle. See the [source inventory](docs/data_sources_cn.md) and [data credits and removal process](DATA_LICENSE.md).
+- Before upgrading, check the data directory in About, quit the app, back up that entire directory and extract the new ZIP into a separate folder. For portable installations, copy the old `data\` folder next to the new executable. Verify your settings and knowledge base before removing the old folder. Re-enter keys after switching machines or Windows accounts.
 - If your data lives in `%APPDATA%\NTE-RAG`, a writable installation folder can cause the new app to start with an empty database. Set `NTE_RAG_PORTABLE=0` before launching to keep the account directory, or copy the entire account directory as `data\` next to the new executable for portable use. An explicit `NTE_RAG_DATA_DIR` takes precedence.
 
 ## Downloads and troubleshooting
@@ -51,7 +51,7 @@ For a custom model service, enter the full HTTP or HTTPS URL. If you already sav
 
 If your library looks empty after an upgrade, check the data directory in **关于** (About). Back up that directory before restoring settings. `config.json.bak` contains settings only. Your knowledge base lives in `knowledge.db`. See the [troubleshooting guide](docs/troubleshooting.md) (in Chinese) for recovery steps, startup logs and update reports.
 
-To verify a download, run `Get-FileHash -Algorithm SHA256 .\NTE-RAG-onedir.zip` in PowerShell and compare the result with the matching filename in `SHA256SUMS.txt` from the same release. [Releases and checksums](https://github.com/chaly27yhy/nte-rag/releases)
+To verify a download, run `Get-FileHash -Algorithm SHA256 .\NTE-RAG-onedir.zip` in PowerShell and compare the result with the matching filename in `SHA256SUMS.txt` from the same release. [Latest checksum file](https://github.com/chaly27yhy/nte-rag/releases/latest/download/SHA256SUMS.txt) · [All releases](https://github.com/chaly27yhy/nte-rag/releases)
 
 ## Development and feedback
 
