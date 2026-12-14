@@ -4,11 +4,13 @@ Ask about characters, equipment (弧盘) and mainland China server announcements
 
 **[Download the portable Windows ZIP](https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip)** · [Release notes and single-file EXE](https://github.com/chaly27yhy/nte-rag/releases/latest) · [Project homepage (Chinese)](https://chaly27yhy.github.io/nte-rag/) · [中文主文档](README.md)
 
-**[v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4) · December 14, 2026**  The app checks the game version, server and banner phase before showing results. If it cannot find matching evidence, it tells you what it could not confirm. [See the follow-up examples](#checking-game-versions-and-banners).
+[v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4) was released on December 14, 2026 for Windows 10 and 11.
+
+> **Already using NTE-RAG?** [Back up your library and settings](#upgrading-nte-rag) before opening the new version. If you already opened it and your old entries are missing, [check the data directory](#missing-entries-after-an-upgrade).
 
 ## Quick start
 
-1. On Windows 10 or 11, fully extract `NTE-RAG-onedir.zip`. Open the `NTE-RAG\` folder and double-click `NTE-RAG.exe`, which has a book-and-orbit icon. Keep the `_internal` folder beside it. The release includes the Python runtime.
+1. Fully extract `NTE-RAG-onedir.zip`. Open the `NTE-RAG\` folder and double-click `NTE-RAG.exe`. Keep the `_internal` folder beside it. The release includes the Python runtime.
 2. To try the bundled data first, choose **先用内置资料（离线）** (Use bundled data offline) in the setup wizard. Web lookup and scheduled updates start switched off on a fresh installation. Ask **薄荷的生日是哪天？** (“When is Mint’s birthday?”).
 3. The first local entry lists June 1. Open the link in its source card to check the character guide. The interface, bundled material and search are designed for Chinese queries.
 
@@ -35,13 +37,54 @@ Start with the server, game version and the detail you need. These examples use 
 - “下个版本什么时候上线？” looks for the nearest future launch in the official announcements. “国服 1.4 之后的下一版叫什么？” asks for the release immediately after 1.4, even if it has already launched. If a schedule or banner detail is missing, the app says what it cannot confirm.
 - For maintenance duration, the announcement must give a time window or a duration. You can ask separately when the preview was published and when the update is scheduled. Check the official launch notice or the game to confirm that the update is live.
 
+## Upgrading NTE-RAG
+
+**自动更新** refreshes the knowledge base. To update the app itself, follow these steps for either the ZIP or the single-file EXE.
+
+1. **Find your data.** In the old version, open **关于** (About). Under **运行信息** (Runtime information), note the full **数据目录** (Data directory) path. Paste it into the File Explorer address bar to open it.
+2. **Quit the app and back up the entire data folder** outside both app folders. It holds your library (`knowledge.db`) and saved settings (`config.json`). A JSON export leaves out your settings.
+3. **Put the new version in a separate folder.** Extract the [portable ZIP](https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip) there or save the [single-file EXE](https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG.exe) in an empty folder. **Wait to launch it** until you have followed the instructions for your old data path below.
+
+| Old data location | Before the first launch |
+| --- | --- |
+| `data\` beside the old EXE | Copy the entire `data` folder next to the new EXE. Check that the database is at `data\knowledge.db` and keep the new ZIP’s own `_internal\` folder. |
+| `%APPDATA%\NTE-RAG` | To keep using this folder, launch with `NTE_RAG_PORTABLE=0`. To switch to portable storage, create `data` beside the new EXE in a writable folder and copy the **contents** of the old data directory into it. |
+| A custom location | Keep `NTE_RAG_DATA_DIR` pointed at the folder containing `knowledge.db`. This setting takes precedence over `NTE_RAG_PORTABLE`. |
+
+<details>
+<summary>Launch with your existing Windows account directory or a custom folder</summary>
+
+Open the new EXE’s folder in File Explorer, type `powershell` in the address bar and press Enter. Choose **one** of the two options below.
+
+To keep using `%APPDATA%\NTE-RAG`, run these two lines.
+
+~~~powershell
+$env:NTE_RAG_PORTABLE = '0'
+.\NTE-RAG.exe
+~~~
+
+For a custom directory, replace the example path with the folder containing your old `knowledge.db` before running these lines.
+
+~~~powershell
+$env:NTE_RAG_DATA_DIR = 'D:\NTE-Data'
+.\NTE-RAG.exe
+~~~
+
+These settings apply only to that PowerShell session and programs it starts. Use the same launch method next time. Double-clicking the EXE in a writable folder may create a separate `data\` directory.
+
+</details>
+
+**Verify the upgrade.** Check the app version and data path in **关于**, look up a personal entry in **知识库** and check your preferences in **设置**. Keep your backup. If you changed computers or Windows accounts, you may need to enter your API keys again.
+
+### Missing entries after an upgrade
+
+If you see only bundled entries, compare the new data path in **关于** with the one you recorded. Quit the app and back up both directories separately. Copying one database over another will overwrite entries. For portable storage, start with a fresh copy of the app in an empty folder and place the old `data` folder beside the EXE before launching. Check for an extra folder level such as `data\data\knowledge.db`. For an account or custom directory, use the launch instructions above.
+
 ## Data and privacy
 
 - Retrieval runs on your machine. A configured cloud model receives the question, relevant conversation context and selected evidence. A search provider receives the lookup query when web lookup runs.
 - To switch an existing cloud configuration to offline use, select a local model or clear the model name in Settings and save. Turn off default web lookup, clear the chat checkbox and disable scheduled updates. API keys saved in Settings are encrypted with Windows DPAPI for the current Windows account.
 - The v1.2.4 Windows release contains **38 documents, 100 text passages and 266 structured facts**. It includes linked AI summaries of the November 26 maintenance schedule and the [December 9 mainland China v1.6 preview](https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html). BWIKI’s NTE section is paused and its records are excluded from the Windows bundle. See the [source inventory](docs/data_sources_cn.md) and [data credits and removal process](DATA_LICENSE.md).
-- Before upgrading, check the data directory in About, quit the app, back up that entire directory and extract the new ZIP into a separate folder. For portable installations, copy the old `data\` folder next to the new executable. Verify your settings and knowledge base before removing the old folder. Re-enter keys after switching machines or Windows accounts.
-- If your data lives in `%APPDATA%\NTE-RAG`, a writable installation folder can cause the new app to start with an empty database. Set `NTE_RAG_PORTABLE=0` before launching to keep the account directory, or copy the entire account directory as `data\` next to the new executable for portable use. An explicit `NTE_RAG_DATA_DIR` takes precedence.
 
 ## Downloads and troubleshooting
 
@@ -49,7 +92,7 @@ The portable ZIP is the recommended build. The alternative single-file EXE unpac
 
 For a custom model service, enter the full HTTP or HTTPS URL. If you already saved a key, re-enter the appropriate key after changing the scheme, host or port. A masked preview cannot be used as a key.
 
-If your library looks empty after an upgrade, check the data directory in **关于** (About). Back up that directory before restoring settings. `config.json.bak` contains settings only. Your knowledge base lives in `knowledge.db`. See the [troubleshooting guide](docs/troubleshooting.md) (in Chinese) for recovery steps, startup logs and update reports.
+If [entries are missing after an upgrade](#missing-entries-after-an-upgrade), check the data path first. `config.json.bak` contains settings only. See the [troubleshooting guide](docs/troubleshooting.md) (in Chinese) for recovery steps, startup logs and update reports.
 
 To verify a download, run `Get-FileHash -Algorithm SHA256 .\NTE-RAG-onedir.zip` in PowerShell and compare the result with the matching filename in `SHA256SUMS.txt` from the same release. [Latest checksum file](https://github.com/chaly27yhy/nte-rag/releases/latest/download/SHA256SUMS.txt) · [All releases](https://github.com/chaly27yhy/nte-rag/releases)
 
