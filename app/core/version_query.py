@@ -66,6 +66,10 @@ _RELATIVE_DAYS = {"前天": -2, "昨天": -1, "今天": 0, "明天": 1, "后天"
 _WHICH_VERSION = re.compile(r"(?:哪一?个?(?:游戏)?版(?:本)?|什么版本)(?:号)?(?:呢|啊)?[?。,;!、]")
 _CLOCK_QUESTION = re.compile(r"几点|几时几分|具体到.*(?:时|分)")
 _CLOCK_TIME = re.compile(r"(?<!\d)(?:[01]?\d|2[0-3])(?::[0-5]\d|[点时](?!间|长|装|代))")
+_EVENT_CLOCK = re.compile(
+    r"(?:每日|每天|均|分别)?(?:于|从|自)?(?:北京时间|当地时间|服务器时间)?"
+    rf"(?:凌晨|清晨|早上|上午|中午|午后|下午|傍晚|晚上|夜间)?{_CLOCK_TIME.pattern}"
+)
 _MAINTENANCE_QUERY = re.compile(r"维护.{0,6}(?:时间|时段|时长|多久|多长|几个?小时|几点|几时)")
 _MAINTENANCE_RANGE = re.compile(
     rf"{_CLOCK_TIME.pattern}(?:到|至|~|～|—|–|-){_CLOCK_TIME.pattern}|"
@@ -215,7 +219,7 @@ def _event_clauses(text: str) -> Iterator[str]:
         if mark[0] in ",，" and mark.start() in date_ends:
             # _compact 也会将「2026-12-19 10:00」的空格转成逗号。
             tail = text[mark.end():]
-            if _DAY.match(tail) or _CLOCK_TIME.match(re.sub(r"^(?:每日|每天|均)于?", "", tail)):
+            if _DAY.match(tail) or _EVENT_CLOCK.match(tail):
                 continue
         yield text[start:mark.start()]
         start = mark.end()
