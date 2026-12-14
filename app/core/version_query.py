@@ -71,6 +71,10 @@ _EVENT_CLOCK = re.compile(
     rf"(?:凌晨|清晨|早上|上午|中午|午后|下午|傍晚|晚上|夜间)?{_CLOCK_TIME.pattern}(?:[0-5]?\d分|:[0-5]\d)?"
 )
 _EVENT_WINDOW = re.compile(rf"{_EVENT_CLOCK.pattern}(?:(?:到|至|~|～|—|–|-){_EVENT_CLOCK.pattern})?")
+_EVENT_ACTION = re.compile(
+    r"整?(?:起|开始)?(?:将|会)?(?:准时|准点|按时|如期|如约|同步|陆续|限时)?"
+    r"(?:正式|暂时|重新)?(?:开放|开启|关闭|结束|截止|开始|恢复)?(?:玩法入口|入口)?"
+)
 _EVENT_BOUNDARY = re.compile(r"[。；;!?,，]")
 _MAINTENANCE_QUERY = re.compile(r"维护.{0,6}(?:时间|时段|时长|多久|多长|几个?小时|几点|几时)")
 _MAINTENANCE_RANGE = re.compile(
@@ -227,7 +231,7 @@ def _continues_event(part: str, names: tuple[str, ...]) -> bool:
     tail = _QUOTED.sub(lambda m: "" if m[1] in names else "#", part[window.end():])
     for name in names:
         tail = tail.replace(name, "")
-    return bool(re.fullmatch(r"(?:起|开始)?(?:将|正式|暂时|重新)?(?:开放|开启|关闭|结束|截止|开始|恢复)?(?:玩法入口|入口)?", tail))
+    return bool(_EVENT_ACTION.fullmatch(tail))
 
 
 def _event_clauses(text: str, names: tuple[str, ...]) -> Iterator[str]:
