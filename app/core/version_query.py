@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 
@@ -206,6 +207,21 @@ def _event_days(text: str) -> tuple[_Day, ...]:
     return tuple(wanted) if len(wanted) > 1 else ()
 
 
+def _event_clauses(text: str) -> Iterator[str]:
+    """分开不同活动的安排，保留并列日期和紧随日期的时刻。"""
+    date_ends = {day.end() for day in _DAY.finditer(text)}
+    start = 0
+    for mark in re.finditer(r"[。；;!?,，]", text):
+        if mark[0] in ",，" and mark.start() in date_ends:
+            # _compact 也会将「2026-12-19 10:00」的空格转成逗号。
+            tail = text[mark.end():]
+            if _DAY.match(tail) or _CLOCK_TIME.match(re.sub(r"^(?:每日|每天|均)于?", "", tail)):
+                continue
+        yield text[start:mark.start()]
+        start = mark.end()
+    yield text[start:]
+
+
 def _event_excerpts(names: tuple[str, ...], wanted: tuple[_Day, ...], region: str,
                     chunks: list[dict], precise_time: bool) -> list[dict]:
     """同一活动可分段列出多天安排，每个日期都要和活动名出现在同一句可见原文中。"""
@@ -221,7 +237,7 @@ def _event_excerpts(names: tuple[str, ...], wanted: tuple[_Day, ...], region: st
         if not versioning.same_region(region, labels):
             continue
         published = _published(row)
-        for clause in re.split(r"[。；;!?]", preview):
+        for clause in _event_clauses(preview):
             if all(name in clause for name in names) and (not precise_time or _CLOCK_TIME.search(clause)):
                 mentions = list(_DAY.finditer(clause))
                 # 仅把「18日和19日每日…」这类并列日期视为共享安排。
