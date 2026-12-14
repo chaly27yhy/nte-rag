@@ -112,8 +112,12 @@ class VersionBoundaries(Sandbox):
         for clock in ("上午10:00", "北京时间上午10点", "每天凌晨5点", "下午2:30", "晚上8点"):
             rows = [dict(first, text=f"「示例活动」开放时间为2026年12月{day}日，{clock}。") for day in (18, 19)]
             self.assertFalse(scope.select([], rows, 1)[2], clock)
-            rows[1]["text"] = f"「示例活动」开放日期为12月19日，其他活动{clock}开放。"
-            self.assertEqual(scope.select([], rows, 1), ([], [], ["1.6"]), clock)
+            for timing in (f"其他活动{clock}开放", f"{clock}开放其他活动", f"{clock}开放「另一个活动」"):
+                rows[1]["text"] = f"「示例活动」开放日期为12月19日，{timing}。"
+                self.assertEqual(scope.select([], rows, 1), ([], [], ["1.6"]), timing)
+        for timing in ("上午06:00开放", "10:00至12:00", "10:00开放「示例活动」", "每天上午10点到下午4点"):
+            row = dict(first, text=f"「示例活动」开放时间为2026年12月18日，{timing}。")
+            self.assertFalse(scope.select([], [row, second], 1)[2], timing)
         shared = dict(first, text="「示例活动」将于2026年12月18日和12月19日每日10:00开放。")
         self.assertEqual(scope.select([], [shared], 1), ([], [dict(shared, version_order=0)], []))
         self.assertFalse(scope.select([], [dict(shared, published_at="")], 1)[2])

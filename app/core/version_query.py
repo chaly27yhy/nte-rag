@@ -68,8 +68,10 @@ _CLOCK_QUESTION = re.compile(r"几点|几时几分|具体到.*(?:时|分)")
 _CLOCK_TIME = re.compile(r"(?<!\d)(?:[01]?\d|2[0-3])(?::[0-5]\d|[点时](?!间|长|装|代))")
 _EVENT_CLOCK = re.compile(
     r"(?:每日|每天|均|分别)?(?:于|从|自)?(?:北京时间|当地时间|服务器时间)?"
-    rf"(?:凌晨|清晨|早上|上午|中午|午后|下午|傍晚|晚上|夜间)?{_CLOCK_TIME.pattern}"
+    rf"(?:凌晨|清晨|早上|上午|中午|午后|下午|傍晚|晚上|夜间)?{_CLOCK_TIME.pattern}(?:[0-5]?\d分|:[0-5]\d)?"
 )
+_EVENT_WINDOW = re.compile(rf"{_EVENT_CLOCK.pattern}(?:(?:到|至|~|～|—|–|-){_EVENT_CLOCK.pattern})?")
+_EVENT_BOUNDARY = re.compile(r"[。；;!?,，]")
 _MAINTENANCE_QUERY = re.compile(r"维护.{0,6}(?:时间|时段|时长|多久|多长|几个?小时|几点|几时)")
 _MAINTENANCE_RANGE = re.compile(
     rf"{_CLOCK_TIME.pattern}(?:到|至|~|～|—|–|-){_CLOCK_TIME.pattern}|"
@@ -211,15 +213,32 @@ def _event_days(text: str) -> tuple[_Day, ...]:
     return tuple(wanted) if len(wanted) > 1 else ()
 
 
-def _event_clauses(text: str) -> Iterator[str]:
+def _continues_event(part: str, names: tuple[str, ...]) -> bool:
+    """只合并并列日期、单独的时刻或原活动的时间说明，不能仅凭开头是时刻就合并。"""
+    while day := _DAY.match(part):
+        part = part[day.end():]
+        if not part:
+            return True
+        part = re.sub(r"^(?:和|及|与|以及|、|/)", "", part, count=1)
+    window = _EVENT_WINDOW.match(part)
+    if not window:
+        return False
+    # “上午06:00开放其他活动”即使时刻紧随前一个日期，也不说明前一个活动的安排。
+    tail = _QUOTED.sub(lambda m: "" if m[1] in names else "#", part[window.end():])
+    for name in names:
+        tail = tail.replace(name, "")
+    return bool(re.fullmatch(r"(?:起|开始)?(?:将|正式|暂时|重新)?(?:开放|开启|关闭|结束|截止|开始|恢复)?(?:玩法入口|入口)?", tail))
+
+
+def _event_clauses(text: str, names: tuple[str, ...]) -> Iterator[str]:
     """分开不同活动的安排，保留并列日期和紧随日期的时刻。"""
     date_ends = {day.end() for day in _DAY.finditer(text)}
     start = 0
-    for mark in re.finditer(r"[。；;!?,，]", text):
+    for mark in _EVENT_BOUNDARY.finditer(text):
         if mark[0] in ",，" and mark.start() in date_ends:
             # _compact 也会将「2026-12-19 10:00」的空格转成逗号。
-            tail = text[mark.end():]
-            if _DAY.match(tail) or _EVENT_CLOCK.match(tail):
+            tail = _EVENT_BOUNDARY.split(text[mark.end():], maxsplit=1)[0]
+            if _continues_event(tail, names):
                 continue
         yield text[start:mark.start()]
         start = mark.end()
@@ -241,7 +260,7 @@ def _event_excerpts(names: tuple[str, ...], wanted: tuple[_Day, ...], region: st
         if not versioning.same_region(region, labels):
             continue
         published = _published(row)
-        for clause in _event_clauses(preview):
+        for clause in _event_clauses(preview, names):
             if all(name in clause for name in names) and (not precise_time or _CLOCK_TIME.search(clause)):
                 mentions = list(_DAY.finditer(clause))
                 # 仅把「18日和19日每日…」这类并列日期视为共享安排。
