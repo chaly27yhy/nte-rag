@@ -473,6 +473,8 @@ v1.0.0 的历史验证记录（2026-09-24）：
 4. **发布 GitHub Release。** 在 Releases 创建草稿，选择刚推送的标签，写明本版变化、Windows 下载方式和便携版升级时如何迁移 `data`。从同一个 `$batchDir` 上传上表三个附件，核对文件名与字节数后发布为最新正式版。标签触发的 `windows-release` 工作会另行构建和验收，并将结果保存在 Actions 的构建产物中。公开下载由这一步上传的 Release 附件提供。[发行页](https://github.com/chaly27yhy/nte-rag/releases)
 5. **从公开入口下载验收。** 在仓库根目录运行下方 PowerShell，用新目录接收最新发行版的三个附件。它会检查最新版标签、GitHub 附件状态和字节数，并把每个下载文件与本地已验收批次逐一比较 SHA256。再核对清单、ZIP 结构与压缩数据完整性，并实跑公开下载的单文件版和解压后的便携版。两次验收都使用 `-Port 0` 自动选择可用端口。
 
+   若 GitHub API 返回 `403 rate limit exceeded`，可在已登录 GitHub CLI 的环境中将下方获取 `$latest` 的一行换成 `$latest = gh api repos/chaly27yhy/nte-rag/releases/latest | ConvertFrom-Json -ErrorAction Stop`。确认版本号后，仍从公开下载链接取回附件，逐一核对大小和 SHA256。
+
    ```powershell
    $repoUrl = 'https://github.com/chaly27yhy/nte-rag'
    $latest = Invoke-RestMethod 'https://api.github.com/repos/chaly27yhy/nte-rag/releases/latest' -ErrorAction Stop
@@ -519,9 +521,12 @@ v1.0.0 的历史验证记录（2026-09-24）：
 
 | 版本与日期（北京时间） | 合并提交 | 本地检查及公开下载 | 线上验收 |
 |---|---|---|---|
+| [v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4) · 2026-12-14 | [#30](https://github.com/chaly27yhy/nte-rag/pull/30) · [`cb141f7`](https://github.com/chaly27yhy/nte-rag/commit/cb141f753c68c5745ee289958c00464dcb353afa) | 质量检查 931 项、维护测试 57 项、界面测试 15 项、离线检索 129 题通过。三个公开附件的大小和 SHA256 与本地批次一致。下载后实跑单文件版和从 ZIP 解压的便携版，两者均通过 | [标签构建](https://github.com/chaly27yhy/nte-rag/actions/runs/49292882325) · [Pages](https://github.com/chaly27yhy/nte-rag/actions/runs/49292814701) · 1440 × 900、1024 × 768、768 × 1024、390 × 844、320 × 700 |
 | [v1.2.3](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.3) · 2026-12-10 | [#29](https://github.com/chaly27yhy/nte-rag/pull/29) · `8256e0c` | 质量检查 931 项、界面测试 10 项、离线检索 99 题通过。三个附件与本地批次一致，两种 Windows 成品实跑通过 | [标签构建](https://github.com/chaly27yhy/nte-rag/actions/runs/48567500243) · [Pages](https://github.com/chaly27yhy/nte-rag/actions/runs/48567445630) · 1440 × 900、390 × 844、320 × 700 |
 | [v1.2.2](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.2) · 2026-12-10 | [#28](https://github.com/chaly27yhy/nte-rag/pull/28) · `e145702` | 质量检查 892 项、界面测试 6 项、离线检索 99 题通过。两种 Windows 成品下载后实跑通过 | [标签构建](https://github.com/chaly27yhy/nte-rag/actions/runs/48560486343) · [Pages](https://github.com/chaly27yhy/nte-rag/actions/runs/48560016459) · 1366 × 900、390 × 844 |
 | [v1.2.1](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.1) · 2026-12-04 | [#24](https://github.com/chaly27yhy/nte-rag/pull/24) · `fe4e611` | 质量检查 885 项、两种 Windows 成品验收通过。三个公开附件与本地批次一致，清理约 507 MiB 临时文件 | [标签构建](https://github.com/chaly27yhy/nte-rag/actions/runs/47157155695) · 1366 × 900、390 × 844 |
+
+v1.2.4 的两份 EXE 文件版本均为 `1.2.4.0`。新库含 38 篇资料、100 个片段和 266 条事实。公开下载的便携版复测 28 个问题，同步和流式回答的正文与引用一致。从 v1.2.3 升级后，首次启动和再次启动时均保留手写记录与设置。线上主页的 11 个静态资源与本地文件一致，五种屏宽下均可切换界面预览和展开问答。[下载该版 SHA256SUMS.txt](https://github.com/chaly27yhy/nte-rag/releases/download/v1.2.4/SHA256SUMS.txt)
 
 v1.2.3 另用模拟服务验证了向导的 289 种预设切换组合。两种成品的文件版本均为 `1.2.3.0`，首次启动导入 37 篇文档、99 个片段和 266 条事实。[下载该版 SHA256SUMS.txt](https://github.com/chaly27yhy/nte-rag/releases/download/v1.2.3/SHA256SUMS.txt)
 
