@@ -128,10 +128,12 @@ class VersionBoundaries(Sandbox):
         ctx = SimpleNamespace(config=self.config, kb=self.kb, rag=self.engine, token="test")
         with closing(TestClient(create_app(ctx), base_url="http://localhost",
                                 headers={TOKEN_HEADER: ctx.token})) as client:
-            self.assertTrue(client.get("/api/kb/search", params={"q": "12.5"}).json()["facts"])
-            result = client.get("/api/kb/search", params={"q": "12.5版本"}).json()
-            self.assertEqual(result["missing_versions"], ["12.5"])
-            self.assertFalse(result["facts"])
+            for keyword in ("12.5", " 12．5 "):
+                self.assertTrue(client.get("/api/kb/search", params={"q": keyword}).json()["facts"])
+            for query, version in (("12.5版本", "12.5"), ("1.10.2", "1.10.2")):
+                result = client.get("/api/kb/search", params={"q": query}).json()
+                self.assertEqual(result["missing_versions"], [version])
+                self.assertFalse(result["facts"])
         self.assertEqual(VersionQuery.parse("那 1.10 呢？").targets, ("1.10",))
 
     def test_multiple_dates_need_the_named_event_in_each_visible_excerpt(self):
