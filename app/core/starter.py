@@ -11,7 +11,7 @@ import random
 import re
 from typing import Any, Dict, List, Optional
 
-from .versioning import extract_version, version_sort_key
+from .versioning import extract_version, same_region, version_sort_key
 
 # 站点维护/记号类标题，套成问句不成句，直接跳过；
 # 新闻标题（「8月18日不停服更新」）也不适合当推荐问题——它本身就是一条结论，
@@ -94,7 +94,7 @@ def latest_version(documents: Any) -> str:
     best = None
     for doc in documents or []:
         title = (doc.get("title") or "") if isinstance(doc, dict) else str(doc)
-        if "版本" not in title:
+        if "版本" not in title or not same_region("国服", title):
             continue
         value = version_sort_key(extract_version(title))
         if not value:

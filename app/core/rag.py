@@ -270,7 +270,8 @@ class RagEngine:
         dropped = len(raw_facts) + len(raw_chunks) - len(facts) - len(chunks)
         missing_versions = []
         if scope.targets or scope.current:
-            newest = self.kb.latest_official_version() if scope.current and not (scope.upcoming or scope.previous) else ""
+            newest = (self.kb.latest_official_version(scope.region)
+                      if scope.current and not (scope.upcoming or scope.previous) else "")
             facts, chunks, missing_versions = scope.select(facts, chunks, top_k, newest)
         best = 0.0
         for item in list(facts) + list(chunks):
@@ -288,6 +289,7 @@ class RagEngine:
             "snapshot_date": scope.snapshot_day.isoformat() if scope.snapshot_day else "",
             "current_version": scope.current,
             "upcoming_version": scope.upcoming,
+            "after_version": scope.after_version,
             "previous_version": scope.previous,
             "version_context": question[:2000] if scope.targets or scope.current else "",
             "requested_status": scope.field == "status",
@@ -486,7 +488,7 @@ class RagEngine:
         used_chars = 0
         today = datetime.now(timezone(timedelta(hours=8))).date()
 
-        def add(item: Dict[str, Any], kind: str) -> None:
+        def add(item: Dict[str, Any], kind: str, reserve: int = 0) -> None:
             nonlocal used_chars
             url = item.get("source_url") or item.get("url") or ""
             if curation.source_paused(url, item.get("tags") or "") or (
@@ -499,8 +501,8 @@ class RagEngine:
             text = text.strip()
             if not text:
                 return
-            budget = max_chars - used_chars
-            if budget <= 200:
+            budget = max_chars - used_chars - reserve
+            if budget <= 0 or (budget <= 200 and "version_order" not in item):
                 return
             if len(text) > budget:
                 text = text[:budget]
@@ -535,8 +537,12 @@ class RagEngine:
         question = retrieval.get("question") or ""
         if any("version_order" in item for item in facts + chunks):
             entries = [(row, "fact") for row in facts] + [(row, "chunk") for row in chunks]
-            for row, kind in sorted(entries, key=lambda pair: pair[0].get("version_order", float("inf"))):
-                add(row, kind)
+            entries.sort(key=lambda pair: pair[0].get("version_order", float("inf")))
+            # 各版和并列日期的首条依据排在最前面。给后续可见摘要留位置，防止长条目吃完预算。
+            visible = min(len(entries), OFFLINE_PREVIEW_LIMIT)
+            allowance = min(400, max_chars // visible)
+            for i, (row, kind) in enumerate(entries):
+                add(row, kind, max(0, visible - i - 1) * allowance)
             return evidence
         if re.search(r"\d\s*月\s*\d|20\d{2}[./-]\d", question):
             # 日期和活动名必须出现在同一句可见原文中。只调整已有候选顺序。
@@ -736,8 +742,7 @@ class RagEngine:
         if retrieval.get("current_version") or not self.llm_ready():
             if on_evidence:
                 on_evidence(evidence, None)
-            text = _offline_answer(evidence, cite_sources, current=bool(retrieval.get("current_version")),
-                                   upcoming=bool(retrieval.get("upcoming_version")))
+            text = _offline_answer(evidence, cite_sources, retrieval=retrieval)
             citations = _cited_citations(text, all_citations)
             return AnswerResult(
                 text=text,
@@ -846,8 +851,7 @@ class RagEngine:
             return
 
         if retrieval.get("current_version") or not self.llm_ready():
-            text = _offline_answer(evidence, cite_sources, current=bool(retrieval.get("current_version")),
-                                   upcoming=bool(retrieval.get("upcoming_version")))
+            text = _offline_answer(evidence, cite_sources, retrieval=retrieval)
             yield {"type": "token", "text": text}
             cited = _cited_citations(text, citations)
             yield {
@@ -951,6 +955,8 @@ def _no_evidence_answer(retrieval: Dict[str, Any]) -> str:
         target = f"截至 {retrieval['snapshot_date']} 的适用版本及 {missing[0]} 的上线计划"
     if retrieval.get("upcoming_version"):
         target = "下一版本的安排及所问内容"
+        if retrieval.get("after_version"):
+            target = f"紧接 {retrieval['after_version']} 的下一版本及所问内容"
     if missing and retrieval.get("requested_status"):
         target = " " + "、".join(missing) + " 版本是否已实际开放。前瞻和计划时间无法证明已开服"
     if (retrieval.get("web") or {}).get("attempted"):
@@ -972,7 +978,7 @@ def offline_previews(evidence: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]
 
 
 def _offline_answer(evidence: Sequence[Dict[str, Any]], cite_sources: bool = True, *,
-                    current: bool = False, upcoming: bool = False) -> str:
+                    retrieval: Optional[Dict[str, Any]] = None) -> str:
     """整理本地检索结果，保留用户选择的引用展示方式。
 
     这个模式本来就是「把证据摊开给你看」，所以默认连来源一起给出；但用户在
@@ -980,9 +986,14 @@ def _offline_answer(evidence: Sequence[Dict[str, Any]], cite_sources: bool = Tru
     只关了一半，前后矛盾。
     """
     heading = "本地资料检索结果"
-    if upcoming:
+    retrieval = retrieval or {}
+    if retrieval.get("requested_status"):
+        heading = "以下官方公告明确说明了开服或维护完成情况。实时状态请以游戏内显示为准。"
+    elif retrieval.get("after_version"):
+        heading = f"以下是官方公告中紧接 {retrieval['after_version']} 的下一版本安排。前瞻只代表计划。"
+    elif retrieval.get("upcoming_version"):
         heading = "已收录的官方公告列出了以下未来计划。下一版本的实际安排请以正式更新公告为准。"
-    elif current:
+    elif retrieval.get("current_version"):
         heading = "现有公告无法确认游戏当前运行的版本。下面是已收录的公告，前瞻只代表计划。"
     lines = [heading, ""]
     for item in offline_previews(evidence):

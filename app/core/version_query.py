@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from . import versioning
 from .chunk import normalize, summarize, tokenize_query
+from .versioning import OTHER_SERVER as _OTHER_SERVER
 from .versioning import VERSION_NUMBER, version_sort_key
 
 
@@ -95,7 +96,6 @@ _FIELD_GROUPS = (
 )
 _FIELDS = tuple(re.compile(group) for group in _FIELD_GROUPS)
 _IGNORED = set(tokenize_query("异环 国服 版本 游戏 请问 什么时候 是什么 多少 哪些 有什么 这个 怎么 可以 以及 谢谢"))
-_OTHER_SERVER = re.compile(r"国际[服版]|海外[服版]|全球[服版]|外服|港澳台服|东南亚服|亚服|日服|美服|欧服|韩服|台服|港服")
 _LEVEL = re.compile(r"(\d+)阶")
 _TAG_LEVEL = re.compile(r"弧盘阶数[:：]\s*(\d+)")
 _RELEASE_ONLY = re.compile(r"(?:异环|国服|版本?|v|ver\.?|[?。！!]|《|》|\s)*")
@@ -150,7 +150,7 @@ def _compact(text: str) -> str:
             return (m[1] + "." + m[2]).translate(_DIGITS)
         return m[0]
 
-    return _SPOKEN.sub(spoken, compact)
+    return _SPOKEN.sub(spoken, versioning.normalize_dotted_days(compact))
 
 
 def page_title(fetched: str, search_result: str) -> str:
@@ -190,51 +190,77 @@ def _covers_days(wanted: frozenset[_Day], actual: set[_Day]) -> bool:
                    for year, month, day in actual) for y, m, d in wanted)
 
 
-def dated_event_previews(question: str, chunks: list[dict]) -> list[dict]:
-    """并列查询同一活动的多天安排时，让每个日期都有一条可见的官方原文。"""
-    text = _compact(question)
-    names = [name for name in _QUOTED.findall(text) if name != "异环"]
-    if not names:
-        return []
+def _event_days(text: str) -> tuple[_Day, ...]:
     days = [_day(m) for m in _DAY.finditer(text)]
-    if len(days) < 2 or not days[0][0]:
-        return []
+    if len(days) < 2:
+        return ()
     # 后续月日省略年份时只处理顺序明确的同年安排，避免跨年倒推。
     wanted = []
     for year, month, day in days:
-        if not year:
+        if not year and wanted:
             if (month, day) < wanted[-1][1:]:
-                return []
+                return ()
             year = wanted[-1][0]
         if (year, month, day) not in wanted:
             wanted.append((year, month, day))
-    if len(wanted) < 2:
+    return tuple(wanted) if len(wanted) > 1 else ()
+
+
+def _event_excerpts(names: tuple[str, ...], wanted: tuple[_Day, ...], region: str,
+                    chunks: list[dict], precise_time: bool) -> list[dict]:
+    """同一活动可分段列出多天安排，每个日期都要和活动名出现在同一句可见原文中。"""
+    if not names or not wanted:
         return []
-    matched = {}
-    region = _OTHER_SERVER.search(text)
+    matched: dict[_Day, dict] = {}
+    years = set()
     for row in chunks:
         if row.get("source_type") != "official":
             continue
         preview = _compact(summarize(row["text"], 400))
         labels = row.get("title", "") + preview
-        if not _same_region(region[0] if region else "国服", labels):
+        if not versioning.same_region(region, labels):
             continue
         published = _published(row)
         for clause in re.split(r"[。；;!?]", preview):
-            if all(name in clause for name in names):
+            if all(name in clause for name in names) and (not precise_time or _CLOCK_TIME.search(clause)):
                 dates = {_day(m, published) for m in _DAY.finditer(clause)}
                 if len(dates) == 1:
-                    matched.setdefault(dates.pop(), row)
-    if not all(day in matched for day in wanted):
+                    year, month, day = dates.pop()
+                    key = (year if wanted[0][0] else 0, month, day)
+                    if key in wanted:
+                        matched.setdefault(key, row)
+                        years.add(year)
+    if (not wanted[0][0] and len(years) != 1) or not all(day in matched for day in wanted):
         return []
-    return [matched[day] for day in wanted]
+    return list({id(matched[day]): matched[day] for day in wanted}.values())
 
 
-def _same_region(region: str, text: str) -> bool:
-    regions = set(_OTHER_SERVER.findall(text))
-    if "国服" in text:
-        regions.add("国服")
-    return (regions or {"国服"}) == {region or "国服"}
+def dated_event_previews(question: str, chunks: list[dict]) -> list[dict]:
+    text = _compact(question)
+    names = tuple(name for name in _QUOTED.findall(text) if name != "异环")
+    wanted = _event_days(text)
+    if not wanted or not wanted[0][0]:
+        return []
+    region = _OTHER_SERVER.search(text)
+    return _event_excerpts(names, wanted, region[0] if region else "", chunks, bool(_CLOCK_QUESTION.search(text)))
+
+
+def _maintenance_window(body: str, precise: bool) -> bool:
+    for clause in re.split(r"[。;；!?,，\n]", body):
+        if "维护" not in clause:
+            continue
+        for window in _MAINTENANCE_RANGE.finditer(clause):
+            if precise and not _CLOCK_TIME.match(window[0]):
+                continue
+            prefix = clause[max(0, window.start() - 42):window.start()]
+            suffix = clause[window.end():window.end() + 15]
+            # “维护期间无法登录，活动 10:00 至 12:00”不能证明停服时段。
+            if (window[0].startswith("维护") or
+                    re.search(r"维护(?:时间|时段|时长|安排|计划|预计|定于|北京时间|当天|上午|下午|凌晨|"
+                              r"将|在|于|自|从|为|需|约|[:\d年月日./-])*$", prefix) or
+                    re.match(r"(?:将)?(?:进行|实施)?(?:版本)?(?:更新|停服)?维护", suffix)):
+                return True
+    return False
 
 
 def _launch_days(body: str, published: str) -> set[_Day]:
@@ -343,6 +369,7 @@ class VersionQuery:
     region: str = ""
     level: str = ""
     dates: frozenset[_Day] = frozenset()
+    event_days: tuple[_Day, ...] = ()
     quoted: tuple[str, ...] = ()
     upcoming: bool = False
     after_version: str = ""
@@ -416,6 +443,7 @@ class VersionQuery:
         return cls(targets=targets, field=field, terms=terms, current=current,
                    required=required, region=region, previous=previous, after_version=after[1] if after else "",
                    level=level[1] if level else "", dates=dates,
+                   event_days=_event_days(text) if len(dates) > 1 and _QUOTED.search(text) else (),
                    quoted=tuple(name for name in _QUOTED.findall(text) if name != "异环"),
                    upcoming=upcoming, precise_time=bool(_CLOCK_QUESTION.search(text)),
                    active_period=not upcoming and active_period,
@@ -463,7 +491,7 @@ class VersionQuery:
         if any(name not in text for name in self.quoted):
             return "", 0
         # 未指定区服时按内置资料的国服范围处理。跨服汇总页无法可靠归属同一段中的日期。
-        if not _same_region(self.region, text):
+        if not versioning.same_region(self.region, text):
             return "", 0
         # 「前瞻里有补偿吗」「下半卡池」必须同时具备所问字段，概览不能绕过过滤。
         if any(not pattern.search(text) for pattern in self.required):
@@ -481,9 +509,7 @@ class VersionQuery:
             # 即使已过预计日期，前瞻、预定时段、公告发布日期也不能证明实际开服。
             confirmed = (not preview and row.get("source_type") == "official" and bool(_CONFIRMED.search(text)))
             # 开服日和活动倒计时都不能充当停服维护时段。
-            window = self.field == "maintenance" and any(
-                "维护" in part and _MAINTENANCE_RANGE.search(part) for part in re.split(r"[。;；!?]", body)
-            )
+            window = self.field == "maintenance" and _maintenance_window(body, self.precise_time)
             ok = {"launch": launch, "name": named, "both": named and launch,
                   "preview": preview, "overview": overview, "status": confirmed,
                   "maintenance": window and (not self.dates or launch), "publication": preview or "公告" in title}[self.field]
@@ -554,32 +580,44 @@ class VersionQuery:
         """用官方上线排期定位相对版本，再查所问字段。不能从缺失的参照版本倒推。"""
         if self.previous and len(self.targets) != 1:
             return ""
-        schedule = replace(self, field="launch", targets=(), required=(), dates=frozenset(), quoted=(),
+        anchor = self.targets[0] if self.previous else self.after_version
+        schedule = replace(self, field="launch", targets=(), after_version="", required=(), dates=frozenset(), quoted=(),
                            precise_time=False, period_date=False, upcoming=False)
         plans: dict[date, set[str]] = {}
         for row in rows:
+            # 和历史快照一样，只从公告开篇或单独的上线条目确定排期。
+            # 后文的卡池和活动会写「下一次版本更新后」，不能充当本版上线日。
+            if row.get("ord", 0) != 0:
+                continue
             version, _ = schedule.match(row)
             if not version:
                 continue
-            body = _compact(row.get("answer") or row.get("text") or "")
-            for day in _launch_days(body, _published(row)):
-                if day[0]:
-                    start = date(*day)
-                    if self.previous or start > today:
-                        plans.setdefault(start, set()).add(version)
-        if self.previous:
-            anchor = self.targets[0]
+            body = _compact(summarize(row.get("answer") or row.get("text") or "", 400))
+            days = _launch_days(body, _published(row))
+            if len(days) != 1:
+                continue
+            day = days.pop()
+            if day[0]:
+                start = date(*day)
+                if anchor or start > today:
+                    plans.setdefault(start, set()).add(version)
+        if anchor:
             starts = [day for day, versions in plans.items() if anchor in versions]
             if len(starts) != 1 or len(plans[starts[0]]) != 1:
                 return ""
-            earlier = [day for day in plans if day < starts[0]]
-            nearest = plans[max(earlier)] if earlier else set()
+            if self.previous:
+                adjacent = max((day for day in plans if day < starts[0]), default=None)
+            else:
+                adjacent = min((day for day in plans if day > starts[0]), default=None)
+            nearest = plans[adjacent] if adjacent else set()
         else:
             nearest = plans[min(plans)] if plans else set()
         if len(nearest) != 1:
             return ""
         version = next(iter(nearest))
         if self.previous and not _consecutive(version, self.targets[0]):
+            return ""
+        if self.after_version and not _consecutive(self.after_version, version):
             return ""
         return version
 
@@ -602,6 +640,13 @@ class VersionQuery:
             scoped = replace(self, targets=(relative,), previous=False, upcoming=False, current=False)
             selected_facts, selected_chunks, missing = scoped.select(facts, chunks, limit)
             return selected_facts, selected_chunks, missing if self.previous else []
+        if len(self.targets) == 1 and self.quoted and len(self.dates) > 1 and not self.field:
+            single = replace(self, dates=frozenset())
+            candidates = [row for row in chunks if single.match(row)[0]]
+            excerpts = _event_excerpts(self.quoted, self.event_days, self.region, candidates, self.precise_time)
+            if not excerpts:
+                return [], [], list(self.targets)
+            return [], [dict(row, version_order=i) for i, row in enumerate(excerpts)], []
         hits = []
         for kind, rows in (("fact", facts), ("chunk", chunks)):
             for row in rows:

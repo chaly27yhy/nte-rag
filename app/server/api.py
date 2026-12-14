@@ -18,6 +18,7 @@ import json
 import logging
 import math
 import os
+import re
 import secrets as pysecrets
 import threading
 import time
@@ -640,7 +641,8 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     def kb_search(request: Request, q: str = Query(..., min_length=1), limit: int = Query(10, ge=1, le=500)) -> Dict[str, Any]:
         _check(request)
         scope = VersionQuery.parse(q)
-        if scope.targets or scope.current:
+        # 知识库搜索允许直接查属性小数。聊天和带有「版本」等限定的搜索仍按版本核对。
+        if (scope.targets or scope.current) and not re.fullmatch(r"\d+[.．]\d+", q.strip()):
             matches = ctx.rag.retrieve(q, top_k=2 * limit)
             return {"facts": matches["facts"][:limit], "chunks": matches["chunks"][:limit],
                     "missing_versions": matches["missing_versions"]}

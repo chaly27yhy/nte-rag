@@ -1388,19 +1388,21 @@ class KnowledgeBase:
     # 统计
     # ------------------------------------------------------------------
 
-    def latest_official_version(self) -> str:
+    def latest_official_version(self, region: str = "") -> str:
         """检索「最新版本的某字段」时先找已知最高版本，避免只因旧版有该字段就回退。"""
         with self._lock:
             rows = self._conn.execute(
-                """SELECT title FROM usable_documents WHERE status='active' AND source_type='official'
-                   UNION ALL SELECT c.text FROM chunks c JOIN usable_documents d ON d.id=c.doc_id
-                   WHERE d.status='active' AND d.source_type='official' AND c.status='active'
-                   AND c.ord=0 AND (c.text LIKE '%.%' OR c.text LIKE '%．%')
-                   UNION ALL SELECT DISTINCT '版本' || version FROM usable_facts
+                """SELECT d.title, COALESCE(c.text, ''), '' FROM usable_documents d
+                   LEFT JOIN chunks c ON c.doc_id=d.id AND c.status='active' AND c.ord=0
+                   WHERE d.status='active' AND d.source_type='official'
+                   UNION ALL SELECT title, answer, version FROM usable_facts
                    WHERE status='active' AND source_type='official' AND version<>''"""
             ).fetchall()
-        return max((versioning.extract_version(chunkmod.normalize(r[0])) for r in rows),
-                   key=versioning.version_sort_key, default="")
+        # 标题常写区服而正文只写版本。两者要一起判定，避免国际服正文被当作国服。
+        versions = (versioning.extract_version("版本" + tag) if tag else
+                    versioning.extract_version(chunkmod.normalize(title), chunkmod.normalize(body))
+                    for title, body, tag in rows if versioning.same_region(region, title + "\n" + body))
+        return max(versions, key=versioning.version_sort_key, default="")
 
     def latest_notice_date(self) -> str:
         """仅统计可用的国服官网文章。前瞻的预计开放日不能冒充收录进度。"""

@@ -25,6 +25,11 @@ from typing import Any, Dict, List, Tuple
 # 「版本1.3」「V1.4」「ver 1.3」「1.3版本」「1.3版」「1.3前瞻」「1.3上线」
 # 不匹配「1.5倍」「12.00%」这类数值——它们没有版本语境。
 VERSION_NUMBER = r"\d{1,3}(?:\.\d{1,3}){1,3}(?!\d|\.\d)"
+OTHER_SERVER = re.compile(r"国际[服版]|海外[服版]|全球[服版]|外服|港澳台服|东南亚服|亚服|日服|美服|欧服|韩服|台服|港服")
+_DOTTED_DAY = re.compile(
+    r"(?P<prefix>在|于|日期[:：为是]?)\s*(?P<month>\d{1,2})\.(?P<day>\d{1,2})"
+    r"(?!\d|\.\d)(?=\s*(?:日|号|(?:正式|开始)?(?:上线|开服|更新|维护|开放|开启|发布|实装|结束|截止)))"
+)
 VERSION_RE = re.compile(
     rf"(?:版本号?|(?<![a-z])v(?:er(?:sion)?\.?)?)\s*[:：]?\s*({VERSION_NUMBER})"
     rf"|(?<![\d.])({VERSION_NUMBER})\s*(?:版本|版|前瞻|上线|更新|开启|正式)",
@@ -62,6 +67,22 @@ def _valid_date(month: int, day: int) -> bool:
     return True
 
 
+def same_region(region: str, text: str) -> bool:
+    """未标服的资料默认按国服处理。混服内容不用于判断某一服的版本。"""
+    regions = set(OTHER_SERVER.findall(text))
+    if "国服" in text:
+        regions.add("国服")
+    return (regions or {"国服"}) == {region or "国服"}
+
+
+def normalize_dotted_days(text: str) -> str:
+    """只改写明确位于日期位置的月日，保留「那 1.10 呢」等版本问法。"""
+    def month_day(match: re.Match) -> str:
+        return f"{match['prefix']}{match['month']}月{match['day']}"
+
+    return _DOTTED_DAY.sub(month_day, text)
+
+
 def extract_version(*texts: Any) -> str:
     """取文字里提到的版本号，形如 `1.3`；提到多个时取最高的那个。
 
@@ -70,7 +91,7 @@ def extract_version(*texts: Any) -> str:
     """
     found: List[Tuple[int, ...]] = []
     for text in texts:
-        for match in VERSION_RE.finditer(str(text or "")):
+        for match in VERSION_RE.finditer(normalize_dotted_days(str(text or ""))):
             value = match.group(1) or match.group(2) or ""
             found.append(version_sort_key(value))
     return ".".join(map(str, max(found, default=())))
@@ -287,17 +308,17 @@ def extract_date_info(*texts: Any, url: str = "") -> Dict[str, str]:
     4. 正文一个日期都没有时，退回 URL 里的 `/YYYYMMDD/`，标成 `published`。
     """
     for text in texts:
+        dates = _dates_in_text(text)
+        if len({iso for iso, _ in dates}) > _MAX_DATES_IN_TEXT:
+            date = _url_date(url)  # 时间线中即使包含起止区间，也不能拿它代表整条记录。
+            return {"date": date, "kind": "published" if date else ""}
         starts, ends = period_days(str(text or ""), _url_date(url))
         if ends:
             if len(set(starts)) == 1 and starts[0] and all(not end or end >= starts[0] for end in ends):
                 return {"date": starts[0], "kind": "effective"}
             continue
-        dates = _dates_in_text(text)
         if not dates:
             continue
-        if len({iso for iso, _ in dates}) > _MAX_DATES_IN_TEXT:
-            date = _url_date(url)  # 时间线/排期表：不挑日期，宁可退回链接日期
-            return {"date": date, "kind": "published" if date else ""}
         body = str(text or "")
         keywords = [m.start() for m in _DATE_CONTEXT_RE.finditer(body)]
         near = [

@@ -1,10 +1,14 @@
 """用独立临时库覆盖版本缺证、公告日期和更新恢复。所有网络与模型请求均用替身。"""
 
 import json
+import os
+import sys
 import unittest
+from contextlib import closing
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from app.config import Config
@@ -41,6 +45,95 @@ class Sandbox(unittest.TestCase):
 
 
 class VersionBoundaries(Sandbox):
+    def test_next_release_does_not_skip_an_unrecorded_version(self):
+        for version, day in (("1.4", "2026-09-24"), ("1.6", "2026-12-17")):
+            self.kb.upsert_document(
+                f"https://example.org/20260901/{version}.html", f"国服{version}版本更新公告",
+                version, source_type="official", chunks=[f"国服{version}版本「示例」将于{day}上线。"])
+        with patch("app.core.version_query._today", return_value=date(2026, 12, 14)):
+            anchored = self.engine.answer("国服1.4之后的下一版叫什么？", allow_web=False)
+            self.assertFalse(anchored.citations)
+            self.assertIn("无法确认", anchored.text)
+            self.assertIn("1.6", self.engine.answer("国服下一版叫什么？", allow_web=False).text)
+
+    def test_latest_and_starter_use_only_the_requested_region(self):
+        self.kb.upsert_document(URL, "国服1.5版本更新公告", "cn", source_type="official",
+                                chunks=["国服1.5版本「本地示例」更新。"])
+        self.kb.upsert_document(URL + "b", "国际服2.0版本更新公告", "intl", source_type="official",
+                                chunks=["2.0版本「海外示例」更新。"])
+        self.kb.add_fact(title="国际服3.0版本前瞻", answer="国际服3.0版本将推出新活动。",
+                         version="3.0", source_type="official")
+        self.assertEqual(self.kb.latest_official_version(), "1.5")
+        self.assertEqual(self.kb.latest_official_version("国际服"), "3.0")
+        self.assertIn("本地示例", self.engine.answer("国服当前版本叫什么？", allow_web=False).text)
+        self.assertFalse(self.engine.answer("国际服当前版本叫什么？", allow_web=False).citations)
+        self.assertEqual(starter.latest_version(self.kb.list_documents(source_type="official")), "1.5")
+        self.assertFalse(starter.latest_version(["国际服 2.0 版本更新公告"]))
+
+    def test_long_first_answer_cannot_hide_another_version(self):
+        q = "对比1.5和1.6的版本名称"
+        facts = [dict(title=f"{v}版本「测试」", answer=f"{v}版本名为「测试」。" + "字" * n,
+                      version=v, source_type="official", entity_hit=False, relevance=rank)
+                 for v, n, rank in (("1.5", 13000, 1.0), ("1.6", 20, 0.9))]
+        chosen, chunks, missing = VersionQuery.parse(q).select(facts, [], 8)
+        self.assertFalse(missing)
+        result = self.engine.build_evidence(dict(facts=chosen, chunks=chunks, question=q))
+        self.assertEqual([r["version"] for r in result], ["1.5", "1.6"])
+        self.assertLessEqual(sum(len(r["text"]) for r in result), 12000)
+
+    def test_official_confirmation_and_preview_have_different_status_headings(self):
+        q = "当前版本实际开服了吗？"
+        self.kb.upsert_document(URL, "国服1.6版本开服公告", "open", source_type="official",
+                                chunks=["国服服务器已经正式开服。"])
+        with patch.object(self.engine, "llm_ready", return_value=True):
+            result = self.engine.answer(q, allow_web=False)
+            stream = "".join(e["text"] for e in self.engine.stream_answer(q, allow_web=False)
+                             if e["type"] == "token")
+        self.assertIn("已经正式开服", result.text)
+        self.assertNotIn("无法确认", result.text)
+        self.assertEqual(stream, result.text)
+        self.kb.upsert_document(URL + "b", "国服1.7版本前瞻", "plan", source_type="official",
+                                chunks=["国服1.7版本计划于2027年1月10日上线。"])
+        self.assertFalse(self.engine.answer(q, allow_web=False).citations)
+
+    def test_versioned_named_event_needs_a_matching_excerpt_for_each_day(self):
+        q = "国服1.6版本「示例活动」在2026年12月18日和12月19日分别几点开放？"
+        first = dict(title="国服1.6版本更新公告", source_type="official", relevance=0.8,
+                     text="12月18日05:30开放「示例活动」。", published_at="2026-12-15")
+        second = dict(first, text="12月19日06:00开放「示例活动」。")
+        scope = VersionQuery.parse(q)
+        _, chosen, missing = scope.select([], [second, first], 1)
+        self.assertFalse(missing)
+        self.assertEqual(chosen, [dict(first, version_order=0), dict(second, version_order=1)])
+        self.assertEqual(VersionQuery.parse(q.replace("2026年", "")).select([], [second, first], 1)[1], chosen)
+        for bad in (dict(second, title="国服1.7版本公告"), dict(second, title="国际服1.6版本公告"),
+                    dict(second, published_at="2025-12-15"), dict(second, source_type="community"),
+                    dict(second, text="12月19日06:00开放其他活动。另有「示例活动」。"),
+                    dict(second, text="其他活动" * 110 + second["text"])):
+            self.assertEqual(scope.select([], [first, bad], 8), ([], [], ["1.6"]))
+
+    def test_maintenance_cannot_borrow_an_event_window(self):
+        scope = VersionQuery.parse("国服1.6版本维护多久？")
+        for body in ("版本维护期间无法登录，活动开放时间为10:00至12:00。",
+                     "版本维护后活动开放时间为10:00至12:00。"):
+            self.assertFalse(scope.match(dict(title="1.6版本更新公告", text=body))[0], body)
+        for body in ("更新维护时间：06:00至11:00", "版本更新维护预计5小时。", "06:00至11:00进行版本更新维护。"):
+            self.assertEqual(scope.match(dict(title="1.6版本更新公告", text=body))[0], "1.6")
+
+    def test_kb_plain_decimal_is_a_keyword_but_chat_preserves_version_scope(self):
+        from fastapi.testclient import TestClient
+        from app.server.api import TOKEN_HEADER, create_app
+
+        self.kb.add_fact(title="测试属性", answer="12.5")
+        ctx = SimpleNamespace(config=self.config, kb=self.kb, rag=self.engine, token="test")
+        with closing(TestClient(create_app(ctx), base_url="http://localhost",
+                                headers={TOKEN_HEADER: ctx.token})) as client:
+            self.assertTrue(client.get("/api/kb/search", params={"q": "12.5"}).json()["facts"])
+            result = client.get("/api/kb/search", params={"q": "12.5版本"}).json()
+            self.assertEqual(result["missing_versions"], ["12.5"])
+            self.assertFalse(result["facts"])
+        self.assertEqual(VersionQuery.parse("那 1.10 呢？").targets, ("1.10",))
+
     def test_multiple_dates_need_the_named_event_in_each_visible_excerpt(self):
         q = "2026年7月23日和8月13日，「示例活动」分别几点开放？"
         first = dict(source_type="official", text="7月23日05:30开放「示例活动」。", published_at="2026-07-22")
@@ -455,6 +548,24 @@ class VersionCases(Sandbox):
             self.assertTrue(result.citations, q)
             self.assertEqual(result.citations[0]["published_at"], "2026-12-09")
 
+    def test_short_calendar_dates_are_not_extra_versions(self):
+        ingest.load_seed(self.kb, self.config, self.release)
+        for q in ("国服1.6版本在12.17上线吗？", "国服1.6将于12.17上线吗？"):
+            self.assertEqual(VersionQuery.parse(q).targets, ("1.6",))
+            self.assertTrue(self.engine.answer(q, allow_web=False).citations)
+            self.assertFalse(self.engine.answer(q.replace("12.17", "12.09"), allow_web=False).citations)
+        self.assertEqual(versioning.extract_version("国服1.6版本将于12.17上线"), "1.6")
+        self.assertEqual(VersionQuery.parse("在1.10版本有哪些活动？").targets, ("1.10",))
+
+    def test_anchored_successor_also_resolves_historical_releases(self):
+        ingest.load_seed(self.kb, self.config, self.release)
+        with patch("app.core.version_query._today", return_value=date(2026, 12, 14)):
+            answer = self.engine.answer("国服1.4之后的下一版叫什么？", allow_web=False)
+            self.assertIn("致电，空想迷数", answer.text)
+            self.assertNotIn("未来计划", answer.text)
+            self.assertNotIn("绯愿的终幕曲", answer.text)
+            self.assertFalse(self.engine.answer("国服1.0之后的下一版叫什么？", allow_web=False).citations)
+
     def test_following_version_cannot_fall_back_to_known_earlier_preview(self):
         ingest.load_seed(self.kb, self.config, self.release)
         with patch("app.core.version_query._today", return_value=date(2026, 12, 14)):
@@ -601,7 +712,73 @@ class VersionCases(Sandbox):
             self.assertNotIn("答谢", result.text)
 
 
+class CandidateCases(unittest.TestCase):
+    def test_database_candidates_use_a_snapshot_and_back_up_only_the_output(self):
+        with patch.object(sys, "path", [str(Path(__file__).resolve().parent), *sys.path]):
+            from tools import build_eval_set
+
+        with TemporaryDirectory() as temp, patch.dict(os.environ), \
+                patch.object(build_eval_set.paths, "project_root", return_value=Path(temp)), \
+                patch.object(Config, "apply_dev_env", lambda cfg, **kw: cfg.set("llm", "model", "test", False)), \
+                patch.object(Config, "get_secret", return_value="test"), \
+                patch.object(build_eval_set, "build_llm") as build, patch.object(sys, "argv", [
+                    "build_eval_set.py", "--count", "2", "--unanswerable", "1",
+                    "--from-db", "--out", ".eval_candidates/db-candidates.json"]):
+            source = Path(temp) / build_eval_set.DB_INPUT
+            source.parent.mkdir()
+            with closing(KnowledgeBase(db_file=source)) as kb:
+                kb.add_fact(title="测试条目", answer="快照中有这条")
+            before = source.read_bytes()
+            out = Path(temp) / ".eval_candidates/db-candidates.json"
+            out.parent.mkdir()
+            out.write_bytes(b"reviewed")
+            build.return_value.chat_json.side_effect = [
+                [{"question": "测试条目", "expected_points": ["快照中有这条"]}],
+                [{"question": "无依据"}], LLMError("测试中断")]
+            self.assertEqual(build_eval_set.main(), 0)
+            self.assertEqual(source.read_bytes(), before)
+            self.assertEqual(out.with_suffix(".json.bak").read_bytes(), b"reviewed")
+            self.assertIn("待核实", out.read_text(encoding="utf-8"))
+            self.assertFalse(list(Path(temp).glob(".eval_*-*")))
+
+    def test_candidate_verification_preserves_existing_files(self):
+        with patch.object(sys, "path", [str(Path(__file__).resolve().parent), *sys.path]):
+            from tools import build_eval_set
+
+        with TemporaryDirectory() as temp, patch.dict(os.environ), \
+                patch.object(build_eval_set.paths, "project_root", return_value=Path(temp)), \
+                patch.object(build_eval_set.paths, "seed_kb_path", return_value=Path(temp) / "none"), \
+                patch.object(Config, "apply_dev_env"):
+            root = Path(temp) / ".eval_build"
+            root.mkdir()
+            files = [root / name for name in ("candidates.json", "candidates.json.bak", "db-candidates.json")]
+            for path in files:
+                path.write_bytes(b"reviewed")
+            os.environ["NTE_RAG_DATA_DIR"] = str(root)
+            llm = Mock()
+            llm.chat_json.return_value = {"answerable": False}
+            build_eval_set.verify_unanswerable([{"question": "缺失资料", "review": {}}], llm)
+            self.assertEqual([p.read_bytes() for p in files], [b"reviewed"] * 3)
+            self.assertEqual(os.environ["NTE_RAG_DATA_DIR"], str(root))
+
+
 class DateCases(unittest.TestCase):
+    def test_event_clock_does_not_become_an_article_timestamp(self):
+        html = '<html><body><p>计划于<time datetime="2026-12-17">12月17日</time>上线。</p></body></html>'
+        published = extract_content(html, PREVIEW)[2]
+        self.assertEqual(versioning.notice_date(published, PREVIEW), "2026-12-09")
+        self.assertFalse(versioning.notice_date(published, ""))
+        for label in ('<time itemprop="datePublished" datetime="2026-12-10"></time>',
+                      '<meta property="article:published_time" content="2026-12-10">'):
+            explicit = extract_content(html.replace("</body>", label + "</body>"), PREVIEW)[2]
+            self.assertEqual(versioning.notice_date(explicit, PREVIEW), "2026-12-10")
+
+    def test_timeline_is_not_an_event_start(self):
+        text = "上线日期为2026年8月13日。活动从2026年9月1日到2026年9月20日。"
+        self.assertEqual(versioning.extract_date_info(text), {"date": "", "kind": ""})
+        self.assertEqual(versioning.extract_date_info(text, url=PREVIEW)["kind"], "published")
+        self.assertEqual(versioning.extract_date_info(text.split("。")[1])["date"], "2026-09-01")
+
     def test_period_start_and_deadline(self):
         url = "https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html"
         for text in ("本期「集市分福」从 2026 年 11 月 5 日维护后到 2026 年 12 月 17 日 05:59。",

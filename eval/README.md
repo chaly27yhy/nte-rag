@@ -204,10 +204,10 @@ CI 读取三份既有题集中已审核、可回答且有预期来源的 82 道�
 ```powershell
 # 生成候选题（必须先配好模型：.env 里 NTE_RAG_DEV_ENV=1 + NTE_RAG_DEV_LLM_*；
 # 本工具没有 --with-llm 开关，它始终调用模型。生成后逐题核实，按上述标准写明 review.status 和 review.comment）
-.venv\Scripts\python.exe tools\build_eval_set.py --count 60 --out .eval_build/candidates.json
+.venv\Scripts\python.exe tools\build_eval_set.py --count 60 --out .eval_candidates/candidates.json
 
-# 用本地数据库而不是种子文件出题
-.venv\Scripts\python.exe tools\build_eval_set.py --count 60 --from-db --out .eval_build/db-candidates.json
+# 用数据库副本出题。先退出程序，将要评测的数据库复制为 .eval_build/knowledge.db。
+.venv\Scripts\python.exe tools\build_eval_set.py --count 60 --from-db --out .eval_candidates/db-candidates.json
 
 # 知识库体检报告（不调用模型）
 .venv\Scripts\python.exe tools\kb_report.py

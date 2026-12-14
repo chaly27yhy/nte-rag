@@ -32,7 +32,7 @@ Start with the server, game version and the detail you need. These examples use 
 | 国服 1.5 版本上半卡池有谁？ → 那下半呢？ → 几点开始？ | [The first result lists the first-phase banners and sources](docs/screenshots/09-banner-followup.png). The next two questions concern the second phase. The app leaves the lineup and start time unconfirmed. |
 
 - For current banners, try “本期 UP 池是谁？” The app checks the announced dates in Beijing time. On the first and last day, check the exact time and maintenance status in the game.
-- For the next version, the app looks for the nearest future launch date in the official plans it has collected. If that version lacks banner details, the app says it cannot confirm them.
+- “下个版本什么时候上线？” looks for the nearest future launch in the official announcements. “国服 1.4 之后的下一版叫什么？” asks for the release immediately after 1.4, even if it has already launched. If a schedule or banner detail is missing, the app says what it cannot confirm.
 - For maintenance duration, the announcement must give a time window or a duration. You can ask separately when the preview was published and when the update is scheduled. Check the official launch notice or the game to confirm that the update is live.
 
 ## Data and privacy
