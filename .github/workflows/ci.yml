@@ -108,6 +108,12 @@ jobs:
       - name: 核对内置库的离线来源基线
         run: python tools/run_eval.py --retrieval-only --tag source-baseline
 
+      - name: 验证旧库缺证、版本隔离、公告日期和更新恢复
+        run: python -m unittest tools.test_maintenance
+
+      - name: 核对版本名称、公告时间与用户可见的证据顺序
+        run: python tools/run_eval.py --retrieval-only --set eval/version_cases.json --tag versions
+
       - name: 核对准确性题的证据是否都能入选
         run: python tools/run_eval.py --retrieval-only --set eval/accuracy_cases.json --seed eval/accuracy_cases.json --tag accuracy-cases
 
@@ -116,6 +122,9 @@ jobs:
 
       - name: 核对首次使用示例的可见证据
         run: python tools/run_eval.py --retrieval-only --set eval/first_run_cases.json --tag first-run
+
+      - name: 核对历史快照题的来源与公告正文
+        run: python tools/run_eval.py --retrieval-only --set eval/real_snapshot_cases.json --tag checked-snapshot
 
       - name: 保留自检日志与离线评测报告
         if: always()

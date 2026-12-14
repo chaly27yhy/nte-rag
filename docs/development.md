@@ -25,7 +25,7 @@ README 只保留**用户使用**部分（快速开始、使用说明、常见问
 | [`eval/eval_set.json`](../eval/eval_set.json) | 主评测集 **60 题**，人工逐题审核过（`review.status` = ok / fixed / drop） |
 | [`eval/eval_api.json`](../eval/eval_api.json) | **21 题**，聚焦结构化接口（MediaWiki 模板 → 原子条目）的抽取质量 |
 | [`eval/eval_tables.json`](../eval/eval_tables.json) | **18 题**，聚焦表格类数值（角色初始数值、弧盘效果等） |
-| [`eval/kb_report.json`](../eval/kb_report.json) | 2026-09-21 的历史体检报告。运行 `tools/kb_report.py` 查看当前种子。 |
+| [`eval/kb_report.json`](../eval/kb_report.json) | 2026-09-21 的历史体检报告。`tools/kb_report.py` 默认统计仓库审计档案，核对 Windows 包时用 `--seed` 指向解压后的 `_internal/seed/seed_kb.json`。 |
 
 **日常回归**可直接运行下面的命令。第一条使用临时库，检查上面三份题集中符合条件的问题能否命中预期来源。第二条默认检查题目要点在 `seed/seed_kb.json` 中有没有依据。两者都无需联网或模型 Key。
 
@@ -34,7 +34,11 @@ README 只保留**用户使用**部分（快速开始、使用说明、常见问
 .venv\Scripts\python.exe tools\kb_gap_report.py
 ```
 
-CI 还单独核对准确性题、国服维护公告和首次提问示例。四组命令、完整模型评测及判分规则见[评测说明](../eval/README.md#3-怎么跑)。本地生成的 `eval/report-*.json` 无需提交。
+CI 还单独核对准确性题、国服维护公告、首次提问示例、[版本题](../eval/version_cases.json)和[历史快照题](../eval/real_snapshot_cases.json)。六组命令、完整模型评测及判分规则见[评测说明](../eval/README.md#3-怎么跑)。本地生成的 `eval/report-*.json` 无需提交。
+
+补录版本公告时，保留旧版资料缺失的场景。运行 `python -m unittest tools.test_maintenance`，核对离线缺证、错误网页、联网失败、正确网页入库和升级复用。前瞻与正式更新按不同出处记录。检查可见摘要时，除命中链接外，还要核对预期版本、名称或日期确实在摘要中。
+
+**公告可直接作为验收依据。** AI 已对照官方原文核实区服、版本、适用时间和所问事实时，可将该题标为 `ok`。保留公告链接和原文片段，在 `review.comment` 中注明核对日期和方式，无需维护者重复确认。部分可答题将缺失细节列入 `expected_unknowns`，不得把计划当成实际结果。若缺少关键依据或公告之间的冲突尚未查清，保留 `pending`。
 
 ---
 
@@ -187,24 +191,31 @@ if ($LASTEXITCODE -ne 0) { throw '当前种子评测失败' }
 | 目的 | 工具与注意事项 |
 |---|---|
 | 合并重复记录、应用冲突裁决 | 先用 `--data-dir` 指向测试库预览。确认后才为 `dedupe_report.py` 添加 `--merge`，或为 `consistency_report.py` 添加 `--apply`。 |
-| 生成候选题 | `build_eval_set.py`、`build_api_eval.py` 用 `--out` 指向新文件，人工审核后再更新正式题集。前者调用已配置的模型，可能产生费用。后者读取历史缓存，可用 `--base-seed` 指定对照种子，跳过已有答案的题目。 |
+| 生成候选题 | `build_eval_set.py`、`build_api_eval.py` 用 `--out` 指向新文件，按[评测说明](../eval/README.md)逐题核实后再更新正式题集。前者调用已配置的模型，可能产生费用。后者读取历史缓存，可用 `--base-seed` 指定对照种子，跳过已有答案的题目。 |
 | 修复题集批注 | `repair_eval_notes.py --apply --in-place` 会原地写回 JSON。先检查差异并保留副本。 |
 | 核对 Windows 版本资源 | `make_version_info.py --check` 只校验。不加该参数时会生成资源文件。 |
 
-**更新发行截图**时，先完整解压公开 ZIP，在新解压的 `NTE-RAG` 目录中启动程序。
+### 更新发行截图
+
+完整解压要核验的 ZIP。正式版用公开附件，候选版用同批次验收的 ZIP。在新解压的 `NTE-RAG` 目录另开 PowerShell，启动独立的数据目录，避免在截图里带入个人设置或聊天内容。
 
 ```powershell
+$env:NTE_RAG_DATA_DIR = Join-Path $env:TEMP ("nte-shots-" + [guid]::NewGuid().ToString('N'))
 .\NTE-RAG.exe --headless --port 8765
 ```
 
-回到仓库目录另开 PowerShell。新配置的首次使用向导会由 `--fresh` 一并截取并关闭。
+在仓库根目录另开一个 PowerShell。核对上一步的实际端口，若有变化，同步修改 `--port`。脚本通过无头 Edge 操作真实页面，先把图片写到临时目录。
 
 ```powershell
-.venv\Scripts\python.exe tools\make_readme_shots.py --port 8765 --fresh --out docs\screenshots
+$out = Join-Path '.shots' ([guid]::NewGuid().ToString('N'))
+.venv\Scripts\python.exe tools\make_readme_shots.py --port 8765 --fresh --width 1080 --height 800 --out $out
 ```
 
-> `tools/make_readme_shots.py` 使用 Python 标准库驱动无头 Edge，通过 DevTools Protocol 切换真实页面并截图。
-> 核对首页截图时，看顶栏版本和资料数，并确认画面中能同时读到提问、命中的第一条资料和出处。
+- **01 至 07** 由 [`make_readme_shots.py`](../tools/make_readme_shots.py) 生成。`--fresh` 会截取 01 并在首次使用向导中选择离线模式。已有配置时去掉它，只生成 02 至 07。检查版本号、资料数、第一条命中和出处，再把需要更新的图片复制到 [`docs/screenshots/`](screenshots/)。
+- **08 和 09** 是单独实测的连续追问截图。用浏览器打开 `http://127.0.0.1:8765/`，关闭联网补查并保持模型未配置。按[两组示例](../README.md#按版本查公告和卡池)逐句提问，每组从空白会话开始。保留问题、来源卡片和追问结果，确认没有令牌、个人路径或私人对话。
+- 后续若已收录示例中的版本或期次，改用确实缺资料的版本或隔离的旧库复查，同时更新图注和示例。保留原图时注明拍摄版本。完成后关闭本次启动的程序与测试终端。
+
+### 开发排障记录
 
 > 工具脚本都 import 了 `tools/_console.py`：Windows 控制台默认 GBK，
 > `✅`/`✓` 这类符号编码不了会让 `print` 抛异常，这个坑发生过两次。
@@ -250,11 +261,8 @@ if ($LASTEXITCODE -ne 0) { throw '当前种子评测失败' }
 > 内置资料走 `DATA_LICENSE.md`、依赖与署名见 `THIRD_PARTY_NOTICES.md`、不含官方美术素材），
 > 抓取那条也补上预置黑名单与主题词闸门。顺带修掉一处不准确：设置页写的是「模型 API（必填）」，
 > 但没配模型时程序会退化为「本地资料直出」，并非不可用——现在改叫「可选」，`README.md` 同步。
-> 界面改了就要重出截图（`06-settings.png`、`07-about.png`），重出用
-> `tools/make_readme_shots.py`；该脚本的 CDP 通道**偶发卡死**（第一次跑就卡在连接阶段，
-> 清掉自己留下的 `msedge.exe` 后重跑即成功），稳妥做法是后台跑 + 超时就杀进程重来。
-> 新截图还要用 Pillow 无损重压（`optimize=True, compress_level=9`，只在像素字节完全一致且更小时替换），
-> 06 与 07 分别从 372 KB / 410 KB 压到 343 KB / 399 KB。
+> 当时通过 `tools/make_readme_shots.py` 重拍 06 和 07，并用 Pillow 在像素不变的前提下压缩，分别从 372 KB / 410 KB 减至 343 KB / 399 KB。
+> 现在的操作步骤见[更新发行截图](#更新发行截图)。若 Edge 无响应，只处理本次脚本创建的测试进程与独立配置目录。
 
 > **更新报告的计数口径（2026-09-24 发现）。** 这轮日志写着「抓取 17 页，
 > 过滤低质量页面 1 页，8 条错误」，可同一批主题里实际只碰到 **15 个不同页面**。查出来是三个原因：
@@ -309,7 +317,7 @@ if ($LASTEXITCODE -ne 0) { throw '当前种子评测失败' }
 
 ### 重建种子知识库
 
-常规打包使用仓库内已审核的 `seed/seed_kb.json`。`tools/release_seed.py` 会过滤暂停来源的内容。只想离线查看现有种子时运行以下命令。
+[`seed/seed_kb.json`](../seed/seed_kb.json) 保存审计档案。两份打包配置都会调用 [`write_release_seed()`](../tools/release_seed.py)，过滤暂停来源、含暂停来源内容的混合条目及已撤回的事实。以下命令只检查仓库档案。核对随包数量时请读取同批 ZIP 中的 `NTE-RAG/_internal/seed/seed_kb.json`。
 
 ```powershell
 .venv\Scripts\python.exe tools\seed_builder.py --inspect
@@ -437,7 +445,7 @@ v1.0.0 的历史验证记录（2026-09-24）：
 #### 正式发版清单
 
 1. **冻结版本与源码。** 在发行分支更新 `app/__init__.py` 的 `__version__`、`CHANGELOG.md` 和 `SECURITY.md` 的支持版本。按[主页同步清单](#仓库介绍与项目主页的同步维护)核对中英文 README、资料署名、截图、图标及下载入口。用 `git status` 检查新增资源已纳入发行提交，记下 `git rev-parse HEAD`。可以从该提交的干净检出构建，避免把开发机的配置和知识库带进包里。
-2. **打包与本地验收。** 执行[打包](#打包)和[发布前验证](#发布前验证)中的命令，记下本次批次的完整路径。在隔离的数据目录中运行 `tools/quality_check.py --quiet`，确认退出码为 0、汇总为「失败 0」，记录本次通过数和跳过原因。核对两份 EXE 的 Windows 文件版本、首次启动导入的资料数量及本版改动。检查两个 EXE 中 16–256 像素的十档图标和浏览器页签。保留通过验收的整个批次供上传和回读比对。
+2. **打包与本地验收。** 若日常开发环境含额外工具，可用单独的 `.venv-release` 按锁文件安装，将解释器完整路径通过 `-PythonExe` 同时传给 `build_exe.ps1` 和 `verify_exe.ps1`。执行[打包](#打包)和[发布前验证](#发布前验证)中的命令，记下本次批次的完整路径。在隔离的数据目录中运行 `tools/quality_check.py --quiet`，确认退出码为 0、汇总为「失败 0」，记录本次通过数和跳过原因。核对两份 EXE 的 Windows 文件版本、首次启动导入的资料数量及本版改动。检查两个 EXE 中 16–256 像素的十档图标和浏览器页签。保留通过验收的整个批次供上传和回读比对。
 
    ```powershell
    $previousDataDir = $env:NTE_RAG_DATA_DIR
@@ -450,7 +458,7 @@ v1.0.0 的历史验证记录（2026-09-24）：
    }
    ```
 
-3. **推送、合并、打标签。** 在发行分支执行 `git push -u origin HEAD` 并向 `main` 创建 PR。待 GitHub 上范围依赖与锁定依赖两组检查通过后合并，其中包含界面检查和四组离线检索回归。回到本地运行 `git switch main`、`git pull --ff-only origin main`，将 `git rev-parse HEAD` 与 GitHub 上的合并提交核对。用 `git diff <已验收的发行提交> HEAD --` 比较两棵源码树。若打包输入发生变化，从合并后的源码重新打包并验收。逐条执行下面的命令，给确认过的提交创建新的附注标签。
+3. **推送、合并、打标签。** 在发行分支执行 `git push -u origin HEAD` 并向 `main` 创建 PR。待 GitHub 上范围依赖与锁定依赖两组检查通过后合并，其中包含界面检查、维护专项和六组离线检索回归。回到本地运行 `git switch main`、`git pull --ff-only origin main`，将 `git rev-parse HEAD` 与 GitHub 上的合并提交核对。用 `git diff <已验收的发行提交> HEAD --` 比较两棵源码树。若打包输入发生变化，从合并后的源码重新打包并验收。逐条执行下面的命令，给确认过的提交创建新的附注标签。
 
    ```powershell
    $version = & $releasePython -B -c "from app import __version__; print(__version__)"
@@ -489,6 +497,22 @@ v1.0.0 的历史验证记录（2026-09-24）：
 6. **验收主页与 GitHub Actions。** 等 Pages 部署到本次合并提交，用桌面、手机和 320 像素窄屏宽度打开[公开主页](https://chaly27yhy.github.io/nte-rag/)，实际检查下载按钮、图标、截图切换和资料来源链接。确认来源指向本次标签，更新过的图片与本地文件一致。收尾前在 [Actions](https://github.com/chaly27yhy/nte-rag/actions) 确认 `main`、标签的质量检查、标签的 `windows-release` 和 Pages 部署全部成功。
 7. **记录结果并清理。** 记下标签、合并提交、正式批次路径和检查结果。若在临时源码目录打包，先将完整批次移到保留位置，再按[本地清理与保留范围](#本地清理与保留范围)收尾。将可公开的结果补入下表，机器路径和私有报告仅留在本地。
 
+#### 本地候选版核验
+
+2026-12-14，v1.2.4 在本地独立目录验收。以下记录供下一次维护复查。正式下载仍以 [Releases](https://github.com/chaly27yhy/nte-rag/releases/latest) 为准。
+
+| 核验范围 | 结果 |
+| --- | --- |
+| Windows 成品 | 单文件 EXE 和从 ZIP 解压的程序均通过 `tools/verify_exe.ps1` 验收。便携版另测 25 个问题，覆盖连续追问、相邻版本、卡池期次、公告日期和维护时长。同步与流式回答的正文、引用一致。 |
+| 资料与升级 | 仓库审计档案有 76 篇资料、166 个片段、743 条事实。Windows 包新库有 38 篇、100 个片段、266 条事实。v1.2.3 临时库添加一条手写记录后升级，重启仍有 267 条事实，`top_k=6` 保留，最近一篇国服官网资讯发布于 2026-12-09。 |
+| 旧库缺证 | 移除 1.6 前瞻后，查询其名称和上线安排不会引用 1.5。固定旧库另测 8 个缺失版本 × 20 种问法 × FTS5 和 LIKE 两条检索路径，共 320 种组合。 |
+| 机制自检 | 锁定依赖环境带本批附件通过 931 项，开发环境无发行附件通过 930 项，均为 0 失败。两份隔离副本都未带历史 Wiki 缓存，原始资料在本机另行只读核对，8 条记录均与审计材料相符。 |
+| 离线评测 | [六组来源回归](../eval/README.md#离线检索验收记录)通过 129 题，含 12 道历史快照题。维护者复核 3 题，AI 对照国服官网公告核实 9 题，其中 3 题保留部分可答的判分要求。历史快照题全部在前三条摘要中找到依据，无待核实题。44 项维护测试覆盖快照日、跨年、区服、口语追问、相邻版本、维护时长、旧库升级和更新恢复等情况。 |
+| 玩家界面 | 15 项界面测试通过。向导用模拟服务核对过 289 种预设切换组合。另见[跨版本追问](screenshots/08-version-followup.png)和[卡池期次追问](screenshots/09-banner-followup.png)。 |
+| 项目主页 | 本地核对 320、390、768、1024、1440 像素宽度下的三组界面预览、问答展开和两张追问原图。线上 Pages 另按正式发版清单验收。 |
+
+补录新公告后，除了重跑上表的检查，还要保留旧资料不足的对照。把最早的问题移出对话窗口再追问，确认版本和期次仍正确。对照公告发布日期、计划上线日和活动起止日，检查同名主题删除重建后旧任务返回失败的情况。人工操作步骤见[更新发行截图](#更新发行截图)。
+
 #### 发版验收记录
 
 以下数字记录发版当天的结果。后续验收以当次检查输出和对应版本的校验清单为准。
@@ -515,8 +539,9 @@ v1.2.3 另用模拟服务验证了向导的 289 种预设切换组合。两种�
 
 - [ ] **项目定位或网址有变化时**，在 GitHub 仓库首页的 About 区更新受影响的 Description、Website 或 Topics。这些字段保存在 GitHub 上。同时核对两份 README 的首段，以及网页的标题、简介和链接分享预览。[仓库首页](https://github.com/chaly27yhy/nte-rag)
 - [ ] **发布 Windows 新版时**，对照 `CHANGELOG.md`、本次 Release 的说明和实际附件。升级说明要区分便携目录和账户目录。旧版使用 `%APPDATA%\NTE-RAG` 时，新目录可写会使默认位置改变，需说明 `NTE_RAG_PORTABLE=0` 和 `NTE_RAG_DATA_DIR` 的优先级。两份 README 和网页的主下载按钮都应能从 `releases/latest/download/NTE-RAG-onedir.zip` 取到便携包。附件改名时同步改链接，并核对单文件版入口和 `SHA256SUMS.txt` 中的文件名。
-- [ ] **内置资料有变化时**，以同一发行包的种子文件核对资料篇数和结构化事实条数。便携版构建时生成的文件是 `build/release-seed/onedir/seed_kb.json`。同步两份 README、网页资料栏和资料授权说明里的数字与版本，把网页的「查看资料来源」链接指向对应标签下的说明。[资料授权说明](../DATA_LICENSE.md)
-- [ ] **界面或操作步骤有变化时**，用对应发行版走一遍受影响的流程，例如跳过模型配置后提问、打开资料出处或关闭联网补查。用 `tools/make_readme_shots.py` 更新相应截图，同时核对两份 README、网页预览和常见问题。沿用旧截图时，图注保留实际拍摄的版本。[共用截图目录](screenshots/)
+- [ ] **候选版准备期间**，在中英文 README 和主页标清截图与资料所属版本，下载按钮仍指向最新正式版，更新日志保留「待发布」。候选资料说明可以链接到 `main`。准备正式发布时再核对发布日期、正式版措辞和对应标签下的 [`DATA_LICENSE.md`](../DATA_LICENSE.md) 链接。
+- [ ] **内置资料有变化时**，从同一批 ZIP 的发行种子核对资料、片段与事实数，并与首次启动结果比较。同步中英文 README、网页资料栏、授权说明、评测和更新日志。不要把审计档案的总数填入下载说明。
+- [ ] **界面或操作步骤有变化时**，用对应发行包走一遍受影响的流程，按[更新发行截图](#更新发行截图)核对两份 README、网页预览和常见问题。沿用旧截图时，图注保留实际拍摄的版本。
 - [ ] **应用图标有变化时**，更新 [PNG 源图](../app/web/icon.png)，运行 `python tools/make_icon.py` 并提交生成的 [Windows 图标](../assets/icon.ico)。核对单文件版、便携版、浏览器页签和项目主页的图标，在 16 和 32 像素下检查是否清晰。
 - [ ] **主页改动上线后**，在桌面和手机宽度各打开一次公开网址，实际点开下载、界面预览和资料出处。若更换首屏插画，一并检查 `site/` 中的桌面图、手机图和分享封面。[公开项目主页](https://chaly27yhy.github.io/nte-rag/)
 
@@ -540,21 +565,25 @@ nte-rag/
 │  │  ├─ ingest.py         # 入库流水线：抽条目、判定重复/更新/冲突、按主题更新
 │  │  ├─ sources.py        # 内置数据源目录 + 三种连接器（page/list/mw_allpages）
 │  │  ├─ autoupdate.py     # 更新调度器：定时、启动、手动、进度上报
-│  │  ├─ starter.py        # 开场推荐问题：从知识库随机抽 + 套问句
+│  │  ├─ starter.py        # 从知识库选取开场推荐问题
+│  │  ├─ versioning.py     # 版本号、公告日期与活动时段
+│  │  ├─ version_query.py  # 版本、区服、卡池期次和历史排期的匹配
 │  │  └─ rag.py            # 问答链路：检索 → 联网补齐 → 带引用作答
 │  ├─ server/api.py        # FastAPI 接口（含一次性令牌鉴权）
 │  └─ web/                 # 原生前端（index.html / style.css / app.js）
-├─ seed/seed_kb.json       # 随程序分发的种子知识库
+├─ seed/seed_kb.json       # 审计档案，打包前由 tools/release_seed.py 过滤
 ├─ assets/icon.ico         # 应用图标（由 tools/make_icon.py 从 app/web/icon.png 生成）
 ├─ tools/                  # 开发与构建工具（不进入 exe）
-├─ docs/                   # 架构速查、开发日志、数据源调研与判例档案
-│  └─ screenshots/         # README 用界面截图（由 tools/make_readme_shots.py 实跑生成）
+├─ docs/                   # 操作排障、架构、维护手册与来源复核记录
+│  └─ screenshots/         # 01–07 为脚本截图，08–09 为连续追问实测
 ├─ eval/                   # 评测集与体检报告（见 eval/README.md）
 ├─ NTE-RAG.spec            # PyInstaller 配置（单文件版）
 ├─ NTE-RAG-onedir.spec     # PyInstaller 配置（便携目录版）
-├─ LICENSE                 # MIT（代码）；数据出处见 THIRD_PARTY_NOTICES.md
-├─ THIRD_PARTY_NOTICES.md  # 逐站点数据署名与免责
+├─ LICENSE                 # MIT 代码许可
+├─ DATA_LICENSE.md         # 游戏资料的来源、授权与移除说明
+├─ THIRD_PARTY_NOTICES.md  # 第三方组件和依赖声明
 ├─ requirements.txt        # 运行时依赖
+├─ requirements.lock.txt   # Windows 构建时的依赖版本约束
 └─ requirements-dev.txt    # 打包期依赖（PyInstaller、Pillow）
 ```
 

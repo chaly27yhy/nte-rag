@@ -121,6 +121,7 @@ summary::-webkit-details-marker { display: none; }
 .questions summary::after { transform: rotate(90deg); }
 .questions details[open] summary::after { transform: rotate(0deg); }
 .questions p { padding: 0 2rem 1.25rem 0; color: var(--muted); }
+.questions p a { display: inline-block; max-width: 100%; }
 .footer { color: #e6eef2; background: #0b1723; }
 .footer-row { padding-block: 2.15rem; display: flex; justify-content: space-between; align-items: center; gap: 2rem; }
 .footer-brand { font-size: 1.15rem; }

@@ -204,7 +204,9 @@ class UpdateManager:
             "pages": 0,       # 其中真正写入或更新的页数
             "skipped": 0,     # 其中内容没变、没有写入的页数
             "skipped_by_policy": 0,  # 按 robots/黑名单/冷却主动跳过的页数
-            "failed": 0,      # 真失败：网络错误、403/超时、正文过短
+            "failed": 0,
+            "extraction_failed": 0,
+            "extraction_paused": 0,
             "chunks": 0,
             "facts_added": 0,
             "facts_updated": 0,
@@ -222,6 +224,9 @@ class UpdateManager:
 
         try:
             log_id = self.kb.start_update_log(trigger, "")
+            model_ready = _llm_configured(self.config)
+            if model_ready and not topics and not retry_only:
+                self.kb.resume_topic_extractions(include_chat=self._include_chat_topics())
             topic_list = self._collect_topics(topics, max_topics, retry_only=retry_only)
             if not topic_list:
                 message = "当前没有可运行的主题，可检查「自动更新」页的主题与下一次检查时间"
@@ -235,9 +240,9 @@ class UpdateManager:
                       f"｜整轮最多 {page_budget} 页")
             search = build_search(self.config)
             fetcher = build_fetcher(self.config)
-            llm = build_llm(self.config) if _llm_configured(self.config) else None
+            llm = build_llm(self.config) if model_ready else None
             if llm is None:
-                self._log("未配置模型：本轮只入库原文证据，不抽取结构化条目")
+                self._log("未配置模型，本轮仍更新正文和表格，暂停模型抽取。")
 
             for i, entry in enumerate(topic_list):
                 if self._cancel.is_set():
@@ -278,6 +283,8 @@ class UpdateManager:
                         max_facts_per_page=4,
                         on_progress=self._log,
                         on_attempt=count_attempt,
+                        retry_only=retry_only,
+                        queue_id=entry.queue_id,
                     )
                 except Exception as error:  # noqa: BLE001
                     self._log(f"主题失败：{secrets.scrub(str(error))[:160]}")
@@ -290,6 +297,8 @@ class UpdateManager:
                 totals["skipped"] += stats.get("skipped", 0)
                 totals["skipped_by_policy"] += stats.get("skipped_by_policy", 0)
                 totals["failed"] += stats.get("failed", 0)
+                totals["extraction_failed"] += stats.get("extraction_failed", 0)
+                totals["extraction_paused"] += stats.get("extraction_paused", 0)
                 totals["chunks"] += stats.get("chunks", 0)
                 totals["facts_added"] += stats.get("facts_added", 0)
                 totals["facts_updated"] += stats.get("facts_updated", 0)
@@ -335,6 +344,10 @@ class UpdateManager:
                 message += f"，过滤低质量或与主题无关的页面 {totals['filtered']} 页"
             if totals["failed"]:
                 message += f"，抓取失败 {totals['failed']} 页"
+            if totals["extraction_failed"]:
+                message += f"，条目抽取失败 {totals['extraction_failed']} 页"
+            if totals["extraction_paused"]:
+                message += f"，暂停模型补抽 {totals['extraction_paused']} 页"
             if totals["errors"]:
                 message += f"，{len(totals['errors'])} 条错误"
             if totals["retries_scheduled"]:

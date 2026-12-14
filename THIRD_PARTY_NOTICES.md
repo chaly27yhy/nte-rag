@@ -4,10 +4,9 @@
 
 - 本仓库的**程序代码**采用 MIT 协议，见 `LICENSE`。
 - 本文件涉及的第三方内容不在 MIT 授权范围内，其著作权归各自原始站点与作者所有。
-- 内置种子库收录的是**摘要式事实**（每条 9–401 字符）与**原文摘录**（每段 120–700 字符），
-  不存整页 HTML 存档、不包含游戏官方美术素材（应用图标由 ImageGen 为本项目生成），
-  并在每条结论后标注来源与 URL。
-- 收录清单、实测数字与移除流程见 `DATA_LICENSE.md`。
+- v1.2.4 Windows 包含结构化事实、原文摘录、复核摘要和标注为 AI 整理的公告摘要。每条资料保留来源网址。仓库审计档案另含暂停或撤回的历史记录。
+- 内置资料不含整页 HTML 存档和游戏官方美术素材。应用图标由 ImageGen 为本项目生成。
+- 收录清单、实测数字与移除流程见 [`DATA_LICENSE.md`](DATA_LICENSE.md)。
 - 如果任何权利方认为收录内容不妥，请在本仓库提出 Issue（模板
   `.github/ISSUE_TEMPLATE/takedown.md`），相应条目会被**立即移除**，无需任何法律文书。
 
@@ -15,7 +14,7 @@
 
 ## 1. 内置种子库 `seed/seed_kb.json`
 
-内置资料包括 2026 年 9 月基础快照、后续复核条目和国服 1.5 公告摘要。仓库档案、Windows 发行包的资料范围与数量见 [DATA_LICENSE.md](DATA_LICENSE.md)。
+内置资料包括 2026 年 9 月基础快照、后续复核条目、国服 1.5 公告摘要和[国服 1.6 前瞻摘要](https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html)。仓库档案、Windows 发行包的资料范围与数量见 [DATA_LICENSE.md](DATA_LICENSE.md)。
 
 国服公测平台引用完美世界股份有限公司在巨潮资讯网披露的 [2025 年年度报告摘要](https://static.cninfo.com.cn/finalpage/2026-04-28/1225207317.PDF)。
 种子库中的每条事实都带有 `source_url`，可逐条回溯到原文。
@@ -46,9 +45,7 @@
   以及海外中文版 `nte.perfectworld.com`（仅见于早期开发记录，**不是**自动来源）。
 - 已被**移除**的来源与原因（如 `9game.cn` 疑为 AI 生成内容、混淆了《异环》与其它游戏的角色）
   记录在 `app/core/sources.py` 的注释与 `docs/` 的数据来源文档中。
-- 来源可信度不是"自报"的：`app/core/trust.py` 用
-  `来源等级 0.45 + 提取方式 0.25 + 跨源一致性 0.20 + 时效 0.10` 派生可信度，
-  每条事实的标签里都能看到这个算式。
+- `app/core/trust.py` 根据来源等级、提取方式、跨源一致性和时效计算可信度。计算方法见[架构说明](https://github.com/chaly27yhy/nte-rag/blob/main/docs/architecture.md)。
 
 ## 2. 评测集与审计记录
 

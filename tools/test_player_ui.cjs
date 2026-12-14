@@ -32,7 +32,10 @@ function page(services = {}) {
     return controls.get(id);
   }
   doc.getElementById = element;
-  const context = vm.createContext({ document: doc, window: { addEventListener() {} }, URLSearchParams, services });
+  const context = vm.createContext({
+    document: doc, window: { addEventListener() {} }, URLSearchParams, services,
+    AbortController, DOMException, TextDecoder, setTimeout, clearTimeout
+  });
   vm.runInContext(source, context);
   return { element, run: js => vm.runInContext(js, context) };
 }
@@ -109,6 +112,131 @@ function settingsPage() {
   `);
   return { run, element, services, config, calls };
 }
+
+test('服务商、地址、凭据变化使旧列表及迟到请求失效，保留新请求的按钮状态', async () => {
+  for (const wizard of [false, true]) {
+    const { element, run, services } = settingsPage();
+    const form = wizard ? 'wizard' : 'llm';
+    const button = element(wizard ? 'wizard-fetch' : 'llm-models');
+    const models = wizard ? 'WIZARD_MODEL_OPTIONS' : 'MODEL_OPTIONS';
+    const provider = element(wizard ? 'wizard-provider' : 'llm-preset');
+    provider.value = 'saved';
+    if (wizard) provider.listeners.change();
+    services.request = async () => ({ ok: true, models: ['A'] });
+    await button.listeners.click();
+    assert.equal(run(models + '.join()'), 'A');
+    element(form + '-base').value = 'https://new.invalid/v1';
+    element(form + '-base').listeners.input();
+    assert.equal(run(models + '.length'), 0);
+    assert.equal(element(form + '-model-note').textContent, '');
+    const replies = [];
+    services.request = () => new Promise(resolve => replies.push(resolve));
+    const old = button.listeners.click();
+    provider.value = 'other';
+    provider.listeners.change();
+    assert.equal(button.disabled, false);
+    const fresh = button.listeners.click();
+    replies[0]({ ok: true, models: ['stale'] });
+    await old;
+    assert.equal(run(models + '.length'), 0);
+    assert.equal(button.disabled, true);
+    replies[1]({ ok: true, models: ['B'] });
+    await fresh;
+    assert.equal(run(models + '.join()'), 'B');
+    const lateFailure = button.listeners.click();
+    element(form + '-key').listeners.input();
+    replies[2]({ ok: false, error: 'stale' });
+    await lateFailure;
+    assert.equal(run(models + '.length'), 0);
+    assert.equal(element(form + '-model-note').textContent, '');
+    assert.equal(button.disabled, false);
+  }
+});
+
+test('修改向导模型名时清除测试结果，旧请求结束后不会冒充当前模型', async () => {
+  const { element, services } = settingsPage();
+  element('wizard-provider').value = 'saved';
+  element('wizard-provider').listeners.change();
+  let finish;
+  services.request = () => new Promise(resolve => { finish = resolve; });
+  const old = element('wizard-test').listeners.click();
+  element('wizard-model').value = 'different-model';
+  element('wizard-model').listeners.input();
+  finish({ ok: true, model: 'old-model' });
+  await old;
+  assert.equal(element('wizard-result').textContent, '');
+});
+
+function chatPage() {
+  const requests = [];
+  const services = { body: {}, async respond(_, options) {
+    requests.push(JSON.parse(options.body));
+    const events = services.events.slice();
+    return { ok: true, body: { getReader: () => ({ async read() {
+      if (!events.length) return { done: true };
+      const event = events.shift();
+      if (event === 'stop') {
+        element('stop-btn').listeners.click();
+        throw new DOMException('stop', 'AbortError');
+      }
+      if (event === 'disconnect') throw new Error('connection lost');
+      return { value: new TextEncoder().encode('data: ' + JSON.stringify(event) + '\n\n') };
+    } }) } };
+  } };
+  const { run, element } = page(services);
+  run(`
+    fetch = services.respond;
+    autoGrowQuestion = () => {};
+    loadState = async () => {};
+    appendBubble = () => ({dataset: {}, classList: {add() {}}, querySelector: () => services.body});
+    bindEvents();
+  `);
+  return { requests, body: services.body, async send(question, ...events) {
+    services.events = events;
+    element('question').value = question;
+    await element('send-btn').listeners.click();
+  } };
+}
+
+test('流内超时、断流或缺少完成事件都不能把半截回答写入下一轮请求', async () => {
+  for (const terminal of [[{type:'error', message:'timeout'}, {type:'end'}], ['disconnect'], [{type:'end'}]]) {
+    const chat = chatPage();
+    await chat.send('已完成', {type:'token', text:'正常回答'}, {type:'done'}, {type:'end'});
+    await chat.send('出错', {type:'token', text:'partial-123'}, ...terminal);
+    assert.doesNotMatch(chat.body.innerHTML, /partial-123/);
+    await chat.send('下一题', {type:'done'});
+    assert.deepEqual(chat.requests[2].history, [
+      {role:'user', content:'已完成'}, {role:'assistant', content:'正常回答'}
+    ]);
+  }
+});
+
+test('用户主动停止时保留看得见的部分，done 后断开也只记一次', async () => {
+  const chat = chatPage();
+  await chat.send('一', {type:'token', text:'可见片段'}, 'stop');
+  assert.match(chat.body.innerHTML, /可见片段.*已停止生成/);
+  await chat.send('二', {type:'token', text:'已完成'}, {type:'done'}, 'disconnect');
+  await chat.send('三', {type:'done'});
+  assert.deepEqual(chat.requests[2].history.map(item => item.content), ['一','可见片段','二','已完成']);
+});
+
+test('多轮追问只随玩家问题携带服务器补全的版本范围，消息数仍有上限', async () => {
+  const chat = chatPage();
+  await chat.send('国服1.7前瞻', {type:'token', text:'上次提到1.5'}, {type:'done'});
+  for (const q of ['卡池呢？', '新角色呢？', '活动呢？', '那维护呢？']) {
+    await chat.send(q, {type:'token', text:'资料不足'}, {
+      type:'done', retrieval:{facts:0, chunks:0, version_context:'国服1.7版本 ' + q}
+    });
+  }
+  await chat.send('薄荷的生日', {type:'token', text:'角色答案'}, {type:'done'});
+  const h = chat.requests[5].history;
+  assert.equal(h.length, 6);
+  assert.deepEqual(h[0], {role:'user', content:'新角色呢？', version_context:'国服1.7版本 新角色呢？'});
+  assert.equal(h[1].version_context, undefined);
+  await chat.send('下一题', {type:'done'});
+  assert.deepEqual(chat.requests[6].history.at(-2), {role:'user', content:'薄荷的生日'});
+});
+
 
 test('切换主题、局部保存和重进设置后，测试连接使用整份草稿，保存仅清空本组已提交的 Key', async () => {
   const { run, element, config, calls } = settingsPage();

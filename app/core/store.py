@@ -12,6 +12,7 @@ FTS5 不可用时自动降级为 LIKE 扫描（功能保留、速度下降），
 from __future__ import annotations
 
 import array
+import hashlib
 import json
 import logging
 import math
@@ -36,6 +37,11 @@ SCHEMA_VERSION = 4
 FACT_EXTRACTION_META = "fact_extraction"
 _SEED_SUMMARY_KINDS = ("reviewed_summary", "official_announcement_summary")
 _ENTITY_MARKS_RE = re.compile(r"[「」『』“”\"'《》【】()（）\s]")
+
+
+def topic_retry_key(topic: str) -> str:
+    """沿用已有补抽记录的键；移除主题时一并清掉保存的正文副本。"""
+    return "topic_extraction_retry:" + hashlib.sha1(topic.encode("utf-8", errors="ignore")).hexdigest()
 
 # LIKE 兜底查询的分词上限。
 # SQLite 的表达式树深度上限默认是 1000，而 LIKE 兜底是把每个分词拼成一项
@@ -493,15 +499,18 @@ class KnowledgeBase:
                 doc_id, changed = int(cursor.lastrowid), True
             else:
                 doc_id = int(row["id"])
+                old_meta = _document_meta(row["meta"])
+                replacing_live_page = page_meta.get("seeded") and not old_meta.get("seeded")
+                replacing_full_text = (page_meta.get("content_kind") in _SEED_SUMMARY_KINDS
+                                       and old_meta.get("content_kind") not in _SEED_SUMMARY_KINDS)
                 if (
-                    page_meta.get("content_kind") in _SEED_SUMMARY_KINDS
+                    (replacing_live_page or replacing_full_text)
                     and row["status"] == "active"
-                    and _document_meta(row["meta"]).get("content_kind") not in _SEED_SUMMARY_KINDS
                     and self._conn.execute(
                         "SELECT 1 FROM chunks WHERE doc_id=? AND status='active' LIMIT 1", (doc_id,)
                     ).fetchone()
                 ):
-                    # 导入简短的内置摘要时，保留已经抓到的同页正文及派生事实。
+                    # 升级资料包时，保留用户已抓到的同页正文及派生事实，包括早期的整页快照。
                     return doc_id, False
                 content_changed = row["content_hash"] != text_hash
                 changed = content_changed
@@ -512,7 +521,7 @@ class KnowledgeBase:
                     ).fetchone()
                     changed = row["status"] != "active" or (bool(chunks) and not has_chunks)
                 if not changed:
-                    done = _document_meta(row["meta"]).get(FACT_EXTRACTION_META)
+                    done = old_meta.get(FACT_EXTRACTION_META)
                     if isinstance(done, dict):
                         page_meta[FACT_EXTRACTION_META] = done
                 self._conn.execute(
@@ -1055,7 +1064,7 @@ class KnowledgeBase:
         matches = {}
         for row in names:
             name = self.normalize_entity(row["name"])
-            if len(name) >= 2 and name in text:
+            if len(name) >= 2 and name in text and not re.fullmatch(r"\d+(?:\.\d+)+", name):
                 matches.setdefault(name, row["name"])
         spans: List[Tuple[int, int]] = []
         result = []
@@ -1088,7 +1097,9 @@ class KnowledgeBase:
         title_coverage = min(1.0, title_hit / max(1, min(len(tokens), 3)))
         entity = cls.entity_of(row.get("title"))
         # 标题和问题统一去掉引号后再匹配全名，兼容「电音」狂欢这种中间带引号的专名。
-        entity_hit = 1.0 if len(entity) >= 2 and entity in query_norm else 0.0
+        # 「1.5·活动」的前缀限定适用范围，不能像角色名那样压过所有同版公告。
+        entity_hit = float(len(entity) >= 2 and entity in query_norm
+                           and not re.fullmatch(r"\d+(?:\.\d+)+", entity))
         row["coverage"] = round(coverage, 4)
         # relevance 的算法**保持不变**：它同时被「本地资料够不够」的阈值
         # （answer.web_trigger_score）使用，改权重会让联网回退的触发频率整体漂移。
@@ -1118,7 +1129,7 @@ class KnowledgeBase:
                 try:
                     rows = self._conn.execute(
                         """SELECT c.id, c.doc_id, c.text, c.ord, c.simhash, c.embedding,
-                                  d.url, d.title, d.source_type, d.site, d.updated_at AS doc_updated,
+                                  d.url, d.title, d.source_type, d.site, d.published_at, d.updated_at AS doc_updated,
                                   bm25(chunks_fts) AS bm
                            FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
                            JOIN usable_documents d ON d.id = c.doc_id
@@ -1137,7 +1148,7 @@ class KnowledgeBase:
                 try:
                     rows = self._conn.execute(
                         f"""SELECT c.id, c.doc_id, c.text, c.ord, c.simhash, c.embedding,
-                                   d.url, d.title, d.source_type, d.site, d.updated_at AS doc_updated,
+                                   d.url, d.title, d.source_type, d.site, d.published_at, d.updated_at AS doc_updated,
                                    0.0 AS bm
                             FROM chunks c JOIN usable_documents d ON d.id=c.doc_id
                             WHERE c.status='active' AND d.status='active' AND ({clause})
@@ -1327,21 +1338,79 @@ class KnowledgeBase:
             )
             self._conn.commit()
 
+    def _paused_extractions(self) -> set[str]:
+        return {row[0] for row in self._conn.execute(
+            "SELECT key FROM meta WHERE key GLOB 'topic_extraction_retry:*' AND value<>''"
+        )}
+
+    def save_topic_retry(self, topic: str, value: str, *, queue_id: int | None) -> None:
+        """队列任务可能在模型返回前已被移除。用同一个 SQL 语句核对原任务并写回。"""
+        with self._lock, self._conn:
+            self._conn.execute(
+                """INSERT INTO meta(key, value)
+                   SELECT ?, ? WHERE ? IS NULL OR EXISTS (
+                       SELECT 1 FROM topic_queue WHERE id=? AND topic=?
+                   )
+                   ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+                (topic_retry_key(topic), value, queue_id, queue_id, topic),
+            )
+
+    def resume_topic_extractions(self, *, include_chat: bool) -> None:
+        """模型重新可用时，把仅剩正文补抽的已暂停主题交回正常队列，保留现有退避时间。"""
+        with self._lock, self._conn:
+            keys = self._paused_extractions()
+            if not keys:
+                return
+            rows = self._conn.execute(
+                "SELECT id, topic FROM topic_queue WHERE last_run<>'' AND (? OR origin<>'chat')",
+                (include_chat,),
+            ).fetchall()
+            self._conn.executemany(
+                "UPDATE topic_queue SET last_run='' WHERE id=?",
+                [(r["id"],) for r in rows if topic_retry_key(r["topic"]) in keys],
+            )
+
     def list_topics(self) -> List[Dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM topic_queue ORDER BY priority ASC, id ASC"
             ).fetchall()
-        return [dict(r) for r in rows]
+            keys = self._paused_extractions()
+        return [dict(r, extraction_paused=bool(r["last_run"]) and topic_retry_key(r["topic"]) in keys)
+                for r in rows]
 
     def remove_topic(self, topic: str) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute("DELETE FROM topic_queue WHERE topic=?", (topic,))
-            self._conn.commit()
+            self._conn.execute("DELETE FROM meta WHERE key=?", (topic_retry_key(topic),))
 
     # ------------------------------------------------------------------
     # 统计
     # ------------------------------------------------------------------
+
+    def latest_official_version(self) -> str:
+        """检索「最新版本的某字段」时先找已知最高版本，避免只因旧版有该字段就回退。"""
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT title FROM usable_documents WHERE status='active' AND source_type='official'
+                   UNION ALL SELECT c.text FROM chunks c JOIN usable_documents d ON d.id=c.doc_id
+                   WHERE d.status='active' AND d.source_type='official' AND c.status='active'
+                   AND c.ord=0 AND (c.text LIKE '%.%' OR c.text LIKE '%．%')
+                   UNION ALL SELECT DISTINCT '版本' || version FROM usable_facts
+                   WHERE status='active' AND source_type='official' AND version<>''"""
+            ).fetchall()
+        return max((versioning.extract_version(chunkmod.normalize(r[0])) for r in rows),
+                   key=versioning.version_sort_key, default="")
+
+    def latest_notice_date(self) -> str:
+        """仅统计可用的国服官网文章。前瞻的预计开放日不能冒充收录进度。"""
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT published_at, url FROM usable_documents
+                   WHERE status='active' AND source_type='official'
+                   AND (url LIKE 'https://yh.wanmei.com/news/%' OR url LIKE 'https://yh.wanmei.com/m/news/%')"""
+            ).fetchall()
+        return max((versioning.notice_date(r["published_at"], r["url"]) for r in rows), default="")
 
     def stats(self) -> Dict[str, Any]:
         with self._lock:

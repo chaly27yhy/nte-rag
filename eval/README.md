@@ -16,8 +16,10 @@
 | `eval_tables.json` | 18 题，聚焦表格类数值（角色初始数值、弧盘效果等） |
 | `accuracy_cases.json` | 6 道手工编写的准确性回归题，涵盖版本时效、来源冲突和部分可答。题目、参考答案和虚构来源都在同一快照里 |
 | `grading_regressions.json` | 保存实际模型的标题与正文矛盾错答，以及区分两个生效日期的对照答法 |
-| `real_snapshot_cases.json` | 12 道基于 2026-09-22 种子快照的真实资料题，带来源、原文锚点和判分边界。维护者已复核 3 道，另外 9 道标为 `pending` |
+| [`real_snapshot_cases.json`](real_snapshot_cases.json) | 12 道基于 2026-09-22 种子快照的真实资料题。维护者复核 3 道，AI 对照国服官网公告核实 9 道，全部纳入离线回归 |
 | `real_snapshot_grading_regressions.json` | 真实资料错答与对照答法，覆盖折后实际售价、逐项资格判断、撤回来源及缺少依据的归因 |
+| `version_cases.json` | 18 道版本回归，检查 1.3 至 1.6 的版本名称、公告时间、活动与跨版本对比 |
+| [`cn_maintenance_20261126.json`](cn_maintenance_20261126.json) | 9 道国服维护公告题，核对具体时段、资格、补偿等内容能否在前三条摘要中找到 |
 | `first_run_cases.json` | 无模型首次提问的短问回归，检查维护补偿的可见出处，以及薄荷生日能否保持首条命中 |
 | `kb_report.json` | 2026-09-21 原始种子的历史体检报告。当前资料用下方的 `tools/kb_report.py` 重算。 |
 | `report-*.json` | 运行产物，不提交（`.gitignore` 已忽略）。每次跑评测都会新生成一份，文件名含时间戳，`--tag` 可加自定义标记 |
@@ -55,12 +57,17 @@
 - `review.status`：
   | 值 | 含义 |
   |---|---|
-  | `pending` | 待人工复核的候选，包括已对照快照初标的题目 |
-  | `ok` | 人工确认题目与要点正确 |
+  | `pending` | 仅初标、关键依据不足或来源冲突尚未查清的候选题 |
+  | `ok` | 题意与判分要点已经人工确认，或已逐项对照适用的官方公告核实 |
   | `fixed` | 人工修正过（要点/来源/标签可能改过） |
   | `drop` | 剔除，不参与评测 |
-- `review.comment`：该题的复核结论与理由（含日期）写在这里。`kb_gap` 题必须在此留下说明，
-  否则 `tools/quality_check.py` 会判失败。不要往 JSON 里加自由字段，结构由 `tools/quality_check.py` 校验。
+- `review.comment` 记录核对日期、方式和理由。`kb_gap` 题必须留下说明，否则 `tools/quality_check.py` 会判失败。不要往 JSON 里加自由字段，结构由 `tools/quality_check.py` 校验。
+
+**公告题的采纳标准**
+
+核对区服、版本、适用日期和具体对象，确认公告原文支持题目的参考答案，保留来源链接与原文片段。AI 能从公告直接核实的题可标为 `ok`，无需维护者重复确认。记录中写明实际核对方式。若公告只列计划，不能据此断言实际执行时间。
+
+部分可答题将已知事实写入 `expected_points`，将所用公告和快照未说明的细节写入 `expected_unknowns`。确认这两部分的范围后即可采纳，作答时仍须明确指出缺口。若题目要求一个具体数值却没有可靠依据，也没有把识别缺口列为考点，先保留 `pending`。
 
 补充标签写在 `tags` 里，由人工标注：
 
@@ -86,27 +93,52 @@
 CI 读取三份既有题集中已审核、可回答且有预期来源的 82 道题，并保留逐题报告。2026 年 11 月 19 日完成替代来源复核后，82 道均可评分。将来若题目只依赖暂停来源，报告会在 `deferred` 中保留原题等待补证。
 准确性题使用自带的虚构来源，版本和数值仅在测试快照内成立。
 
-真实资料题由 Codex 对照种子快照初标，`source_anchors` 记录在快照中可查到的原文片段。
-待复核题通过 `--include-pending` 运行独立来源检查。
-[国服 11 月 26 日维护公告](cn_maintenance_20261126.json)有 9 道独立回归题，使用完整内置种子，不自带资料。`review.status=ok` 表示题目已对照官网并纳入回归，不表示 AI 摘要经过逐项人工复核。
-题目的 `required_evidence_text` 可按 URL 指定文字片段：同一条最终证据必须来自该页并包含所列片段；只有同页链接、未选中具体时段或条件不算命中。
+[历史快照题](real_snapshot_cases.json)的 `source_anchors` 保存核实依据。新题尚在 `pending` 时，可用 `--include-pending` 另跑离线检查，不计入常规成绩。
+[国服 11 月 26 日维护公告](cn_maintenance_20261126.json)有 9 道独立回归题，与历史快照题一样使用完整内置种子。
+
+`required_evidence_text` 按 URL 指定必需的文字片段。同一条证据须来自指定页面并包含该页所列的全部片段。即使命中链接，缺少所问的时段、价格或条件也不能通过。
+
+报告同时列出完整证据和前 1、3、5 条可见摘要的命中数。可见摘要与程序本地直出共用 400 字截取规则。单版本题优先核对第一条，比较题在前三条中核对双方。题面没有对应资料的反例由 `python -m unittest tools.test_maintenance` 在隔离的旧库中验证，不计入有来源可命中的题数。
 
 题集或单题可用 `visible_top_k` 指定检查本地直出的前几条摘要，取值 1 至 5。公告专项在前三条内核对具体时间、资格等文字，首次提问专项还要求薄荷生日的来源和日期出现在第一条。
 
 ~~~powershell
-# 离线验收有可用来源的基线题，并单列依赖暂停来源的历史题
-.venv\Scripts\python.exe tools\run_eval.py --retrieval-only
-
-# 检查 6 道准确性题的必需证据，无需模型或联网
-.venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/accuracy_cases.json --seed eval/accuracy_cases.json
-
-# 核对待复核的真实资料题
-.venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/real_snapshot_cases.json --include-pending
-
-# 国服 11 月 26 日公告：在完整种子中核对来源及对应证据段落
+# 与 CI 一致的六组离线检索检查
+.venv\Scripts\python.exe tools\run_eval.py --retrieval-only --tag source-baseline
+.venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/version_cases.json --tag versions
+.venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/accuracy_cases.json --seed eval/accuracy_cases.json --tag accuracy-cases
 .venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/cn_maintenance_20261126.json --tag cn1126
 .venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/first_run_cases.json --tag first-run
+.venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/real_snapshot_cases.json --tag checked-snapshot
+
+# 另测旧库缺证、错误补查、追问和更新恢复
+.venv\Scripts\python.exe -m unittest tools.test_maintenance
+
+# 可选，新增待核实题后，将它们与已核实题一起检查
+.venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/real_snapshot_cases.json --include-pending --tag all-snapshot
 ~~~
+
+### 离线检索验收记录
+
+2026-12-14，v1.2.4 候选版在隔离库中通过以下六组检查。**129/129 表示检索结果满足各题的证据要求**。本轮没有调用答题或判分模型，无法据此推算生成答案的准确率。
+
+| 题组 | 通过题数 | 前 1 条命中 | 前 3 条命中 | 前 5 条命中 |
+| --- | ---: | ---: | ---: | ---: |
+| 来源基线 | 82/82 | 63 | 80 | 82 |
+| 版本公告与对比 | 18/18 | 17 | 18 | 18 |
+| 虚构快照的准确性题 | 6/6 | 2 | 6 | 6 |
+| 国服维护公告 | 9/9 | 9 | 9 | 9 |
+| 首次提问 | 2/2 | 2 | 2 | 2 |
+| 历史快照 | 12/12 | 9 | 12 | 12 |
+| **合计** | **129/129** | **102** | **127** | **129** |
+
+三列命中数按摘要范围分别累计。版本题里，17 道单版本题要求第一条就给出依据，另 1 道对比题要求前三条覆盖双方。测试缺少公告时是否会误用旧版资料，另见[维护专项](../tools/test_maintenance.py)和[候选版核验](../docs/development.md#本地候选版核验)。
+
+历史快照 12 题均要求在前三条摘要内找到依据。原有 3 道人工复核题的判分要点不变。其余 9 题逐项核对公告正文，其中 6 题可完整回答，3 题要求明确指出公告未提供的细节。当前该题集没有待核实题，使用 `--include-pending` 时结果相同。
+
+核对历史题时，`nte-version-cutoff` 要同时找到快照日前已经发布的 1.3 更新公告和 1.4 前瞻，不能借用后来的公告。`nte-heist-reopen` 要检查两次维护中的「粉爪大劫案」关闭和重开安排，查看前几条摘要能否读到两个日期各自的原文。
+
+### 模型答题与判分
 
 模型评测也默认创建全新的临时库。请在 `.env` 配置模型，或者用 `--data-dir` 指向带 `config.json`
 的评测目录。若要更换 `--seed`，请为它使用空库。
@@ -118,7 +150,7 @@ CI 读取三份既有题集中已审核、可回答且有预期来源的 82 道�
 # 用同一快照跑六道准确性题
 .venv\Scripts\python.exe tools\run_eval.py --set eval/accuracy_cases.json --seed eval/accuracy_cases.json --tag accuracy
 
-# 用内置种子评测真实资料题（含待复核题）
+# 用内置种子评测历史快照题。模型模式默认跳过 drop，可能包含新加的 pending 题
 .venv\Scripts\python.exe tools\run_eval.py --set eval/real_snapshot_cases.json --tag real-snapshot
 
 # 只跑前 20 题
@@ -160,7 +192,7 @@ CI 读取三份既有题集中已审核、可回答且有预期来源的 82 道�
 判分标准，也就是要点覆盖、是否拒答、是否编造，写在 `tools/run_eval.py` 的 `GRADE_SYSTEM` 里。
 报告的 `diagnostics` 提示复核入口。出现 `expected_evidence_missing` 时看检索；出现
 `citation_does_not_support_claim`、`required_point_missing` 或 `uncertainty_missing` 时，
-对照 `evidence_context` 复核证据排序和回答。模型判分适合筛查，关键错题以人工逐条核对为准。
+对照 `evidence_context` 复核证据排序和回答。模型判分适合筛查。公告题按上述采纳标准逐项核对，有争议的结论保留待查。
 `contradicted_point` 表示至少一个要点有冲突，`contradicted` 数组标出具体要点。这类答案也会判为引用未完整支撑结论。
 检查时同时看标题、摘要、表格和正文。准确标明不同日期、版本或出处的不同数值可以并列。
 判分结果只对当前知识库快照成立：知识库更新后，`kb_gap` 与 `time_sensitive` 标签都需要重新确认。
@@ -171,11 +203,11 @@ CI 读取三份既有题集中已审核、可回答且有预期来源的 82 道�
 
 ```powershell
 # 生成候选题（必须先配好模型：.env 里 NTE_RAG_DEV_ENV=1 + NTE_RAG_DEV_LLM_*；
-# 本工具没有 --with-llm 开关，它始终调用模型。生成结果需要逐题审核并写明 review.status）
-.venv\Scripts\python.exe tools\build_eval_set.py --count 60
+# 本工具没有 --with-llm 开关，它始终调用模型。生成后逐题核实，按上述标准写明 review.status 和 review.comment）
+.venv\Scripts\python.exe tools\build_eval_set.py --count 60 --out .eval_build/candidates.json
 
 # 用本地数据库而不是种子文件出题
-.venv\Scripts\python.exe tools\build_eval_set.py --count 60 --from-db
+.venv\Scripts\python.exe tools\build_eval_set.py --count 60 --from-db --out .eval_build/db-candidates.json
 
 # 知识库体检报告（不调用模型）
 .venv\Scripts\python.exe tools\kb_report.py

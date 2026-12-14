@@ -1,26 +1,26 @@
-"""生成评测集候选题目（`eval/eval_set.json` 的草稿，人工审核后才算数）。
+"""生成评测集候选题目，核实后再纳入正式评测集。
 
 生成方式
 ----------------------------------
 没有评测集，任何一次质量改动都无法判断是让答案更准还是更钝。
-从零手写 60 道题很费时间，因此这里用知识库现有内容**批量生成候选**，
-再由人快速审核（改错题、删不合适的题），把人工投入压到最低。
+这里用知识库现有内容批量生成候选，再逐题核实。官方公告能直接证实的题目可按
+`eval/README.md` 的采纳标准标为 ok，并记录出处、核对日期与方式。
 
-输出 eval/eval_set.json，每道题带：
+默认输出到 eval/eval_set.json，每道题带以下字段
     question          问题
     expected_points   期望答案要点（2-4 条，必须来自知识库）
     expected_sources  期望来源 URL（用于判断检索是否命中）
     category          分类：角色 / 剧情 / 玩法 / 系统 / 活动 / 术语
     difficulty        easy / medium / hard
     answerable        false 表示「资料里确实没有答案」，用于检验是否该拒答时拒答
-    review            人工审核状态（pending / ok / fixed / drop）
+    review            核实状态与说明（pending / ok / fixed / drop）
 
 用法：
-    python tools\\build_eval_set.py --count 60
-    python tools\\build_eval_set.py --count 60 --from-db       # 用本地知识库而不是种子文件
+    python tools\\build_eval_set.py --count 60 --out .eval_build/candidates.json
+    python tools\\build_eval_set.py --count 60 --from-db --out .eval_build/db-candidates.json
 
-    （本工具靠模型生成候选题，需先配好：.env 里 NTE_RAG_DEV_ENV=1 + NTE_RAG_DEV_LLM_*；
-      每题的 review.status 需人工审核，默认写入 eval/eval_set.json，会先备份 .bak。）
+    本工具调用模型，需在 .env 中配置 NTE_RAG_DEV_ENV=1 和 NTE_RAG_DEV_LLM_*。
+    建议用 --out 将候选写入新文件。若目标已存在，工具会先备份为 .bak。
 """
 
 from __future__ import annotations
@@ -363,9 +363,7 @@ def main() -> int:
         out_path = paths.project_root() / out_path
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if out_path.exists():
-        # 默认输出就是已经人工审核过的 eval/eval_set.json，而机器生成的题目会把
-        # review.status 全部重置成 pending，人工结论（ok / fixed / drop）就只能靠 git 找回。
-        # 覆盖前先留一份 .bak（.gitignore 不忽略它，出问题能直接对比）。
+        # 默认路径可能已有正式题集。重新出题不会沿用既有核实记录，覆盖前先留一份 .bak。
         backup = out_path.with_suffix(out_path.suffix + ".bak")
         shutil.copy2(out_path, backup)
         print(f"⚠️ 目标文件已存在，已先备份到：{backup}")
@@ -380,9 +378,9 @@ def main() -> int:
                     "检验检索是否命中期望来源；answerable 为 false 的题考的是该拒答时能否拒答，"
                     "这类题另附 why_unanswerable 说明拒答依据。review.status 记录审核状态：pending "
                     "为自动生成、尚未审核，ok 为已确认题目与要点正确，fixed 为审核中修正过要点、"
-                    "来源或标签，正在参与评测，drop 为剔除、不参与评测。review.comment 记录该题的"
-                    "复核结论与理由，kb_gap 题必须在此留下说明。审核结果只写进这两个字段：JSON "
-                    "不支持注释，写在结构外面会让文件无法解析。"
+                    "来源或标签，正在参与评测，drop 为剔除、不参与评测。对照适用的官方公告逐项核实"
+                    "后可直接标为 ok。review.comment 记录日期、核对方式和理由，kb_gap 题必须在此留下"
+                    "说明。审核结果只写进这两个字段，JSON 不支持行尾注释。"
                 ),
                 "items": questions,
             },
@@ -396,10 +394,11 @@ def main() -> int:
     print("\n" + "=" * 62)
     print(f"已生成 {len(questions)} 题（可回答 {answerable}，应拒答 {len(questions) - answerable}）")
     print(f"输出：{out_path}")
-    print("\n下一步（人工审核，约 30-60 分钟）：")
-    print("  1. 打开该文件，逐题检查 expected_points 是否正确、问题是否自然；")
-    print("  2. 把 review.status 改成 ok（可用）/ fixed（已修正）/ drop（删除）；")
-    print("  3. 然后运行：python tools\\run_eval.py")
+    print("\n核实候选题时请参照 eval/README.md")
+    print("  1. 逐题核对题意、expected_points 和出处。官方公告直接支持的要点无需重复人工确认。")
+    print("  2. 在 review.comment 记录核对日期、方式和理由。已核实标 ok，修正后标 fixed，剔除标 drop。")
+    print("  3. 关键依据不足或有冲突的题保留 pending。部分可答题用 expected_unknowns 明确缺口。")
+    print(f'  核实后可运行 python tools\\run_eval.py --retrieval-only --set "{out_path}"')
     return 0
 
 

@@ -3324,6 +3324,21 @@ def test_hardening() -> None:
     # --- 发布门禁自身：合成样本的放行规则必须可控，且规则表不能退化成 bytes 版 ---
     from tools import secret_scan as scan_mod
 
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory(dir=work) as folder:
+        gate_root = Path(folder)
+        env_root = gate_root / ".venv-release"
+        library = env_root / "Lib" / "site-packages" / "package.py"
+        library.parent.mkdir(parents=True, exist_ok=True)
+        library.touch()
+        script = env_root / "local.py"
+        script.touch()
+        checked_before = library in set(scan_mod.iter_files(gate_root))
+        (env_root / "pyvenv.cfg").touch()
+        checked_after = set(scan_mod.iter_files(gate_root))
+        check("独立打包环境仅排除已安装的第三方包目录",
+              checked_before and library not in checked_after and script in checked_after)
+
     # .ps1 脚本必须带 UTF-8 BOM：Windows PowerShell 5.1 对无 BOM 文件按 ANSI 解码，
     # 中文注释会把字符串引号吃掉，脚本直接语法错误。用编辑工具改一次就丢一次 BOM，
     # 所以这里让自检把它变成「改坏就跑不过」（2026-09-23 踩到两次）。
@@ -4552,7 +4567,8 @@ def test_about_page_sync() -> None:
     check("关于页区分基础快照、AI 摘要与知识库里的可用资料",
           "这个程序能做什么" in html and "2026 年 9 月基础快照和后续补录" in html
           and "国服 1.5 公告收录至 2026 年 11 月 25 日" in html
-          and "11 月 26 日停服维护安排为带官方链接的 AI 摘要，不是游戏实测" in html
+          and "11 月 26 日停服维护安排和 12 月 9 日发布的国服 1.6 前瞻均为附官网链接的 AI 摘要" in html
+          and "前瞻只说明计划" in html and "若缺少该版本的对应资料" in html
           and "当前可用数量见「知识库」页" in html)
     check("关于页有「授权与许可」卡片（代码 MIT / 资料与依赖各自的许可文件）",
           "授权与许可" in html and "MIT" in html

@@ -64,16 +64,16 @@
             <a class="button primary" href="https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>下载 Windows 便携版</a>
             <a class="button secondary" href="https://github.com/chaly27yhy/nte-rag/releases/latest">发行说明与单文件版</a>
           </div>
-          <p class="requirements">Windows 10 / 11 <span aria-hidden="true">·</span> ZIP 解压即用 <span aria-hidden="true">·</span> 非官方玩家工具</p>
+          <p class="requirements">Windows 10 / 11 <span aria-hidden="true">·</span> 正式版 ZIP 解压即用 <span aria-hidden="true">·</span> 非官方玩家工具</p>
         </div>
       </div>
     </section>
 
-    <section class="release-strip" id="数据来源" aria-label="v1.2.3 发行包资料">
+    <section class="release-strip" id="数据来源" aria-label="v1.2.4 候选版资料">
       <div class="wrap strip-inner">
-        <div class="strip-title"><svg class="icon" aria-hidden="true"><use href="#book"/></svg><div><span class="version">v1.2.3</span><strong>发行包内置资料</strong></div></div>
-        <dl class="release-counts"><div><dt>篇收录资料</dt><dd>37</dd></div><div><dt>条结构化事实</dt><dd>266</dd></div></dl>
-        <a class="text-link inventory" href="https://github.com/chaly27yhy/nte-rag/blob/v1.2.3/DATA_LICENSE.md">查看资料来源</a>
+        <div class="strip-title"><svg class="icon" aria-hidden="true"><use href="#book"/></svg><div><span class="version">v1.2.4 候选版</span><strong>内置资料</strong></div></div>
+        <dl class="release-counts"><div><dt>篇收录资料</dt><dd>38</dd></div><div><dt>条结构化事实</dt><dd>266</dd></div></dl>
+        <a class="text-link inventory" href="https://github.com/chaly27yhy/nte-rag/blob/main/DATA_LICENSE.md">查看资料来源</a>
       </div>
     </section>
 
@@ -97,7 +97,7 @@
           </div>
           <figure class="screen">
             <a href="./docs/screenshots/02-chat-dark.png" aria-label="打开问答界面原图"><img src="./docs/screenshots/02-chat-dark.png" width="1080" height="640" alt="问答界面显示薄荷生日为 6 月 1 日，并列出角色图鉴网址。" loading="lazy"></a>
-            <figcaption>v1.2.1 · 问答界面<a href="./docs/screenshots/02-chat-dark.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
+            <figcaption>v1.2.4 候选版 · 问答界面<a href="./docs/screenshots/02-chat-dark.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
           </figure>
         </article>
         <article class="tour-panel" id="知识库预览" aria-labelledby="tab-library">
@@ -109,7 +109,7 @@
           </div>
           <figure class="screen">
             <a href="./docs/screenshots/04-knowledge-base.png" aria-label="打开知识库界面原图"><img src="./docs/screenshots/04-knowledge-base.png" width="1080" height="800" alt="知识库界面列出角色条目、来源网址和按标题或标签搜索的入口。" loading="lazy"></a>
-            <figcaption>v1.2.1 · 知识库界面<a href="./docs/screenshots/04-knowledge-base.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
+            <figcaption>v1.2.4 候选版 · 知识库界面<a href="./docs/screenshots/04-knowledge-base.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
           </figure>
         </article>
         <article class="tour-panel" id="更新预览" aria-labelledby="tab-update">
@@ -121,7 +121,7 @@
           </div>
           <figure class="screen">
             <a href="./docs/screenshots/05-auto-update.png" aria-label="打开自动更新界面原图"><img src="./docs/screenshots/05-auto-update.png" width="1080" height="800" alt="自动更新界面显示更新状态、主题列表和等待处理的队列。" loading="lazy"></a>
-            <figcaption>v1.2.1 · 自动更新界面<a href="./docs/screenshots/05-auto-update.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
+            <figcaption>v1.2.4 候选版 · 自动更新界面<a href="./docs/screenshots/05-auto-update.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
           </figure>
         </article>
       </div>
@@ -143,6 +143,14 @@
         <div><h2 id="help-title">常见问题</h2><a class="text-link help-link" href="https://github.com/chaly27yhy/nte-rag/blob/main/docs/troubleshooting.md">更多使用排障</a></div>
         <div class="questions">
           <details id="安全与隐私"><summary>可以完全离线使用吗？</summary><p>可以。新安装时选择「先用内置资料（离线）」即可使用本地检索。如果以前配置了云端模型，改用本机模型或在设置中清空模型名并保存。关闭默认和本次问答补查、定时更新，即可离线查询。</p></details>
+          <details id="版本追问">
+            <summary>资料没更新时，查新版本会怎样？</summary>
+            <p>先写清区服、游戏版本和想查的内容。在 v1.2.4 候选版的离线示例中，问完国服 1.6 再追问「那 1.7 呢？」，助手会提示缺少 1.7 的依据。前瞻只说明计划，实际开服以正式公告为准。<a href="./docs/screenshots/08-version-followup.png">查看跨版本追问截图</a></p>
+          </details>
+          <details id="卡池追问">
+            <summary>为什么上半卡池有结果，下半却无法确认？</summary>
+            <p>在 v1.2.4 候选版中，问完「国服 1.5 版本上半卡池有谁？」再问「那下半呢？」「几点开始？」，后两问都在查下半卡池。缺少对应公告时，可以勾选「本次允许联网补查」重试。<a href="./docs/screenshots/09-banner-followup.png">查看卡池追问截图</a></p>
+          </details>
           <details><summary>怎样区分回答引用和候选资料？</summary><p>回答中的有效编号对应下方来源卡片。模型没有给出有效编号时，程序会把检索到的资料单独列为候选。活动时间和数值可点开对应版本的官方公告核对。</p></details>
           <details id="发布产物与哈希校验"><summary>便携 ZIP 和单文件版怎么选？</summary><p>推荐便携 ZIP，解压后启动更直接。单文件 EXE 启动时会在 Windows 临时目录解包。需要核对文件时，请使用同一版本发布页提供的 <code>SHA256SUMS.txt</code>。<a href="https://github.com/chaly27yhy/nte-rag/releases/latest">打开发行页</a></p></details>
           <details id="升级与资料迁移">

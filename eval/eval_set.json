@@ -359,6 +359,10 @@
     },
     {
       "question": "安魂曲在E.T.D四队里是什么定位？她的人气怎么样？",
+      "visible_top_k": 3,
+      "required_evidence_text": {
+        "https://yh.wanmei.com/main.html": ["安魂曲", "小王牌", "人气一直居高不下"]
+      },
       "expected_points": [
         "安魂曲是E.T.D四队最可爱的小王牌",
         "虽然不善交际，但人气一直居高不下"

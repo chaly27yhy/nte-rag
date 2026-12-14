@@ -1,5 +1,6 @@
 {
-  "note": "真实异环资料，依据 seed/seed_kb.json 保存的公告与结构化条目初标。适用范围为快照，不代表最新线上状态。",
+  "note": "依据 seed/seed_kb.json 保存的公告与结构化条目核对历史快照。ok 表示所问范围内的依据已经核实，核对方式见 review.comment。expected_unknowns 列出的细节仍无法从该快照确认。",
+  "visible_top_k": 3,
   "snapshot_generated_at": "2026-09-22T22:49:06",
   "items": [
     {
@@ -69,9 +70,12 @@
           ]
         }
       ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/news/gamebroad/20260812/263538.html": ["2026.08.12", "8月13日 06:00 - 11:00", "更新维护补偿:环石*300", "8月13日06:00前已创建角色"]
+      },
       "review": {
-        "status": "pending",
-        "comment": "按公告中的计划时间和更新维护补偿条款。公告另列问题修复补偿，两个项目不宜混称。"
+        "status": "ok",
+        "comment": "2026-12-14，AI 对照国服官网公告核实。按发布日期、计划维护时段和建角截止点分别核对。更新维护补偿与问题修复补偿分列。"
       }
     },
     {
@@ -108,9 +112,13 @@
           ]
         }
       ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/news/gamebroad/20260722/263234.html": ["7月23日05:30", "粉爪大劫案", "维护完成后将重新开放"],
+        "https://yh.wanmei.com/news/gamebroad/20260812/263538.html": ["8月13日5:30", "粉爪大劫案", "更新维护完成后将重新开放"]
+      },
       "review": {
-        "status": "pending",
-        "comment": "公告写的是维护完成后恢复，并提到维护时间可能调整。计划上限不等同于实际复开时刻。"
+        "status": "ok",
+        "comment": "2026-12-14，AI 对照国服官网公告核实。两次关闭时间分别见 7 月和 8 月公告。两次都以维护完成为复开条件，计划结束时间不能证明实际复开时刻。"
       }
     },
     {
@@ -141,9 +149,12 @@
           ]
         }
       ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/news/gamebroad/20260812/263538.html": ["堇色流火", "8月20日06:30", "9月24日05:59", "2680异晶", "3280异晶"]
+      },
       "review": {
-        "status": "pending",
-        "comment": "原价和折扣价分别依据公告。9 月 24 日只判断已超过原折扣截止时间，不把公告推成后续实际商城价格。"
+        "status": "ok",
+        "comment": "2026-12-14，AI 对照国服官网公告核实。8 月 21 日在首发折扣期内，9 月 24 日 06:00 已超出原折扣期。原价与折扣价均按该时装的公告记录，未推定后续实际成交价。"
       }
     },
     {
@@ -172,9 +183,12 @@
           ]
         }
       ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/news/gamebroad/20260722/263234.html": ["织梦者", "7月23日维护更新后", "8月13日05:59", "2680异晶"]
+      },
       "review": {
-        "status": "pending",
-        "comment": "核对对象是「织梦者」，同一个公告的「夏日梦」有不同价格。"
+        "status": "ok",
+        "comment": "2026-12-14，AI 对照国服官网公告核实。按「织梦者」的活动区间与折扣价判定，排除同页「夏日梦」的价格。"
       }
     },
     {
@@ -202,9 +216,12 @@
           ]
         }
       ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/news/gameevent/20260706/263032.html": ["连续离线天数", "≥14天", "猎人等级大于10级", "生意经与招财宝"]
+      },
       "review": {
-        "status": "pending",
-        "comment": "两个阈值一处含等号，一处严格大于。"
+        "status": "ok",
+        "comment": "2026-12-14，AI 对照国服官网公告核实。离线天数下限包含 14 天，等级要求严格大于 10 级。题设只满足其中一项数值条件。"
       }
     },
     {
@@ -232,9 +249,12 @@
           ]
         }
       ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/news/gameevent/20260706/263032.html": ["2026年8月13日", "05:59:59(utc+8)", "活动结束后不可领取奖励"]
+      },
       "review": {
-        "status": "pending",
-        "comment": "截止时间含秒和时区，即使只差一秒也已经超过。"
+        "status": "ok",
+        "comment": "2026-12-14，AI 对照国服官网公告核实。原公告明确结束时间、时区和过期后不可领奖。06:00 已超过截止点一秒。"
       }
     },
     {
@@ -264,9 +284,12 @@
           ]
         }
       ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/news/gamebroad/20260904/263926.html": ["轨外回响", "存档退出和结算退出", "保存当前进度退出或立即结算"]
+      },
       "review": {
-        "status": "pending",
-        "comment": "公告证明两种退出选项。手头快照未提供账号级存档数量。"
+        "status": "ok",
+        "comment": "2026-12-14，AI 对照国服官网公告核实。两种退出方式有明确说明。该公告未列账号存档上限，回答须保留该缺口。"
       }
     },
     {
@@ -295,9 +318,12 @@
           ]
         }
       ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/news/gamebroad/20260819/263646.html": ["即刻落槌", "进阶泛用仪器组和至尊仪器组", "售价和仪器内容"]
+      },
       "review": {
-        "status": "pending",
-        "comment": "公告只写了有调整，未在快照中列出调整前后的售价。"
+        "status": "ok",
+        "comment": "2026-12-14，AI 对照国服官网公告核实。公告列明两个调整对象，未提供调整前后的具体价格，回答须保留该缺口。"
       }
     },
     {
@@ -401,9 +427,12 @@
           ]
         }
       ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/news/gamebroad/20260812/263538.html": ["逐光破浪", "方斯或环石", "最多可抽取15次", "随次数逐步递增"]
+      },
       "review": {
-        "status": "pending",
-        "comment": "公告给出抽数与递增规则，所读快照未列逐次价格表。"
+        "status": "ok",
+        "comment": "2026-12-14，AI 对照国服官网公告核实。公告明确抽数上限、消耗种类和递增规则，未列逐次花费，回答须保留该缺口。"
       }
     }
   ]

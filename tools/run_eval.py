@@ -81,6 +81,18 @@ def missing_sources(required: List[str], actual: List[str]) -> List[str]:
     return [url for url in required if source_key(url) not in actual_keys]
 
 
+def check_evidence(item: Dict[str, Any], entries: List[Dict[str, Any]]) -> tuple:
+    """整段证据和首屏摘要用同一判据。多来源题必须在同一个窗口内齐全。"""
+    urls = [entry["url"] for entry in entries if entry["url"]]
+    missing = missing_sources(item.get("required_evidence_sources", []), urls)
+    missing_text = {
+        url: terms for url, terms in item.get("required_evidence_text", {}).items()
+        if not any(source_key(entry["url"]) == source_key(url)
+                   and all(term in entry["text"] for term in terms) for entry in entries)
+    }
+    return bool(source_hit(item["expected_sources"], urls)) and not missing and not missing_text, missing, missing_text
+
+
 def split_scored(results: List[Dict[str, Any]]) -> tuple:
     """把结果分成「计分 / 知识库缺口（不计分）/ 应拒答」三组。
 
@@ -283,21 +295,13 @@ def run_retrieval(
                 retrieval = engine.retrieve(item["question"])
                 evidence = engine.build_evidence(retrieval)
                 visible_limit = item.get("visible_top_k")
-                scored = offline_previews(evidence)[:visible_limit] if visible_limit else evidence
-                urls = [entry["url"] for entry in scored if entry["url"]]
-                expected = item["expected_sources"]
-                missing = missing_sources(item.get("required_evidence_sources", []), urls)
-                # 同一公告有多段；仅命中链接不代表实际选中了回答所需的段落。
-                missing_text = {
-                    url: terms for url, terms in item.get("required_evidence_text", {}).items()
-                    if not any(source_key(entry["url"]) == source_key(url)
-                               and all(term in entry["text"] for term in terms) for entry in scored)
-                }
-                passed = bool(source_hit(expected, urls)) and not missing and not missing_text
+                previews = offline_previews(evidence)
+                passed, missing, missing_text = check_evidence(item, previews[:visible_limit] if visible_limit else evidence)
                 rows.append({
                     "dataset": dataset, "id": item["id"], "question": item["question"],
                     "review_status": item["review"]["status"],
-                    "passed": passed, "expected_sources": expected, "missing_required_sources": missing,
+                    "passed": passed, "expected_sources": item["expected_sources"], "missing_required_sources": missing,
+                    "visible_hits": {str(k): check_evidence(item, previews[:k])[0] for k in (1, 3, 5)},
                     "missing_evidence_text": missing_text, "visible_top_k": visible_limit,
                     "best_score": retrieval["best_score"], "evidence": describe_evidence(evidence),
                 })
@@ -307,6 +311,8 @@ def run_retrieval(
     passed_count = sum(row["passed"] for row in rows)
     size_ok = expected_size is None or len(cases) == expected_size
     print(f"离线来源回归：{passed_count}/{len(rows)}")
+    visible_hits = {str(k): sum(row["visible_hits"][str(k)] for row in rows) for k in (1, 3, 5)}
+    print("可见摘要命中：" + "，".join(f"前 {k} 条 {n}/{len(rows)}" for k, n in visible_hits.items()))
     if deferred:
         print(f"另有 {len(deferred)} 道历史题因依赖已停用来源暂缓评分，详见报告")
     if not size_ok:
@@ -315,7 +321,8 @@ def run_retrieval(
         "mode": "retrieval-only", "eval_sets": [path.name for path in set_paths],
         "snapshot": snapshot, "retrieval_config": RETRIEVAL_CONFIG, "include_pending": include_pending,
         "expected_count": expected_size,
-        "metrics": {"questions": len(rows), "passed": passed_count, "deferred_source_policy": len(deferred)},
+        "metrics": {"questions": len(rows), "passed": passed_count, "deferred_source_policy": len(deferred),
+                    "visible_hits": visible_hits},
         "results": rows, "deferred": deferred,
     }, tag or "retrieval")
     return int(not rows or not size_ok or passed_count != len(rows))

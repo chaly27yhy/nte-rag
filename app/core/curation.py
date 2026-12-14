@@ -118,11 +118,23 @@ def strip_gamersky_footer(url: str, text: str) -> str:
     return text[:footer.start()].rstrip() if footer else text
 
 
+_GUIDE_END = re.compile(r"\n以上就是[^\n]{0,120}更多相关游戏攻略[，,]请关注3dm手游网[!！]", re.I)
+
+
+def strip_guide_footer(url: str, text: str) -> str:
+    """只裁剪已确认的站点模板，保留正文中的作者、出处和数值。"""
+    if text and "更多相关游戏攻略" in text and urlsplit(canonical_url(url)).hostname == "shouyou.3dmgame.com":
+        end = _GUIDE_END.search(text)
+        if end:
+            return text[:end.start()].rstrip()
+    return strip_gamersky_footer(url, text)
+
+
 def strip_retired_banner(url: str, text: str) -> str:
     """组织问答证据时省略已复核的旧横幅与页脚。"""
     if "现正运营中!" in text and canonical_url(url) in _MOEGIRL_BANNER_PAGES:
         return text.replace(_MOEGIRL_13_BANNER, "\n", 1)
-    return strip_gamersky_footer(url, text)
+    return strip_guide_footer(url, text)
 
 
 def revoked_reason(url: str) -> str:

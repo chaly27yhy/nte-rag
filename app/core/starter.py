@@ -11,6 +11,8 @@ import random
 import re
 from typing import Any, Dict, List, Optional
 
+from .versioning import extract_version, version_sort_key
+
 # 站点维护/记号类标题，套成问句不成句，直接跳过；
 # 新闻标题（「8月18日不停服更新」）也不适合当推荐问题——它本身就是一条结论，
 # 用户点进去只会得到「是的，8月18日更新了」这种没有信息量的回答。
@@ -44,8 +46,6 @@ EVERGREEN: List[Dict[str, str]] = [
     {"ask": "卡带系统怎么用？", "label": "卡带系统"},
     {"ask": "异象和异能者分别是什么？", "label": "核心设定"},
 ]
-
-_VERSION_IN_TITLE = re.compile(r"(\d+)\.(\d+)")
 
 # 快捷问题按钮上直接显示**完整**标题：按字数硬截会出现「异环游戏基本介…」这种半截词，
 # 用户反馈就是「推荐问题后半部分显示不出来」。所以只接受长度合理的标题，
@@ -96,10 +96,9 @@ def latest_version(documents: Any) -> str:
         title = (doc.get("title") or "") if isinstance(doc, dict) else str(doc)
         if "版本" not in title:
             continue
-        hit = _VERSION_IN_TITLE.search(title)
-        if not hit:
+        value = version_sort_key(extract_version(title))
+        if not value:
             continue
-        value = (int(hit.group(1)), int(hit.group(2)))
         if best is None or value > best:
             best = value
     return ".".join(str(part) for part in best) if best else ""
@@ -121,7 +120,7 @@ def build_starter_asks(kb, count: int = 3, rng: Optional[random.Random] = None) 
     except Exception:
         version = ""
     if version:
-        add(f"异环 {version} 版本更新了什么内容？", f"{version} 版本")
+        add(f"国服 {version} 版本的官方公告提到了哪些内容？", f"{version} 版本公告")
 
     try:
         facts = kb.sample_facts(limit=80)
