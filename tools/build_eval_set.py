@@ -21,7 +21,7 @@
 
     本工具调用模型，需在 .env 中配置 NTE_RAG_DEV_ENV=1 和 NTE_RAG_DEV_LLM_*。
     --from-db 读取事先放在 .eval_build/knowledge.db 的数据库副本。
-    建议用 --out 将候选写入新文件。若目标已存在，工具会先备份为 .bak。
+    建议用 --out 将候选写入新文件。若目标已存在，先备份为 .bak。已有备份时另存带唯一编号的 .bak。
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Dict, List
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -380,7 +381,10 @@ def _generate(args: argparse.Namespace, scratch: Path, db_file: Path | None) -> 
     if out_path.exists():
         # 默认路径可能已有正式题集。重新出题不会沿用既有核实记录，覆盖前先留一份 .bak。
         backup = out_path.with_suffix(out_path.suffix + ".bak")
-        shutil.copy2(out_path, backup)
+        if backup.exists():
+            backup = out_path.with_name(f"{out_path.name}.{uuid4().hex}.bak")
+        with out_path.open("rb") as previous, backup.open("xb") as saved:
+            shutil.copyfileobj(previous, saved)
         print(f"⚠️ 目标文件已存在，已先备份到：{backup}")
     out_path.write_text(
         json.dumps(

@@ -106,6 +106,12 @@ class VersionBoundaries(Sandbox):
         self.assertFalse(missing)
         self.assertEqual(chosen, [dict(first, version_order=0), dict(second, version_order=1)])
         self.assertEqual(VersionQuery.parse(q.replace("2026年", "")).select([], [second, first], 1)[1], chosen)
+        shared = dict(first, text="「示例活动」将于2026年12月18日和12月19日每日10:00开放。")
+        self.assertEqual(scope.select([], [shared], 1), ([], [dict(shared, version_order=0)], []))
+        self.assertFalse(scope.select([], [dict(shared, published_at="")], 1)[2])
+        for body in ("「示例活动」12月18日10:00开放，12月19日是其他活动。",
+                     "「示例活动」12月18日和12月19日开放，其他活动另行通知。"):
+            self.assertEqual(scope.select([], [dict(first, text=body)], 1), ([], [], ["1.6"]))
         for bad in (dict(second, title="国服1.7版本公告"), dict(second, title="国际服1.6版本公告"),
                     dict(second, published_at="2025-12-15"), dict(second, source_type="community"),
                     dict(second, text="12月19日06:00开放其他活动。另有「示例活动」。"),
@@ -117,7 +123,8 @@ class VersionBoundaries(Sandbox):
         for body in ("版本维护期间无法登录，活动开放时间为10:00至12:00。",
                      "版本维护后活动开放时间为10:00至12:00。"):
             self.assertFalse(scope.match(dict(title="1.6版本更新公告", text=body))[0], body)
-        for body in ("更新维护时间：06:00至11:00", "版本更新维护预计5小时。", "06:00至11:00进行版本更新维护。"):
+        for body in ("更新维护时间：06:00至11:00", "版本更新维护预计5小时。", "06:00至11:00进行版本更新维护。",
+                     "维护时间：2026年12月17日（周四）06:00至11:00。", "维护时段：12月17日(星期四)06:00至11:00"):
             self.assertEqual(scope.match(dict(title="1.6版本更新公告", text=body))[0], "1.6")
 
     def test_kb_plain_decimal_is_a_keyword_but_chat_preserves_version_scope(self):
@@ -741,6 +748,11 @@ class CandidateCases(unittest.TestCase):
             self.assertEqual(source.read_bytes(), before)
             self.assertEqual(out.with_suffix(".json.bak").read_bytes(), b"reviewed")
             self.assertIn("待核实", out.read_text(encoding="utf-8"))
+            out.write_bytes(b"next review")
+            build.return_value.chat_json.side_effect = [
+                [{"question": "测试条目", "expected_points": ["快照中有这条"]}], []]
+            self.assertEqual(build_eval_set.main(), 0)
+            self.assertEqual({p.read_bytes() for p in out.parent.glob("*.bak")}, {b"reviewed", b"next review"})
             self.assertFalse(list(Path(temp).glob(".eval_*-*")))
 
     def test_candidate_verification_preserves_existing_files(self):

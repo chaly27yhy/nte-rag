@@ -223,9 +223,17 @@ def _event_excerpts(names: tuple[str, ...], wanted: tuple[_Day, ...], region: st
         published = _published(row)
         for clause in re.split(r"[。；;!?]", preview):
             if all(name in clause for name in names) and (not precise_time or _CLOCK_TIME.search(clause)):
-                dates = {_day(m, published) for m in _DAY.finditer(clause)}
-                if len(dates) == 1:
-                    year, month, day = dates.pop()
+                mentions = list(_DAY.finditer(clause))
+                # 仅把「18日和19日每日…」这类并列日期视为共享安排。
+                # 两个日期之间出现别的活动、动作或时段时，不能共用一个时间。
+                if any(clause[a.end():b.start()] not in {"和", "及", "与", "以及", "、", ",", "/"}
+                       for a, b in zip(mentions, mentions[1:])):
+                    continue
+                reference = published
+                for mention in mentions:
+                    year, month, day = _day(mention, reference)
+                    if year:
+                        reference = f"{year:04d}-{month:02d}-{day:02d}"
                     key = (year if wanted[0][0] else 0, month, day)
                     if key in wanted:
                         matched.setdefault(key, row)
@@ -257,7 +265,7 @@ def _maintenance_window(body: str, precise: bool) -> bool:
             # “维护期间无法登录，活动 10:00 至 12:00”不能证明停服时段。
             if (window[0].startswith("维护") or
                     re.search(r"维护(?:时间|时段|时长|安排|计划|预计|定于|北京时间|当天|上午|下午|凌晨|"
-                              r"将|在|于|自|从|为|需|约|[:\d年月日./-])*$", prefix) or
+                              r"\((?:周|星期|礼拜)[一二三四五六日天]\)|将|在|于|自|从|为|需|约|[:\d年月日./-])*$", prefix) or
                     re.match(r"(?:将)?(?:进行|实施)?(?:版本)?(?:更新|停服)?维护", suffix)):
                 return True
     return False
