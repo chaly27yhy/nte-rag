@@ -551,7 +551,9 @@ function renderSources(citations, webUsed, warnings, candidateOnly = false) {
     if (item.url) {
       meta.push(linkOrText(item.url, icon('i-link') + esc(shortUrl(item.url)), item.url));
     }
-    if (item.updated_at) meta.push('<span>' + icon('i-clock') + esc(fmtTime(item.updated_at)) + '</span>');
+    if (item.published_at) meta.push('<span>' + icon('i-clock') + '发布于 ' + esc(item.published_at) + '</span>');
+    else if (item.updated_at) meta.push('<span>' + icon('i-clock') + '入库于 ' + esc(fmtTime(item.updated_at)) + '</span>');
+    if (item.schedule_note) meta.push('<span>' + esc(item.schedule_note) + '</span>');
     html += '<div class="cite-card">'
       + (candidateOnly ? '' : '<span class="idx">[' + esc(item.index) + ']</span>')
       + '<div class="cite-body">'
@@ -583,6 +585,8 @@ async function sendQuestion() {
   const bubble = appendBubble('assistant', '<p class="muted">正在准备…</p>');
   const body = bubble.querySelector('.bubble-body');
   const answer = makeStreamPainter(body);
+  const userTurn = { role: 'user', content: question };
+  let terminal = false;
   let citations = [];
   let webUsed = false;
   let warnings = [];
@@ -626,11 +630,15 @@ async function sendQuestion() {
     let statusLines = [];
 
     const handleEvent = (event) => {
+      if (terminal) return;
       if (event.type === 'status') {
         statusLines.push(event.message);
         setPhase(statusLines[statusLines.length - 1]);
         body.innerHTML = '<p class="muted">' + esc(statusLines[statusLines.length - 1]) + '</p>';
       } else if (event.type === 'sources') {
+        if (event.version_context && event.version_context !== question) {
+          userTurn.version_context = event.version_context;
+        }
         citations = event.citations || [];
         webUsed = !!event.web_used;
         warnings = event.warnings || [];
@@ -644,6 +652,8 @@ async function sendQuestion() {
         const meta = [];
         if (event.latency_ms) meta.push((event.latency_ms / 1000).toFixed(1) + ' 秒');
         if (event.retrieval) {
+          const context = event.retrieval.version_context;
+          if (context && context !== question) userTurn.version_context = context;
           meta.push('本地命中 ' + (event.retrieval.facts + event.retrieval.chunks) + ' 条');
           if (event.retrieval.web_attempted) meta.push('联网抓取 ' + event.retrieval.web_pages + ' 页');
         }
@@ -656,6 +666,12 @@ async function sendQuestion() {
           + renderSources(citations.length ? citations : candidates, webUsed, warnings,
             !citations.length && candidates.length > 0);
         bubble.dataset.raw = answerText;
+        // 只有服务端确认完成，才把可见的这一轮交给下一次请求。
+        if (answerText) {
+          CHAT_HISTORY.push(userTurn, { role: 'assistant', content: answerText });
+          CHAT_HISTORY = CHAT_HISTORY.slice(-12);
+        }
+        terminal = true;
       } else if (event.type === 'error') {
         // 流内错误（模型调用失败等）：先停掉节流绘制，
         // 否则排队中的那一帧会在错误提示之后执行，把提示盖回半截回答。
@@ -663,6 +679,7 @@ async function sendQuestion() {
         bubble.classList.add('error');
         hidePhase();
         body.innerHTML = humanizeError(event.message);
+        terminal = true;
       }
     };
 
@@ -683,22 +700,19 @@ async function sendQuestion() {
       }
     }
 
-    const flushed = answer.flush();
-    if (flushed) {
-      CHAT_HISTORY.push({ role: 'user', content: question });
-      CHAT_HISTORY.push({ role: 'assistant', content: flushed });
-      if (CHAT_HISTORY.length > 12) CHAT_HISTORY = CHAT_HISTORY.slice(-12);
-    }
+    if (!terminal && !controller.signal.aborted) throw new Error('回答中途断开，请重新提问。');
+    if (!terminal) throw new DOMException('已停止生成', 'AbortError');
   } catch (error) {
+    if (terminal) return;
     // 先落定已经收到的文字：不 flush 的话，排队中的那一帧会在错误提示之后
     // 再执行一次，把「请求失败」盖回成半截回答。
     const partial = answer.flush();
-    if (error && error.name === 'AbortError') {
+    if (controller.signal.aborted) {
       body.innerHTML = renderMarkdown(partial)
         + '<p class="muted small">已停止生成；上面是已经写出的部分。</p>';
       // 中止时也要写入历史：否则下一轮带上的 history 与用户屏幕上看到的内容
       // 不一致，模型会以为对话里没有这一轮。
-      CHAT_HISTORY.push({ role: 'user', content: question });
+      CHAT_HISTORY.push(userTurn);
       CHAT_HISTORY.push({ role: 'assistant', content: partial || '（已停止生成）' });
       if (CHAT_HISTORY.length > 12) CHAT_HISTORY = CHAT_HISTORY.slice(-12);
     } else {
@@ -738,6 +752,9 @@ function loadStats(priority) {
   return latestOnly('kb-stats', () => api('/api/kb/stats'), (error) => toast('读取统计失败：' + describeError(error), 'error'), {
     priority: priority,
     paint: (stats) => {
+      $('kb-freshness').textContent = stats.latest_notice_date
+        ? '已收录的国服官网资讯中，最近一篇发布于 ' + stats.latest_notice_date + '。实际开放时间请核对正式公告。'
+        : '暂无带发布日期的国服官网资讯。可在「自动更新」中抓取官网公告。';
       const items = [
         ['知识条目', stats.facts],
         ['冲突条目', stats.conflicts],
@@ -931,6 +948,10 @@ function loadUpdateStatus(priority) {
         }
         parts.push('新增条目 ' + (s.facts_added || 0));
         if (s.failed) parts.push('抓取失败 ' + s.failed + ' 页');
+        if (s.filtered) parts.push('质量过滤 ' + s.filtered + ' 页');
+        if (s.extraction_failed) parts.push('条目抽取失败 ' + s.extraction_failed + ' 页');
+        if (s.extraction_paused) parts.push('暂停模型补抽 ' + s.extraction_paused + ' 页');
+        if (s.retries_scheduled) parts.push('等待重试 ' + s.retries_scheduled + ' 个主题');
         if (s.error_count) parts.push('错误 ' + s.error_count);
         summary = '上次完成：' + fmtTime(s.finished_at) + '｜' + parts.join('｜');
       }
@@ -971,7 +992,8 @@ function loadTopics() {
     $('topic-queue').innerHTML = queue.length
       ? queue.map((row) => '<div class="item"><div class="item-title">' + esc(row.topic) + '</div>'
         + '<div class="item-meta">来源 ' + esc(row.origin) + ' · 命中 ' + (row.hits || 0) + ' 次'
-        + (row.last_run ? ' · 上次 ' + esc(fmtTime(row.last_run)) : ' · 待处理') + '</div></div>').join('')
+        + (row.extraction_paused ? ' · 待恢复模型后补抽'
+          : row.last_run ? ' · 上次 ' + esc(fmtTime(row.last_run)) : ' · 待处理') + '</div></div>').join('')
       : emptyState('i-clock', '没有等待处理的主题', '答不上来的问题会自动进到这里排队。');
   }, (error) => toast('读取主题失败：' + describeError(error), 'error'));
 }
@@ -1000,6 +1022,8 @@ function describeReport(report) {
   const parts = ['抓取 ' + (data.pages || 0) + ' 页', '新增条目 ' + (data.facts_added || 0) + ' 条'];
   if (data.table_facts_added) parts.push('其中表格数值 ' + data.table_facts_added + ' 条');
   if (data.filtered) parts.push('质量过滤 ' + data.filtered);
+  if (data.failed) parts.push('抓取失败 ' + data.failed);
+  if (data.extraction_failed) parts.push('条目抽取失败 ' + data.extraction_failed);
   if (data.dropped) parts.push('抓取被跳过 ' + data.dropped);
   return parts.join('，');
 }
@@ -1120,8 +1144,7 @@ function applyPreset(keepExisting) {
   $('llm-base').value = preset.base_url || '';
   // 模型名留空：各家模型迭代很快，预填一个过时的名字会显得配置仍然有效
   $('llm-model').value = '';
-  MODEL_OPTIONS = [];
-  hideModelList();
+  resetModelOptions('llm');
   $('llm-model-note').textContent = '换服务商后请重新点「拉取可用模型」——不同服务商的模型名不通用。';
   clearDraftKey('换了服务商，请填写所选服务的 Key。');
 }
@@ -1137,6 +1160,29 @@ let MODEL_OPTIONS = [];
 let WIZARD_MODEL_OPTIONS = [];
 let COMBO_MAIN = null;
 let COMBO_WIZARD = null;
+// 地址、账号或服务商变更后，同一表单旧请求的成功、失败和 finally 都不能改动新状态。
+const modelRequests = { llm: 0, wizard: 0 };
+let wizardTestId = 0;
+
+function resetWizardTest() {
+  wizardTestId++;
+  $('wizard-result').textContent = '';
+}
+
+function resetModelOptions(form) {
+  modelRequests[form]++;
+  if (form === 'wizard') {
+    WIZARD_MODEL_OPTIONS = [];
+    if (COMBO_WIZARD) COMBO_WIZARD.hide();
+    resetWizardTest();
+  } else {
+    MODEL_OPTIONS = [];
+    hideModelList();
+  }
+  $(form + '-model-list').replaceChildren();
+  $(form + '-model-note').textContent = '';
+  setButton($(form === 'wizard' ? 'wizard-fetch' : 'llm-models'), '拉取可用模型', 'i-refresh', false);
+}
 
 function buildCombo(opts) {
   const input = $(opts.input);
@@ -1159,6 +1205,7 @@ function buildCombo(opts) {
           node.addEventListener('mousedown', (event) => {
             event.preventDefault();               // 防止 input 失焦导致列表先关闭
             input.value = node.dataset.model;
+            if (opts.onSelect) opts.onSelect();
             combo.hide();
           });
         });
@@ -1192,6 +1239,7 @@ function initCombos() {
   COMBO_WIZARD = buildCombo({
     root: '#wizard .combo',
     input: 'wizard-model', list: 'wizard-model-list', toggle: 'wizard-model-toggle',
+    onSelect: resetWizardTest,
     options: () => WIZARD_MODEL_OPTIONS,
     empty: '先点「拉取可用模型」'
   });
@@ -1215,10 +1263,12 @@ async function pullModels() {
   }
 
   const button = $('llm-models');
+  const request = ++modelRequests.llm;
   setButton(button, '拉取中…', 'i-refresh', true);
   try {
     // 输入框为空时，服务端会自动用已保存的 Key
     const result = await api('/api/config/models', { method: 'POST', body: llmPayload() });
+    if (request !== modelRequests.llm) return;
     if (!result.ok) {
       MODEL_OPTIONS = [];
       const message = String(result.error || '未知原因');
@@ -1239,10 +1289,11 @@ async function pullModels() {
     renderModelList('');
     toast('拉取到 ' + MODEL_OPTIONS.length + ' 个模型', 'ok');
   } catch (error) {
+    if (request !== modelRequests.llm) return;
     $('llm-model-note').textContent = '拉取失败：' + describeError(error);
     toast('拉取模型列表失败', 'error');
   } finally {
-    setButton(button, '拉取可用模型', 'i-refresh', false);
+    if (request === modelRequests.llm) setButton(button, '拉取可用模型', 'i-refresh', false);
   }
 }
 
@@ -1274,6 +1325,7 @@ function fillConfig(config, saved = null, submittedForms = {}) {
 
   if (refreshForm('llm')) {
     const llm = config.llm || {};
+    resetModelOptions('llm');
     const presetId = llm.preset || 'custom';
     $('llm-preset').value = PROVIDER_MAP[presetId] ? presetId : 'custom';
     applyPreset(true);                     // 只刷新说明文字，不覆盖已保存的值
@@ -1610,6 +1662,7 @@ function wizardClose(focusQuestion) {
   else if (focusQuestion) $('question').focus();
   WIZARD_OPENER = null;
   $('wizard-key').value = '';
+  resetModelOptions('wizard');
 }
 
 async function wizardUseOffline() {
@@ -1689,9 +1742,7 @@ function wizardSyncProvider() {
   $('wizard-key').placeholder = same && llm.key && llm.key.set ? '已保存 ' + (llm.key.preview || '') + '，留空沿用' : '输入所选服务的 Key';
   $('wizard-key-note').textContent = !same && llm.key && llm.key.set
     ? '你更换了服务商，请填写该服务的 Key。' : preset.note || '';
-  $('wizard-model-note').textContent = '';
-  WIZARD_MODEL_OPTIONS = [];
-  if (COMBO_WIZARD) COMBO_WIZARD.hide();
+  resetModelOptions('wizard');
 }
 
 function wizardPayload() {
@@ -1742,24 +1793,29 @@ async function wizardNext() {
 }
 
 async function wizardTest() {
+  const request = ++wizardTestId;
   const box = $('wizard-result');
   box.textContent = '正在测试…';
   try {
     const result = await api('/api/config/test-llm', { method: 'POST', body: wizardPayload() });
+    if (request !== wizardTestId) return;
     box.textContent = JSON.stringify(result, null, 2);
     if (result.ok) toast('连接成功', 'ok');
     else toast('连接失败：' + (result.error || '未知原因'), 'error');
   } catch (error) {
+    if (request !== wizardTestId) return;
     box.textContent = describeError(error);
     toast('测试失败：' + describeError(error), 'error');
   }
 }
 
 async function wizardFetchModels() {
+  const request = ++modelRequests.wizard;
   const button = $('wizard-fetch');
   setButton(button, '拉取中…', 'i-refresh', true);
   try {
     const result = await api('/api/config/models', { method: 'POST', body: wizardPayload() });
+    if (request !== modelRequests.wizard) return;
     if (!result.ok) {
       WIZARD_MODEL_OPTIONS = [];
       $('wizard-model-note').textContent = '拉取失败：' + String(result.error || '未知原因')
@@ -1772,10 +1828,11 @@ async function wizardFetchModels() {
     if (COMBO_WIZARD) COMBO_WIZARD.render('');
     toast('拉取到 ' + WIZARD_MODEL_OPTIONS.length + ' 个模型', 'ok');
   } catch (error) {
+    if (request !== modelRequests.wizard) return;
     $('wizard-model-note').textContent = '拉取失败：' + describeError(error);
     toast('拉取模型列表失败', 'error');
   } finally {
-    setButton(button, '拉取可用模型', 'i-refresh', false);
+    if (request === modelRequests.wizard) setButton(button, '拉取可用模型', 'i-refresh', false);
   }
 }
 
@@ -1908,9 +1965,9 @@ function bindEvents() {
   $('llm-preset').addEventListener('change', () => applyPreset(false));
   $('llm-base').addEventListener('input', () => {
     if ($('llm-key').value) clearDraftKey('服务地址已修改，请确认地址并重新填写该服务的 Key。');
-    MODEL_OPTIONS = [];
-    hideModelList();
+    resetModelOptions('llm');
   });
+  $('llm-key').addEventListener('input', () => resetModelOptions('llm'));
   $('llm-models').addEventListener('click', pullModels);
   $('blocked-save').addEventListener('click', saveBlockedDomains);
 
@@ -1996,7 +2053,11 @@ function bindEvents() {
   /* --- 首启向导 --- */
   $('wizard-reopen').addEventListener('click', wizardOpen);
   $('wizard-provider').addEventListener('change', wizardSyncProvider);
-  $('wizard-base').addEventListener('change', () => {
+  $('wizard-key').addEventListener('input', () => resetModelOptions('wizard'));
+  $('wizard-model').addEventListener('input', resetWizardTest);
+  $('wizard-base').addEventListener('input', () => {
+    resetModelOptions('wizard');
+    $('wizard-key').placeholder = '输入所选服务的 Key';
     if ($('wizard-key').value) {
       $('wizard-key').value = '';
       $('wizard-key-note').textContent = '服务地址已修改，请确认地址并重新填写该服务的 Key。';

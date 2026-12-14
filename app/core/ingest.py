@@ -32,7 +32,8 @@ from .fetch import Fetcher
 from .llm import LLMClient, LLMError
 from .search import SearchClient, SearchError, classify_source, retryable_search_error, site_of
 from .sources import NARRATIVE_TAG, get_sources, iter_source_pages
-from .store import KnowledgeBase
+from .store import KnowledgeBase, topic_retry_key
+from .version_query import page_title
 
 # 来源权威等级：官方 > wiki > 社区。
 # 「官方优先裁决」靠它判断：等级不同时不用问模型，直接让高等级来源胜出。
@@ -212,7 +213,7 @@ def store_page(
                 return {**rejected, "rejected": mismatch, "source_rejected": True}
         verdict = quality.validate_page(
             title,
-            curation.strip_gamersky_footer(url, text),
+            curation.strip_guide_footer(url, text),
             min_chars=int(config.get("quality", "min_page_chars", 150) or 150),
             min_density=float(config.get("quality", "min_info_density", 0.35) or 0.35),
             foreign_threshold=4 if config.get("quality", "reject_foreign_games", True) else 999,
@@ -901,6 +902,7 @@ def _extract_page_facts(
                     no_vote=narrative, **source,
                 )
                 if facts["error"]:
+                    report["extraction_failed"] = report.get("extraction_failed", 0) + 1
                     report["errors"].append(f"{url}：{facts['error']}")
                     if "retry_after" in facts:
                         report["extraction_retry_after"] = facts["retry_after"]
@@ -913,6 +915,7 @@ def _extract_page_facts(
                 report["duplicates"] += facts.get("duplicate", 0)
                 report["ungrounded"] += facts.get("ungrounded", 0)
         except Exception as error:  # noqa: BLE001
+            report["extraction_failed"] = report.get("extraction_failed", 0) + 1
             report["errors"].append(f"{url}：{secrets.scrub(str(error))[:200]}")
         return True
 
@@ -1107,6 +1110,8 @@ def update_topic(
     on_progress: Optional[Any] = None,
     *,
     on_attempt: Optional[Callable[[], None]] = None,
+    retry_only: bool = False,
+    queue_id: int | None = None,
 ) -> Dict[str, Any]:
     """按主题联网搜索 → 抓取 → 入库 → 抽取条目。"""
     stats = {
@@ -1117,8 +1122,10 @@ def update_topic(
         "fetched": 0,
         # 真正写入或更新的页数：内容没变的重抓不算
         "pages": 0,
-        # 真失败：网络错误、403/超时、正文过短
+        # 抓取失败与已取到正文但未通过质检、抽取失败分开记录。
         "failed": 0,
+        "extraction_failed": 0,
+        "extraction_paused": 0,
         # 按 robots 规则、来源黑名单或站点冷却主动跳过的页数（不是失败）
         "skipped_by_policy": 0,
         "chunks": 0,
@@ -1146,7 +1153,7 @@ def update_topic(
             except Exception:
                 pass
 
-    retry_key = f"topic_extraction_retry:{_hash_text(topic)}"
+    retry_key = topic_retry_key(topic)
     saved = json.loads(kb.get_meta(retry_key, "") or "{}")
     pending = {}
     network_retry = False
@@ -1162,10 +1169,12 @@ def update_topic(
         return attempted
 
     def finish() -> Dict[str, Any]:
-        stats["retry_required"] = network_retry or bool(pending)
+        # 没有模型时保留可复用的同版正文，但不让它触发下一轮退避。
+        stats["extraction_paused"] = len(pending) if llm is None else 0
+        stats["retry_required"] = network_retry or (llm is not None and bool(pending))
         if saved or pending:
             retry = {"jobs": list(pending.values()), "network_retry": network_retry} if pending else {}
-            kb.set_meta(retry_key, json.dumps(retry, ensure_ascii=False) if retry else "")
+            kb.save_topic_retry(topic, json.dumps(retry, ensure_ascii=False) if retry else "", queue_id=queue_id)
         return stats
 
     blocked = quality.normalize_domains(config.get("auto_update", "blocked_domains", []) or [])
@@ -1182,7 +1191,8 @@ def update_topic(
         progress(f"补做资料抽取：{job['source']['title']}")
         if extract(job):
             stats["reextracted"] += 1
-    if saved and not saved.get("network_retry"):
+    # 纯补抽重试不重复联网。用户已停用模型时，手动/定时刷新仍应正常搜网页。
+    if saved and not saved.get("network_retry") and (retry_only or llm is not None):
         return finish()
 
     try:
@@ -1213,14 +1223,13 @@ def update_topic(
             if fetched.error:
                 progress(f"按规则跳过：{result.url}：{fetched.error[:80]}")
             continue
-        if not fetched.ok or len(fetched.text) < 200:
+        if not fetched.ok:
             stats["failed"] += 1
-            if fetched.error:
-                stats["errors"].append(f"{result.url}：{fetched.error}")
+            stats["errors"].append(f"{result.url}：{fetched.error or '未能取得正文'}")
             continue
         stats["fetched"] += 1
         url = fetched.final_url or result.url
-        title = fetched.title or result.title
+        title = page_title(fetched.title, result.title)
         source_type = classify_source(url)
         stored = store_page(
             kb,
@@ -1236,6 +1245,7 @@ def update_topic(
             # 清洗层拒收只算「过滤」：拒收原因已经作为日志报过，
             # 再塞进错误列表会让同一个页面被计两次。
             stats["filtered"] += 1
+            progress(f"已过滤：{url}：{stored['rejected']}")
             continue
         if stored["changed"]:
             stats["pages"] += 1
@@ -1323,6 +1333,7 @@ def load_seed(kb: KnowledgeBase, config: Any, seed_path: Any, on_progress: Optio
         report["skipped"] = True
         return report
 
+    live_urls = set()
     for document in payload.get("documents") or []:
         # 已证伪页面的种子不能进库：种子文件本身不改（它的哈希被文档钉住，改了会触发
         # 所有人的整份重导），过滤放在这里——名单在 app/core/curation.py。
@@ -1335,16 +1346,19 @@ def load_seed(kb: KnowledgeBase, config: Any, seed_path: Any, on_progress: Optio
         try:
             url = document["url"]
             with kb.page_lock(url):
-                kb.upsert_document(
+                digest = document.get("content_hash") or _hash_text(document.get("text", ""))
+                doc_id, changed = kb.upsert_document(
                     url=url,
                     title=document.get("title", ""),
-                    text_hash=document.get("content_hash") or _hash_text(document.get("text", "")),
+                    text_hash=digest,
                     site=document.get("site", ""),
                     source_type=document.get("source_type", "seed"),
                     published_at=document.get("published_at", ""),
                     meta={**(document.get("meta") or {}), "seeded": True},
                     chunks=document.get("chunks") or None,
                 )
+                if not changed and (kb.get_document(doc_id) or {}).get("content_hash") != digest:
+                    live_urls.add(url)
             report["documents"] += 1
         except Exception:
             # 逐条失败要计数：见文件末尾对 seed_fingerprint 的说明——
@@ -1357,6 +1371,9 @@ def load_seed(kb: KnowledgeBase, config: Any, seed_path: Any, on_progress: Optio
         # （种子里的「薄荷·生日 8月20日」就是这么来的）。
         url = fact.get("source_url", "")
         title = fact.get("title", "")
+        if url in live_urls and fact.get("extraction") not in ("manual", "api"):
+            # 当前正文与随包快照不同，不能把快照自动抽出的旧数值重新激活。
+            continue
         if curation.revoked_reason(url) or curation.revoked_fact(url, title):
             report["revoked"] += 1
             continue

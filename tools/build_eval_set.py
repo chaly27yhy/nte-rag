@@ -1,26 +1,27 @@
-"""生成评测集候选题目（`eval/eval_set.json` 的草稿，人工审核后才算数）。
+"""生成评测集候选题目，核实后再纳入正式评测集。
 
 生成方式
 ----------------------------------
 没有评测集，任何一次质量改动都无法判断是让答案更准还是更钝。
-从零手写 60 道题很费时间，因此这里用知识库现有内容**批量生成候选**，
-再由人快速审核（改错题、删不合适的题），把人工投入压到最低。
+这里用知识库现有内容批量生成候选，再逐题核实。官方公告能直接证实的题目可按
+`eval/README.md` 的采纳标准标为 ok，并记录出处、核对日期与方式。
 
-输出 eval/eval_set.json，每道题带：
+默认输出到 eval/eval_set.json，每道题带以下字段
     question          问题
     expected_points   期望答案要点（2-4 条，必须来自知识库）
     expected_sources  期望来源 URL（用于判断检索是否命中）
     category          分类：角色 / 剧情 / 玩法 / 系统 / 活动 / 术语
     difficulty        easy / medium / hard
     answerable        false 表示「资料里确实没有答案」，用于检验是否该拒答时拒答
-    review            人工审核状态（pending / ok / fixed / drop）
+    review            核实状态与说明（pending / ok / fixed / drop）
 
 用法：
-    python tools\\build_eval_set.py --count 60
-    python tools\\build_eval_set.py --count 60 --from-db       # 用本地知识库而不是种子文件
+    python tools\\build_eval_set.py --count 60 --out .eval_candidates/candidates.json
+    python tools\\build_eval_set.py --count 60 --from-db --out .eval_candidates/db-candidates.json
 
-    （本工具靠模型生成候选题，需先配好：.env 里 NTE_RAG_DEV_ENV=1 + NTE_RAG_DEV_LLM_*；
-      每题的 review.status 需人工审核，默认写入 eval/eval_set.json，会先备份 .bak。）
+    本工具调用模型，需在 .env 中配置 NTE_RAG_DEV_ENV=1 和 NTE_RAG_DEV_LLM_*。
+    --from-db 读取事先放在 .eval_build/knowledge.db 的数据库副本。
+    建议用 --out 将候选写入新文件。若目标已存在，先备份为 .bak。已有备份时另存带唯一编号的 .bak。
 """
 
 from __future__ import annotations
@@ -32,9 +33,13 @@ import json
 import os
 import random
 import shutil
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Dict, List
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -44,9 +49,7 @@ from app.core.llm import build_llm  # noqa: E402
 
 OUT_DEFAULT = "eval/eval_set.json"
 
-# 临时数据目录（配置 + 知识库）。刻意留在仓库内并被 .gitignore 的 `.eval_*/` 覆盖，
-# 绝不能让本工具碰到用户真实的 %APPDATA%\NTE-RAG。
-SCRATCH_DIR_NAME = ".eval_build"
+DB_INPUT = ".eval_build/knowledge.db"
 
 GENERATE_SYSTEM = """你是《异环》（Neverness to Everness）知识库的评测集设计者。
 
@@ -78,14 +81,13 @@ UNANSWERABLE_SYSTEM = """你是《异环》（Neverness to Everness）知识库�
 [{"question":"…","category":"活动","why_unanswerable":"资料中没有提到…"}]"""
 
 
-def load_items(use_db: bool, limit: int) -> List[Dict[str, Any]]:
+def load_items(db_file: Path | None, limit: int) -> List[Dict[str, Any]]:
     """取出用于出题的素材：优先用结构化条目，没有就用原文片段。"""
-    if use_db:
+    if db_file is not None:
         from app.core.store import KnowledgeBase
 
-        kb = KnowledgeBase()
-        facts = kb.list_facts(limit=limit, status="active")
-        kb.close()
+        with closing(KnowledgeBase(db_file=db_file)) as kb:
+            facts = kb.list_facts(limit=limit, status="active")
         return [
             {
                 "title": fact.get("title", ""),
@@ -157,7 +159,7 @@ ANSWERABILITY_SYSTEM = """你负责核验评测题的标签是否成立。
 只输出 JSON：{"answerable": true/false, "reason": "一句话理由"}"""
 
 
-def verify_unanswerable(items: List[Dict[str, Any]], llm) -> None:
+def verify_unanswerable(items: List[Dict[str, Any]], llm, *, db_file: Path | None = None) -> None:
     """核验「资料无法回答」的标签。
 
     模型出题时只看到一小段摘要，容易把「摘要里没有、但知识库里其实有」的内容判为不可回答。
@@ -168,24 +170,20 @@ def verify_unanswerable(items: List[Dict[str, Any]], llm) -> None:
     """
     if not items:
         return
-    import os
-
     from app.core.ingest import load_seed
     from app.core.rag import RagEngine
     from app.core.store import KnowledgeBase
 
-    data_dir = paths.project_root() / SCRATCH_DIR_NAME
-    data_dir.mkdir(parents=True, exist_ok=True)   # KnowledgeBase 不会自建父目录
-    os.environ["NTE_RAG_DATA_DIR"] = str(data_dir)
-    config = Config(path=data_dir / "config.json")
-    config.apply_dev_env(explicit=True)
-    kb = KnowledgeBase(db_file=data_dir / "knowledge.db")
-    if kb.stats()["documents"] == 0:
-        seed = paths.seed_kb_path()
-        if seed.exists():
-            load_seed(kb, config, seed)
-    engine = RagEngine(config, kb)
+    # 只清理本次创建的临时目录。旧的 .eval_build 可能还有题集、备份和复核记录。
+    with TemporaryDirectory(prefix=".eval_verify-", dir=paths.project_root()) as temp:
+        config = Config(path=Path(temp) / "config.json")
+        with closing(KnowledgeBase(db_file=db_file or Path(temp) / "knowledge.db")) as kb:
+            if db_file is None and paths.seed_kb_path().is_file():
+                load_seed(kb, config, paths.seed_kb_path())
+            _check_candidates(items, llm, RagEngine(config, kb))
 
+
+def _check_candidates(items: List[Dict[str, Any]], llm, engine) -> None:
     dropped = 0
     kept = 0
     for item in items:
@@ -211,8 +209,11 @@ def verify_unanswerable(items: List[Dict[str, Any]], llm) -> None:
             )
         except Exception:  # noqa: BLE001
             verdict = {}
-        can_answer = bool((verdict or {}).get("answerable")) if isinstance(verdict, dict) else False
-        reason = str((verdict or {}).get("reason") or "")[:120] if isinstance(verdict, dict) else ""
+        if not isinstance(verdict, dict) or not isinstance(verdict.get("answerable"), bool):
+            item["review"]["comment"] = "自动核验未取得有效结论，待核实。"
+            continue
+        can_answer = verdict["answerable"]
+        reason = str(verdict.get("reason") or "")[:120]
 
         if can_answer:
             item["review"]["status"] = "drop"
@@ -224,12 +225,7 @@ def verify_unanswerable(items: List[Dict[str, Any]], llm) -> None:
             item["review"]["comment"] = f"自动核验通过：{reason or '检索不到可回答的原文'}（相关性 {best:.2f}）"
             kept += 1
 
-    kb.close()
-    try:
-        shutil.rmtree(data_dir, ignore_errors=True)
-    except Exception:
-        pass
-    print(f"  核验「不可回答」标签：{len(items)} 道中 {kept} 道成立、{dropped} 道其实答得出来（已标 drop）")
+    print(f"  核验「不可回答」标签：{kept} 道成立、{dropped} 道已标 drop、{len(items) - kept - dropped} 道待核实")
 
 
 def main() -> int:
@@ -238,19 +234,35 @@ def main() -> int:
     parser.add_argument("--count", type=int, default=60, help="目标题目总数（含不可回答题）")
     parser.add_argument("--batch", type=int, default=8, help="每次调用喂多少条素材")
     parser.add_argument("--unanswerable", type=int, default=10, help="生成多少道「资料无法回答」的题")
-    parser.add_argument("--from-db", action="store_true", help="用本地知识库而不是种子文件")
+    parser.add_argument("--from-db", action="store_true", help=f"使用 {DB_INPUT} 中的数据库副本")
     parser.add_argument("--seed", type=int, default=20260921, help="随机种子，保证可复现")
     args = parser.parse_args()
 
-    # 这个工具只需要「读素材」+ 一个放临时配置与库的目录，绝不能碰用户真实的
-    # %APPDATA%\NTE-RAG：`Config()` 不带 path 时指向真实 config.json，而 apply_dev_env()
-    # 会把 .env 里的开发用 provider / base_url / model **持久化写进去**（覆盖用户日常设置）；
-    # `KnowledgeBase()` 更会新建并迁移真实 knowledge.db。做法与 tools/run_eval.py 一致：
-    # 先把数据目录钉到仓库内的临时目录，再构造任何对象。
-    scratch = paths.project_root() / SCRATCH_DIR_NAME
-    scratch.mkdir(parents=True, exist_ok=True)
-    os.environ["NTE_RAG_DATA_DIR"] = str(scratch)
+    # 配置和数据库迁移都在本次运行的独立目录内进行。保留已有题集及其复核记录。
+    with TemporaryDirectory(prefix=".eval_build-", dir=paths.project_root()) as temp:
+        scratch = Path(temp)
+        db_file = None
+        if args.from_db:
+            source = paths.project_root() / DB_INPUT
+            if not source.is_file():
+                print(f"未找到数据库副本，请先准备 {DB_INPUT}")
+                return 2
+            db_file = scratch / "knowledge.db"
+            with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src, \
+                    closing(sqlite3.connect(db_file)) as dest:
+                src.backup(dest)
+        previous = os.environ.get("NTE_RAG_DATA_DIR")
+        os.environ["NTE_RAG_DATA_DIR"] = str(scratch)
+        try:
+            return _generate(args, scratch, db_file)
+        finally:
+            if previous is None:
+                os.environ.pop("NTE_RAG_DATA_DIR", None)
+            else:
+                os.environ["NTE_RAG_DATA_DIR"] = previous
 
+
+def _generate(args: argparse.Namespace, scratch: Path, db_file: Path | None) -> int:
     config = Config(path=scratch / "config.json")
     config.apply_dev_env(explicit=True)
     if not config.get_secret("key_enc", "llm") or not config.get("llm", "model", ""):
@@ -258,7 +270,7 @@ def main() -> int:
         return 2
     llm = build_llm(config)
 
-    items = load_items(args.from_db, limit=400)
+    items = load_items(db_file, limit=400)
     if not items:
         print("没有可用素材，请先运行 tools/seed_builder.py 生成种子知识库")
         return 2
@@ -351,9 +363,13 @@ def main() -> int:
         except Exception as error:  # noqa: BLE001
             print(f"    生成失败：{error}")
 
+    if not questions:
+        print("未生成有效候选题，已保留原文件。")
+        return 2
+
     # 核验「资料无法回答」的标签：把「知识库里其实有」的题误标为应拒答，
     # 会让评测把正确回答误判成编造。
-    verify_unanswerable([item for item in questions if not item["answerable"]], llm)
+    verify_unanswerable([item for item in questions if not item["answerable"]], llm, db_file=db_file)
 
     for index, item in enumerate(questions, start=1):
         item["id"] = f"q{index:03d}"
@@ -363,11 +379,12 @@ def main() -> int:
         out_path = paths.project_root() / out_path
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if out_path.exists():
-        # 默认输出就是已经人工审核过的 eval/eval_set.json，而机器生成的题目会把
-        # review.status 全部重置成 pending，人工结论（ok / fixed / drop）就只能靠 git 找回。
-        # 覆盖前先留一份 .bak（.gitignore 不忽略它，出问题能直接对比）。
+        # 默认路径可能已有正式题集。重新出题不会沿用既有核实记录，覆盖前先留一份 .bak。
         backup = out_path.with_suffix(out_path.suffix + ".bak")
-        shutil.copy2(out_path, backup)
+        if backup.exists():
+            backup = out_path.with_name(f"{out_path.name}.{uuid4().hex}.bak")
+        with out_path.open("rb") as previous, backup.open("xb") as saved:
+            shutil.copyfileobj(previous, saved)
         print(f"⚠️ 目标文件已存在，已先备份到：{backup}")
     out_path.write_text(
         json.dumps(
@@ -380,9 +397,9 @@ def main() -> int:
                     "检验检索是否命中期望来源；answerable 为 false 的题考的是该拒答时能否拒答，"
                     "这类题另附 why_unanswerable 说明拒答依据。review.status 记录审核状态：pending "
                     "为自动生成、尚未审核，ok 为已确认题目与要点正确，fixed 为审核中修正过要点、"
-                    "来源或标签，正在参与评测，drop 为剔除、不参与评测。review.comment 记录该题的"
-                    "复核结论与理由，kb_gap 题必须在此留下说明。审核结果只写进这两个字段：JSON "
-                    "不支持注释，写在结构外面会让文件无法解析。"
+                    "来源或标签，正在参与评测，drop 为剔除、不参与评测。对照适用的官方公告逐项核实"
+                    "后可直接标为 ok。review.comment 记录日期、核对方式和理由，kb_gap 题必须在此留下"
+                    "说明。审核结果只写进这两个字段，JSON 不支持行尾注释。"
                 ),
                 "items": questions,
             },
@@ -396,10 +413,11 @@ def main() -> int:
     print("\n" + "=" * 62)
     print(f"已生成 {len(questions)} 题（可回答 {answerable}，应拒答 {len(questions) - answerable}）")
     print(f"输出：{out_path}")
-    print("\n下一步（人工审核，约 30-60 分钟）：")
-    print("  1. 打开该文件，逐题检查 expected_points 是否正确、问题是否自然；")
-    print("  2. 把 review.status 改成 ok（可用）/ fixed（已修正）/ drop（删除）；")
-    print("  3. 然后运行：python tools\\run_eval.py")
+    print("\n核实候选题时请参照 eval/README.md")
+    print("  1. 逐题核对题意、expected_points 和出处。官方公告直接支持的要点无需重复人工确认。")
+    print("  2. 在 review.comment 记录核对日期、方式和理由。已核实标 ok，修正后标 fixed，剔除标 drop。")
+    print("  3. 关键依据不足或有冲突的题保留 pending。部分可答题用 expected_unknowns 明确缺口。")
+    print(f'  核实后可运行 python tools\\run_eval.py --retrieval-only --set "{out_path}"')
     return 0
 
 

@@ -8,7 +8,7 @@
 1. 日期要么**带年份**（`2026年8月13日` / `2026-08-13` / `2026.08.13`），要么来自站点 URL
    （官方站文章链接形如 `/20260909/…`）。单独出现的「8月13日」不猜年份；
    但当链接已经给出年份、且「月日」贴着「版本更新/上线」这类语境时，两者可以合起来
-   还原出真实生效日（见 `_roll_forward`，跨年公告顺延一年，超出窗口就放弃）。
+   还原出真实生效日（见 `resolve_month_day`，跨年公告顺延一年，超出窗口就放弃）。
 2. 全部用正则，不调模型：可离线复跑、可断言、不花钱。识别不准时的兜底是
    「留空」而不是「猜一个」，未标日期的条目在回答期照旧参与检索。
 
@@ -24,9 +24,15 @@ from typing import Any, Dict, List, Tuple
 
 # 「版本1.3」「V1.4」「ver 1.3」「1.3版本」「1.3版」「1.3前瞻」「1.3上线」
 # 不匹配「1.5倍」「12.00%」这类数值——它们没有版本语境。
+VERSION_NUMBER = r"\d{1,3}(?:\.\d{1,3}){1,3}(?!\d|\.\d)"
+OTHER_SERVER = re.compile(r"国际[服版]|海外[服版]|全球[服版]|外服|港澳台服|东南亚服|亚服|日服|美服|欧服|韩服|台服|港服")
+_DOTTED_DAY = re.compile(
+    r"(?P<prefix>在|于|日期[:：为是]?)\s*(?P<month>\d{1,2})\.(?P<day>\d{1,2})"
+    r"(?!\d|\.\d)(?=\s*(?:日|号|(?:正式|开始)?(?:上线|开服|更新|维护|开放|开启|发布|实装|结束|截止)))"
+)
 VERSION_RE = re.compile(
-    r"(?:版本|ver\.?|v)\s*(\d{1,2}\.\d{1,2})"
-    r"|(\d{1,2}\.\d{1,2})\s*(?:版本|版|前瞻|上线|更新|开启|正式)",
+    rf"(?:版本号?|(?<![a-z])v(?:er(?:sion)?\.?)?)\s*[:：]?\s*({VERSION_NUMBER})"
+    rf"|(?<![\d.])({VERSION_NUMBER})\s*(?:版本|版|前瞻|上线|更新|开启|正式)",
     re.I,
 )
 
@@ -38,7 +44,7 @@ _URL_DATE_RE = re.compile(r"/(20\d{2})(\d{2})(\d{2})(?:[/_]|$)")
 
 # 日期是否「贴着」时间语境：实测种子里「异环版本更新时间线」这类条目正文列了四五个日期，
 # 随便挑一个挂上去会给出「生效于 2026-04-23」这种看着确定、其实无意义的标签。
-_DATE_CONTEXT_RE = re.compile(r"版本|上线|更新|维护|开启|开放|公测|生效|活动时间|前瞻|截止")
+_DATE_CONTEXT_RE = re.compile(r"版本|上线|更新|维护|开启|开放|公测|生效|活动时间|前瞻|开始")
 _CONTEXT_WINDOW = 30
 # 正文里出现这么多个不同日期，就说明它讲的是一段时间线/排期表，不是「某天生效的某件事」。
 _MAX_DATES_IN_TEXT = 2
@@ -61,25 +67,34 @@ def _valid_date(month: int, day: int) -> bool:
     return True
 
 
+def same_region(region: str, text: str) -> bool:
+    """未标服的资料默认按国服处理。混服内容不用于判断某一服的版本。"""
+    regions = set(OTHER_SERVER.findall(text))
+    if "国服" in text:
+        regions.add("国服")
+    return (regions or {"国服"}) == {region or "国服"}
+
+
+def normalize_dotted_days(text: str) -> str:
+    """只改写明确位于日期位置的月日，保留「那 1.10 呢」等版本问法。"""
+    def month_day(match: re.Match) -> str:
+        return f"{match['prefix']}{match['month']}月{match['day']}"
+
+    return _DOTTED_DAY.sub(month_day, text)
+
+
 def extract_version(*texts: Any) -> str:
     """取文字里提到的版本号，形如 `1.3`；提到多个时取最高的那个。
 
     取最高的理由：一个页面/一段文字提到多个版本时（「1.3版本…1.4版本前瞻」），
     它覆盖到的信息通常以最新版本为准。识别不到返回空串。
     """
-    found: List[Tuple[int, int]] = []
+    found: List[Tuple[int, ...]] = []
     for text in texts:
-        for match in VERSION_RE.finditer(str(text or "")):
+        for match in VERSION_RE.finditer(normalize_dotted_days(str(text or ""))):
             value = match.group(1) or match.group(2) or ""
-            major, _, minor = value.partition(".")
-            try:
-                found.append((int(major), int(minor)))
-            except ValueError:  # pragma: no cover - 正则已保证是数字
-                continue
-    if not found:
-        return ""
-    major, minor = max(found)
-    return f"{major}.{minor}"
+            found.append(version_sort_key(value))
+    return ".".join(map(str, max(found, default=())))
 
 
 def version_sort_key(value: Any) -> Tuple[int, ...]:
@@ -101,7 +116,7 @@ def _dates_in_text(text: Any) -> List[Tuple[str, int]]:
     found: List[Tuple[str, int]] = []
     for match in _DATE_FULL_RE.finditer(str(text or "")):
         year, month, day = (int(group) for group in match.groups())
-        if _valid_date(month, day):
+        if _safe_date(year, month, day):
             found.append((_iso(year, month, day), match.start()))
     return found
 
@@ -111,7 +126,7 @@ def _url_date(url: Any) -> str:
     if not match:
         return ""
     year, month, day = (int(group) for group in match.groups())
-    return _iso(year, month, day) if _valid_date(month, day) else ""
+    return _iso(year, month, day) if _safe_date(year, month, day) else ""
 
 
 # 正文里的「8月13日」「8-13日」（没有年份）。只在与链接年份配合时才用，绝不单独猜年份。
@@ -162,7 +177,7 @@ def explicit_start_date(text: str, url: str = "") -> datetime.date | None:
         if len(components) == 3:
             day = _safe_date(*components)
         else:
-            date = _roll_forward(published, f"{components[0]:02d}-{components[1]:02d}")
+            date = resolve_month_day(published, f"{components[0]:02d}-{components[1]:02d}")
             day = datetime.date.fromisoformat(date) if date else None
         dates.add(day)
     return dates.pop() if len(dates) == 1 else None
@@ -177,7 +192,7 @@ def _month_days_in_text(text: Any) -> List[Tuple[str, int]]:
     return found
 
 
-def _roll_forward(published: str, month_day: str) -> str:
+def resolve_month_day(published: str, month_day: str) -> str:
     """把「8月13日」放到链接日期的年份里；年终公告写的次月日期顺延一年。
 
     实测场景：公告链接是 `/20260808/`（8 月 8 日发布），正文写「将于8月13日版本更新后开启」
@@ -212,6 +227,69 @@ def _safe_date(year: int, month: int, day: int) -> Any:
         return None
 
 
+def notice_date(published: str, url: str) -> str:
+    """资料页展示原公告发布日期，缺失时使用官网文章路径日期，绝不用入库时间。"""
+    found = _dates_in_text(published)
+    return found[0][0] if found else _url_date(url)
+
+
+_PERIOD_DAY = re.compile(
+    r"(?<!\d)(?:(?:20\d\d\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}(?!\d)(?:\s*日)?"
+    r"|20\d\d[./-]\d{1,2}[./-]\d{1,2}(?!\d))"
+)
+_END_PREFIX = re.compile(
+    r"(?:截止(?:时间|日期)?(?:至|到|为|于)?|截至|结束(?:时间|日期)?(?:为|于)?|到期(?:时间)?"
+    r"|(?:持续|开放|延长|限时|延期|领取|有效|折扣|延续)(?:至|到))[:：]?$"
+)
+_END_SUFFIX = re.compile(r"^(?:活动|本期活动|限时活动|折扣)?(?:为止|结束|截止|到期|关闭|下架|失效)")
+_RANGE_LINK = re.compile(
+    r"^(?:(?:版本)?(?:更新维护|维护|更新)(?:完成|结束)?后)?(?:起|开始|开启|开放)?"
+    r"[,，]?(?:持续)?(?:到|至|~|～|—|–|-)$"
+)
+_AFTER_CLOCK = re.compile(r"^(?:[012]?\d[:：]\d\d(?::\d\d)?)?")
+
+
+def period_days(text: str, published: str) -> tuple[list[str], list[str]]:
+    """按日期前后文区分开始与截止。短日期借用公告年份，跨年时按起点推算。"""
+    days = list(_PERIOD_DAY.finditer(text))
+    starts, ends = [], []
+    previous = ""
+    for i, day in enumerate(days):
+        prefix = re.sub(r"\s+", "", text[max(0, day.start() - 18):day.start()])
+        suffix = re.sub(r"\s+", "", text[day.end():day.end() + 18])
+        suffix = _AFTER_CLOCK.sub("", suffix, count=1)
+        parts = tuple(map(int, re.findall(r"\d+", day[0])))
+        value = _safe_date(*parts) if len(parts) == 3 else None
+        iso = value.isoformat() if value else ""
+        if len(parts) == 2:
+            iso = resolve_month_day(previous or published, f"{parts[0]:02d}-{parts[1]:02d}")
+        linked = False
+        if i:
+            between = re.sub(r"\s+", "", text[days[i - 1].end():day.start()])
+            linked = bool(_RANGE_LINK.fullmatch(_AFTER_CLOCK.sub("", between, count=1)))
+        if linked or _END_PREFIX.search(prefix) or _END_SUFFIX.match(suffix):
+            ends.append(iso)
+            if linked and previous:
+                starts.append(previous)
+        elif (prefix.endswith(("自", "从", "开始时间", "开启时间")) or
+              re.match(r"^(?:(?:版本)?(?:维护|更新)(?:完成|结束)?后)?(?:起|开始|开启|上线|开放|生效)", suffix)):
+            starts.append(iso)
+        previous = iso
+    return starts, ends
+
+
+def schedule_note(title: str, text: str, today: datetime.date, published: str = "") -> str:
+    """只标注明确的时效边界，截止日当天不推断活动是否已结束。"""
+    if "前瞻" in title or "版本预告" in title:
+        return "前瞻安排，实际开放以正式公告为准"
+    if not re.search(r"活动|限时|折扣|棋盘|研募|兑换|领取", title + text):
+        return ""
+    _, ends = period_days(text, published)
+    if len(set(ends)) == 1 and ends[0] and ends[0] < today.isoformat():
+        return "所列截止日已过（" + ends[0] + "）"
+    return ""
+
+
 def extract_date_info(*texts: Any, url: str = "") -> Dict[str, str]:
     """日期 + 它是哪一类日期。返回 `{"date": ISO 或 "", "kind": "effective"/"published"/""}`。
 
@@ -223,19 +301,24 @@ def extract_date_info(*texts: Any, url: str = "") -> Dict[str, str]:
     判定顺序（每一步都以「不猜」为先）：
     1. 正文里不同日期超过 2 个 → 这讲的是一段时间线/排期表（实测种子里
        「异环版本更新时间线」列了 1.0 到 1.3 的日期），挑任何一个都是误导；
-    2. 优先取**贴着时间语境**（版本/上线/更新/维护/活动时间…30 字内）的日期，
+    2. 起止区间取明确起点，只有截止日时不标生效。其余取贴着时间语境的日期，
        并列时取最早的那个——公告里「8月13日上线，9月3日结束」的生效时间是前者；
-    3. 正文只有「8月13日」这种缺年份的写法时，用链接日期补年份（见 `_roll_forward`），
+    3. 正文只有「8月13日」这种缺年份的写法时，用链接日期补年份（见 `resolve_month_day`），
        补出来算 `effective`——这是真实生效日，比「发布于」有用得多；
     4. 正文一个日期都没有时，退回 URL 里的 `/YYYYMMDD/`，标成 `published`。
     """
     for text in texts:
         dates = _dates_in_text(text)
+        if len({iso for iso, _ in dates}) > _MAX_DATES_IN_TEXT:
+            date = _url_date(url)  # 时间线中即使包含起止区间，也不能拿它代表整条记录。
+            return {"date": date, "kind": "published" if date else ""}
+        starts, ends = period_days(str(text or ""), _url_date(url))
+        if ends:
+            if len(set(starts)) == 1 and starts[0] and all(not end or end >= starts[0] for end in ends):
+                return {"date": starts[0], "kind": "effective"}
+            continue
         if not dates:
             continue
-        if len({iso for iso, _ in dates}) > _MAX_DATES_IN_TEXT:
-            date = _url_date(url)  # 时间线/排期表：不挑日期，宁可退回链接日期
-            return {"date": date, "kind": "published" if date else ""}
         body = str(text or "")
         keywords = [m.start() for m in _DATE_CONTEXT_RE.finditer(body)]
         near = [
@@ -261,6 +344,8 @@ def _month_day_from_context(*texts: Any, published: str = "") -> str:
     """正文里贴着时间语境的「月日」＋链接年份 → 完整日期；拿不准返回空。"""
     for text in texts:
         body = str(text or "")
+        if period_days(body, published)[1]:
+            continue
         month_days = _month_days_in_text(body)
         if not month_days or len({md for md, _ in month_days}) > 1:
             continue  # 多个不同月日（时间线）不挑
@@ -270,7 +355,7 @@ def _month_day_from_context(*texts: Any, published: str = "") -> str:
         for month_day, position in month_days:
             if min(abs(position - k) for k in keywords) > _CONTEXT_WINDOW:
                 continue
-            rolled = _roll_forward(published, month_day)
+            rolled = resolve_month_day(published, month_day)
             if rolled:
                 return rolled
     return ""

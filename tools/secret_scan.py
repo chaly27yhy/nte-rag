@@ -90,10 +90,16 @@ TEXT_SUFFIXES = {".py", ".js", ".html", ".css", ".json", ".md", ".txt", ".ps1", 
 
 
 def iter_files(root: Path) -> Iterable[Path]:
+    # 独立打包环境的依赖带有 PE / SPDX 常量。只排除实际虚拟环境的第三方包目录，
+    # 其余源码、配置、打包脚本和 --dist 的成品扫描仍按原规则执行。
+    release_env = root / ".venv-release"
+    packages = release_env / "Lib" / "site-packages" if (release_env / "pyvenv.cfg").is_file() else None
     for path in root.rglob("*"):
+        if packages is not None and path.is_relative_to(packages):
+            continue
         if not path.is_file():
             continue
-        if any(part in SCAN_SKIP_DIRS for part in path.parts):
+        if any(part in SCAN_SKIP_DIRS for part in path.relative_to(root).parts):
             continue
         yield path
 

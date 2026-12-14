@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from app.core.curation import paused_reason, revoked_fact, source_paused, strip_gamersky_footer
+from app.core.curation import paused_reason, revoked_fact, source_paused, strip_guide_footer
 
 
 def write_release_seed(archive: Path, destination: Path) -> Path:
@@ -13,7 +13,7 @@ def write_release_seed(archive: Path, destination: Path) -> Path:
     payload["documents"] = [doc for doc in payload["documents"] if not paused_reason(doc["url"])]
     for doc in payload["documents"]:
         doc["chunks"] = [
-            strip_gamersky_footer(doc["url"], chunk) for chunk in doc.get("chunks", [])
+            strip_guide_footer(doc["url"], chunk) for chunk in doc.get("chunks", [])
         ]
     facts = []
     for fact in payload["facts"]:

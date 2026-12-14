@@ -911,7 +911,11 @@ def extract_content(
             published = _clean_inline(node["content"])
             break
     if not published:
-        time_node = soup.find("time")
+        # 无语义的 <time> 也可能是开服或活动时间。缺失发布标记时交给公告路径补足。
+        time_node = soup.select_one('time[itemprop~="datePublished"], time[pubdate], time.dt-published, time.published')
+        if time_node is None:
+            time_node = next((t for t in soup.find_all("time")
+                              if re.match(r"^(?:文章|公告)?发布(?:时间|日期|于)", t.get_text(strip=True))), None)
         if time_node:
             published = _clean_inline(time_node.get("datetime") or time_node.get_text())
 

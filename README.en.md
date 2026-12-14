@@ -4,13 +4,15 @@ Ask about characters, equipment (弧盘) and mainland China server announcements
 
 **[Download the portable Windows ZIP](https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip)** · [Release notes and single-file EXE](https://github.com/chaly27yhy/nte-rag/releases/latest) · [Project homepage (Chinese)](https://chaly27yhy.github.io/nte-rag/) · [中文主文档](README.md)
 
+**[v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4) · December 14, 2026**  The app checks the game version, server and banner phase before showing results. If it cannot find matching evidence, it tells you what it could not confirm. [See the follow-up examples](#checking-game-versions-and-banners).
+
 ## Quick start
 
 1. On Windows 10 or 11, fully extract `NTE-RAG-onedir.zip`. Open the `NTE-RAG\` folder and double-click `NTE-RAG.exe`, which has a book-and-orbit icon. Keep the `_internal` folder beside it. The release includes the Python runtime.
 2. To try the bundled data first, choose **先用内置资料（离线）** (Use bundled data offline) in the setup wizard. Web lookup and scheduled updates start switched off on a fresh installation. Ask **薄荷的生日是哪天？** (“When is Mint’s birthday?”).
 3. The first local entry lists June 1. Open the link in its source card to check the character guide. The interface, bundled material and search are designed for Chinese queries.
 
-![The v1.2.1 chat view showing Mint’s birthday and its source in local retrieval mode](docs/screenshots/02-chat-dark.png)
+![The v1.2.4 chat view showing Mint’s birthday and its source in local retrieval mode](docs/screenshots/02-chat-dark.png)
 
 ## Using a model and checking sources
 
@@ -18,14 +20,27 @@ In **设置** (Settings), choose a provider and enter its API key. The presets i
 
 When an answer contains a valid reference number such as `[1]`, the matching source card links to the original page. If the model supplies no valid numbers, the app labels the retrieved material as candidate sources. Check the date and game version when looking up an event or a changing character stat.
 
-**With web lookup enabled, the app automatically searches for missing information.** Pages that pass its checks are saved in the local knowledge base. The checkbox beside the chat input applies to the next question. Settings controls its default. The **自动更新** (Automatic updates) tab also lets you refresh selected sources or track topics on a schedule.
+The web lookup checkbox beside the chat input applies to the next question. When information is missing, the app can search the web and save pages that pass its checks. To queue eligible unanswered questions for later updates, enable both the checkbox and the default lookup setting. In **自动更新** (Automatic updates), you can also refresh selected sources or track topics on a schedule.
+
+## Checking game versions and banners
+
+Start with the server, game version and the detail you need. These examples use the data bundled with v1.2.4 with web lookup off and no model configured. Your results may change as you add sources.
+
+| Ask in sequence | What the local data supports |
+| --- | --- |
+| 国服 1.6 版本什么时候上线？ → 那 1.7 呢？ → 那卡池呢？ | [The first result shows the planned 1.6 launch](docs/screenshots/08-version-followup.png). Both follow-ups concern 1.7. The app says it cannot confirm the launch date or banners for that version. |
+| 国服 1.5 版本上半卡池有谁？ → 那下半呢？ → 几点开始？ | [The first result lists the first-phase banners and sources](docs/screenshots/09-banner-followup.png). The next two questions concern the second phase. The app leaves the lineup and start time unconfirmed. |
+
+- For current banners, try “本期 UP 池是谁？” The app checks the announced dates in Beijing time. On the first and last day, check the exact time and maintenance status in the game.
+- “下个版本什么时候上线？” looks for the nearest future launch in the official announcements. “国服 1.4 之后的下一版叫什么？” asks for the release immediately after 1.4, even if it has already launched. If a schedule or banner detail is missing, the app says what it cannot confirm.
+- For maintenance duration, the announcement must give a time window or a duration. You can ask separately when the preview was published and when the update is scheduled. Check the official launch notice or the game to confirm that the update is live.
 
 ## Data and privacy
 
 - Retrieval runs on your machine. A configured cloud model receives the question, relevant conversation context and selected evidence. A search provider receives the lookup query when web lookup runs.
 - To switch an existing cloud configuration to offline use, select a local model or clear the model name in Settings and save. Turn off default web lookup, clear the chat checkbox and disable scheduled updates. API keys saved in Settings are encrypted with Windows DPAPI for the current Windows account.
-- The v1.2.3 Windows bundle contains **37 documents and 266 structured facts**. It includes a linked AI summary of the November 26, 2026 mainland China maintenance announcement, which records the published schedule. BWIKI’s NTE section is paused and its records are excluded from the Windows bundle. See the [source inventory](docs/data_sources_cn.md) and [data credits and removal process](DATA_LICENSE.md).
-- Before upgrading, check the data directory in About, quit the app and extract the new ZIP into a separate folder. For portable installations, copy the old `data\` folder next to the new executable. Verify your settings and knowledge base before removing the old folder. Re-enter keys after switching machines or Windows accounts.
+- The v1.2.4 Windows release contains **38 documents, 100 text passages and 266 structured facts**. It includes linked AI summaries of the November 26 maintenance schedule and the [December 9 mainland China v1.6 preview](https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html). BWIKI’s NTE section is paused and its records are excluded from the Windows bundle. See the [source inventory](docs/data_sources_cn.md) and [data credits and removal process](DATA_LICENSE.md).
+- Before upgrading, check the data directory in About, quit the app, back up that entire directory and extract the new ZIP into a separate folder. For portable installations, copy the old `data\` folder next to the new executable. Verify your settings and knowledge base before removing the old folder. Re-enter keys after switching machines or Windows accounts.
 - If your data lives in `%APPDATA%\NTE-RAG`, a writable installation folder can cause the new app to start with an empty database. Set `NTE_RAG_PORTABLE=0` before launching to keep the account directory, or copy the entire account directory as `data\` next to the new executable for portable use. An explicit `NTE_RAG_DATA_DIR` takes precedence.
 
 ## Downloads and troubleshooting
@@ -36,7 +51,7 @@ For a custom model service, enter the full HTTP or HTTPS URL. If you already sav
 
 If your library looks empty after an upgrade, check the data directory in **关于** (About). Back up that directory before restoring settings. `config.json.bak` contains settings only. Your knowledge base lives in `knowledge.db`. See the [troubleshooting guide](docs/troubleshooting.md) (in Chinese) for recovery steps, startup logs and update reports.
 
-To verify a download, run `Get-FileHash -Algorithm SHA256 .\NTE-RAG-onedir.zip` in PowerShell and compare the result with the matching filename in `SHA256SUMS.txt` from the same release. [Releases and checksums](https://github.com/chaly27yhy/nte-rag/releases)
+To verify a download, run `Get-FileHash -Algorithm SHA256 .\NTE-RAG-onedir.zip` in PowerShell and compare the result with the matching filename in `SHA256SUMS.txt` from the same release. [Latest checksum file](https://github.com/chaly27yhy/nte-rag/releases/latest/download/SHA256SUMS.txt) · [All releases](https://github.com/chaly27yhy/nte-rag/releases)
 
 ## Development and feedback
 

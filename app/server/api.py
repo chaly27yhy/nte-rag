@@ -46,6 +46,7 @@ from ..core.search import build_search
 from ..core.sources import get_sources
 from ..core.starter import build_starter_asks
 from ..core.store import KnowledgeBase
+from ..core.version_query import VersionQuery
 from ..core import trust as trust_mod
 
 TOKEN_COOKIE = "nte-rag_token"
@@ -561,7 +562,7 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     @app.get("/api/kb/stats")
     def kb_stats(request: Request) -> Dict[str, Any]:
         _check(request)
-        return ctx.kb.stats()
+        return {**ctx.kb.stats(), "latest_notice_date": ctx.kb.latest_notice_date()}
 
     @app.get("/api/kb/facts")
     def kb_facts(
@@ -636,8 +637,15 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         return {"ok": True}
 
     @app.get("/api/kb/search")
-    def kb_search(request: Request, q: str = Query(..., min_length=1), limit: int = 10) -> Dict[str, Any]:
+    def kb_search(request: Request, q: str = Query(..., min_length=1), limit: int = Query(10, ge=1, le=500)) -> Dict[str, Any]:
         _check(request)
+        # 知识库搜索允许直接查属性小数。聊天和带有「版本」等限定的搜索仍按版本核对。
+        integer, _, fraction = q.strip().replace("．", ".").partition(".")
+        scope = None if integer.isdecimal() and fraction.isdecimal() else VersionQuery.parse(q)
+        if scope and (scope.targets or scope.current):
+            matches = ctx.rag.retrieve(q, top_k=2 * limit)
+            return {"facts": matches["facts"][:limit], "chunks": matches["chunks"][:limit],
+                    "missing_versions": matches["missing_versions"]}
         return {
             "facts": ctx.kb.search_facts(q, limit=limit),
             "chunks": ctx.kb.search_chunks(q, limit=limit),

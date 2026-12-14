@@ -133,6 +133,7 @@
     <!-- ============ 知识库 ============ -->
     <section class="panel" id="panel-kb" role="tabpanel" aria-labelledby="tab-kb">
       <div class="grid-stats" id="kb-stats"></div>
+      <p id="kb-freshness" class="muted small"></p>
       <div class="card">
         <div class="card-head">
           <h3>知识条目（facts）</h3>
@@ -209,7 +210,7 @@
           <span class="muted small">系统会按这些关键词联网搜索、抓取并抽取知识条目</span>
         </div>
         <div class="row">
-          <input id="topic-input" placeholder="例如：异环 1.2 版本 新角色" />
+          <input id="topic-input" placeholder="例如：异环 国服 版本更新公告" />
           <button class="primary" id="topic-add">
             <svg class="i" aria-hidden="true"><use href="#i-plus" /></svg>添加
           </button>
@@ -487,9 +488,10 @@
             也可以手动补录一条，或删掉不需要的。</li>
           <li><b>自动更新</b>：按主题抓公开网页补资料，能看到每轮更新报告，把不想再抓的站点加进来源黑名单。</li>
           <li><b>设置</b>：接自己的模型 API、调检索与质量参数、换壁纸、安排自动更新计划。</li>
-          <li><b>内置资料</b>来自 2026 年 9 月基础快照和后续补录。国服 1.5 公告收录至 2026 年 11 月 25 日；
-            此日发布的 11 月 26 日停服维护安排为带官方链接的 AI 摘要，不是游戏实测。程序会过滤已撤回和暂停使用的来源。
+          <li><b>内置资料</b>来自 2026 年 9 月基础快照和后续补录。国服 1.5 公告收录至 2026 年 11 月 25 日。
+            11 月 26 日停服维护安排和 12 月 9 日发布的国服 1.6 前瞻均为附官网链接的 AI 摘要。前瞻只说明计划，实际开服以正式公告为准。
             当前可用数量见「知识库」页。</li>
+          <li><b>查询版本</b>时可以直接写版本号。若缺少该版本的对应资料，助手会提示缺失。允许联网时会先尝试补查。</li>
         </ul>
       </div>
       <div class="card">

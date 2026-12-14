@@ -203,7 +203,9 @@ def _devtools_json(port: int, path: str, process: subprocess.Popen) -> Any:
     last: Optional[Exception] = None
     deadline = time.monotonic() + 25
     while time.monotonic() < deadline:
-        if process.poll() is not None:
+        # Edge 可能将临时配置目录交给新的浏览器进程后正常退出。
+        # 启动器退出码为 0 时仍应等待这次启动指定的本机端口就绪。
+        if process.poll() not in (None, 0):
             raise RuntimeError(f"Edge 提前退出（{process.returncode}），请检查配置目录是否允许浏览器写入。")
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=1) as sock:

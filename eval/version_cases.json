@@ -1,0 +1,170 @@
+{
+  "note": "按实际可见摘要核对名称、开服安排和活动字段。前瞻只说明计划，跨版本问题需同时命中各自证据。",
+  "visible_top_k": 1,
+  "items": [
+    {
+      "id": "v13-historical",
+      "question": "国服1.3版本叫什么名字？什么时候上线？",
+      "expected_sources": ["https://yh.wanmei.com/news/gamenews/20260808/263494.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/news/gamenews/20260808/263494.html": ["雾中朔望星回", "8月13日"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v14-historical",
+      "question": "异环1.4版本什么时候上线？",
+      "expected_sources": ["https://yh.wanmei.com/news/gamebroad/20260916/264201.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/news/gamebroad/20260916/264201.html": ["祷歌为谁而诵", "9月24日"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v15-name",
+      "question": "国服1.5版本名称是什么？",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html": ["致电，空想迷数"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v15-when",
+      "question": "异环1.5版本什么时候更新？",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html": ["11 月 5 日", "完成后开放"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v15-start",
+      "question": "异环1.5版本什么时候上线？",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html": ["11 月 5 日", "致电，空想迷数"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v15-window",
+      "question": "1.5版本维护时间",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html": ["11 月 5 日", "06:00–11:00"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v15-reward",
+      "question": "1.5版本维护补偿是多少？",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html": ["两项均为 300 环石", "已创建角色"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "fix-hotfix",
+      "question": "1.5版本11月13日不停服更新安排",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261113/265046.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261113/265046.html": ["11 月 13 日", "02:00–06:00"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v15-period",
+      "question": "1.5版本「集市分福」什么时候结束？",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html": ["11 月 5 日", "12 月 17 日 05:59"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v15-past",
+      "question": "国服1.5版本「像素溢出」活动时间",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html": ["11 月 9 日", "11 月 16 日"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v15-pool",
+      "question": "国服1.5的首期限定棋盘有哪些？",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html": ["电子人之梦", "破晓前"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v16-name",
+      "question": "1.6版本叫什么名字？",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html": ["绯愿的终幕曲", "计划"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v16-when",
+      "question": "国服1.6版本什么时候更新？",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html": ["2026-12-17", "计划"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v16-start",
+      "question": "异环1.6版本什么时候上线？",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html": ["2026-12-17", "更新后开启"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v16-preview",
+      "question": "1.6版本前瞻有什么内容？",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html": ["前瞻", "异象巡礼", "优化"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v16-spelling",
+      "question": "Ｖ１．６版本名是什么？",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html": ["绯愿的终幕曲"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v16-starter",
+      "question": "国服 1.6 版本的官方公告提到了哪些内容？",
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html": ["计划", "后续"]
+      },
+      "review": {"status": "ok"}
+    },
+    {
+      "id": "v15-v16",
+      "question": "国服1.5和1.6版本分别叫什么？",
+      "visible_top_k": 3,
+      "expected_sources": ["https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html", "https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html"],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261104/264868.html": ["致电，空想迷数"],
+        "https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html": ["绯愿的终幕曲", "计划"]
+      },
+      "review": {"status": "ok"}
+    }
+  ]
+}
