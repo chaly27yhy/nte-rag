@@ -94,6 +94,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     # ---- 自动联网更新 ----
     "auto_update": {
+        "official_sync": False,       # 仅用户主动选择后才在后台同步可信国服正文
+        "official_hours": 6,          # 不影响主题搜索的频率
         "official_watch": False,      # 独立的官网增量检查，仅生成待确认预览
         "extract_with_model": True,  # 主题更新沿用旧设置，官网增量默认不调用模型
         "enabled": False,            # 新安装先体验内置资料，玩家可在自动更新页开启

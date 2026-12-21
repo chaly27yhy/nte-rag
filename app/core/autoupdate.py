@@ -409,18 +409,23 @@ class UpdateManager:
     # ------------------------------------------------------------------
 
     def _probe_official(self, section: dict) -> None:
-        if self.official_probe and section.get("official_watch") and not self.busy:
+        if self.official_probe and (section.get("official_sync") or section.get("official_watch")) and not self.busy:
             try:
-                self.official_probe(float(section.get("interval_hours") or 24))
+                hours = section.get("official_hours", 6) if section.get("official_sync") else section.get("interval_hours", 24)
+                self.official_probe(float(hours or 24))
             except Exception as exc:
                 self._log("官网增量检查未完成：" + secrets.scrub(str(exc))[:120])
 
     def _scheduler_loop(self) -> None:
-        # 启动后先等 20 秒，避免和开窗、种子导入抢资源
+        # 种子已在服务启动前导入。仅把到期的官网同步排入独立后台线程。
+        section = self.config.section("auto_update")
+        if section.get("official_sync") and not self._stop.is_set():
+            self._probe_official(section)
+        # 旧版预览和主题更新仍等 20 秒，避免和开窗抢资源。
         if self._stop.wait(20):
             return
         section = self.config.section("auto_update")
-        if section.get("on_startup", True):
+        if not section.get("official_sync") and section.get("on_startup", True):
             self._probe_official(section)
         # enabled 是总开关：以前启动分支只判 on_startup，于是用户关掉自动更新后
         # 每次启动照样全网抓取写库，而界面文字显示「已关闭」。
@@ -478,6 +483,7 @@ class UpdateManager:
         with self._lock:
             return {
                 "running": self._running,
+                "enabled": bool(self.config.get("auto_update", "enabled", True)),
                 "current_topic": self._current_topic,
                 "progress": list(self._progress),
                 "summary": self._summary,

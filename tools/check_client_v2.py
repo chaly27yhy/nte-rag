@@ -61,7 +61,7 @@ def check(b: Browser, port: int, out: Path, temp: Path):
     click("#wizard-skip")
     wait_for("$('wizard').classList.contains('hidden') && $('toast').classList.contains('hidden')")
     assert js("!APP_STATE.llm_ready && !CURRENT_CONFIG.answer.auto_web && !CURRENT_CONFIG.auto_update.enabled"
-              " && !CURRENT_CONFIG.auto_update.official_watch")
+              " && !CURRENT_CONFIG.auto_update.official_watch && !CURRENT_CONFIG.auto_update.official_sync")
     shot("home")
     js("applyTheme('light', false)", .35)
     shot("day")

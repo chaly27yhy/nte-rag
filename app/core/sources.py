@@ -482,7 +482,7 @@ def iter_source_pages(
             seen = source.get("_seen", set())
             for index, link in enumerate(detail_links[:max_items]):
                 key = provenance.article_key(link["url"])
-                if key and key in seen:
+                if key and (key in seen or provenance.notice_mirror(link["url"], link.get("title", "")) in seen):
                     metrics["reused"] = metrics.get("reused", 0) + 1
                     continue
                 progress(f"{source['name']}：抓取第 {index + 1}/{min(len(detail_links), max_items)} 篇")
@@ -492,6 +492,8 @@ def iter_source_pages(
                 if item:
                     if key:
                         seen.add(key)
+                    if mirror := provenance.notice_mirror(item.url, item.title, opposite=True):
+                        seen.add(mirror)
                     yield item
             return
 
@@ -734,6 +736,9 @@ def _fetch_page(
         _report_drop(on_drop, f"{url}：{reason}")
         return None
     if source.get("id") in ("official_broad", "official_news"):
+        if getattr(result, "truncated", False) is True:
+            _report_drop(on_drop, "官网正文未下载完整，已跳过")
+            return None
         key = provenance.article_key(result.final_url or url)
         if not key.startswith("yh.wanmei.com/") or key != provenance.article_key(url):
             _report_drop(on_drop, "官网链接跳转到其他页面，已跳过")

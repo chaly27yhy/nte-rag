@@ -279,7 +279,7 @@ function fillConfig(config, saved = null, submittedForms = {}) {
   }
 
   const auto = config.auto_update || {};
-  if (full || saved.auto_update?.official_watch !== undefined) $('official-watch').checked = !!auto.official_watch;
+  if (full || saved.auto_update) fillOfficialMode(auto);
   if (full || saved.auto_update?.extract_with_model !== undefined) $('topic-model').checked = auto.extract_with_model !== false;
   if (full || saved.auto_update?.enabled !== undefined) {
     $('auto-enabled').checked = !!auto.enabled;
@@ -579,12 +579,17 @@ function wizardClose(focusQuestion) {
 }
 
 async function wizardUseOffline() {
+  return wizardUseLocal(false);
+}
+
+async function wizardUseLocal(follow) {
   if (WIZARD_SAVING) return;
   WIZARD_SAVING = true;
   try {
     const ok = await saveConfig({
-      answer: { auto_web: false }, auto_update: { enabled: false, official_watch: false }, ui: { wizard_done: true }
-    }, '已进入离线检索，可以开始提问');
+      answer: { auto_web: false }, auto_update: { enabled: false, official_watch: false, official_sync: follow },
+      ui: { wizard_done: true }
+    }, follow ? '已开启官网跟进，可以先用本机资料提问' : '已进入离线检索，可以开始提问');
     if (!ok) return;
     $('allow-web').checked = false;
     wizardClose(true);

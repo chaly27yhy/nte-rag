@@ -47,6 +47,19 @@ def article_key(url: str) -> str:
         return ""
 
 
+def notice_mirror(url: str, title: str, *, opposite: bool = False) -> str:
+    """同日同栏目同题的官网手机版和电脑版可能使用不同文章号。"""
+    match = re.fullmatch(r"https://yh\.wanmei\.com/(m/)?news/([a-z]+/\d{8})/\d+\.html(?:[?#].*)?", url)
+    if not match:
+        return ""
+    # 官网列表会在标题后拼上简介、日期和分类。只去掉有明确边界的尾巴，不做模糊标题匹配。
+    name = re.split(r"\s+(?=20\d\d[-./]\d{1,2}[-./]\d{1,2}|《异环》|服务器|亲爱的鉴定师)", title.strip(), 1)[0]
+    name = re.sub(r"[（(](?:AI\s*|复核)摘要[）)]$", "", name)
+    name = re.sub(r"^(?:《异环》)?(?:国服)?", "", re.sub(r"\s+", "", name))
+    platform = "m" if bool(match[1]) != opposite else "pc"
+    return f"mirror:{platform}:{match[2]}:{name}" if len(name) >= 6 else ""
+
+
 def conditions(row: dict) -> tuple:
     body = " ".join(str(row.get(k) or "") for k in ("title", "answer", "tags", "region", "level", "platform"))
     parts = [tuple(sorted({m.replace(" ", "").lower() for m in re.findall(pattern, body, re.I)}))

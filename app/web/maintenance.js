@@ -286,7 +286,95 @@ async function submitReview(d) {
   });
 }
 
+function fillOfficialMode(settings) {
+  const mode = settings.official_sync ? 'auto' : settings.official_watch ? 'preview' : 'off';
+  document.querySelectorAll('[data-notices]').forEach(el =>
+    el.setAttribute('aria-pressed', String(el.dataset.notices === mode)));
+  $('official-hours').value = settings.official_hours || 6;
+  $('official-cadence').hidden = mode !== 'auto';
+  $('official-help').textContent = {
+    auto: '应用运行时自动保存新公告，更新首页、问答和时间线。断网时继续使用上次保存的资料。',
+    preview: '沿用主题更新的检查间隔。新内容先放入「资料维护」，确认后才保存。',
+    off: '只在点「立即同步」时联网一次，将符合条件的公告保存到本机。'
+  }[mode];
+}
+
+function renderOfficialState(sync) {
+  const warning = !sync.preview && ['failed', 'partial'].includes(sync.state);
+  const name = sync.running ? '同步中' : sync.blocked && sync.enabled ? '待确认'
+    : warning ? '检查未完成' : sync.enabled ? '自动跟进' : sync.preview ? '仅预览' : '跟进官网';
+  $('official-badge').textContent = name;
+  $('official-shortcut').classList.toggle('is-weak', warning && !sync.running);
+  $('official-shortcut').setAttribute('aria-label', '国服公告 · ' + name + '，打开联网更新');
+  const btn = $('official-now');
+  btn.disabled = !!(sync.running || sync.blocked || APP_STATE?.update?.running);
+  setButton(btn, sync.running ? '正在同步' : sync.preview ? '检查预览' : '立即同步', 'i-refresh', btn.disabled);
+  const label = sync.running ? '正在读取国服官网，可以继续查阅本机资料。'
+    : sync.blocked ? '请先到「资料维护」确认或取消已有预览。'
+    : sync.preview ? '定期检查只生成预览，不会自动入库。'
+    : sync.message || (sync.enabled ? '已开启，将在后台检查。' : '未开启后台跟进');
+  $('official-result').textContent = label;
+  $('official-result').classList.toggle('weak', warning && !sync.running && !sync.preview);
+  const stamp = sync.success_at ? '上次成功 ' + localTimestamp(sync.success_at * 1000)
+    : sync.checked_at ? '上次尝试 ' + localTimestamp(sync.checked_at * 1000) : '';
+  $('official-last').textContent = stamp;
+  $('official-shortcut').title = [label, stamp, '打开联网更新'].filter(Boolean).join(' · ');
+}
+
+function bindOfficial() {
+  $('today').addEventListener('click', e => {
+    if (e.target.closest('[data-open-sync]')) $('official-shortcut').click();
+  });
+  $('official-shortcut').addEventListener('click', () => {
+    switchTab('update', true);
+    $('panel-update').scrollTop = 0;
+    $('official-modes').querySelector('[aria-pressed="true"]')?.focus();
+  });
+  $('official-now').addEventListener('click', async () => {
+    if (CURRENT_CONFIG?.auto_update?.official_watch) {
+      switchTab('kb');
+      selectLibrary('manage');
+      return previewLibrary('official');
+    }
+    $('official-now').disabled = true;
+    try {
+      const sync = await api('/api/library/official-sync', {method:'POST'});
+      APP_STATE.official_sync = sync;
+      renderOfficialState(sync);
+    } catch (error) {
+      toast(describeError(error), 'error');
+      $('official-now').disabled = false;
+      loadState();
+    }
+  });
+  const modes = Array.from(document.querySelectorAll('[data-notices]'));
+  modes.forEach(btn => btn.addEventListener('click', async () => {
+    const mode = btn.dataset.notices;
+    if (btn.getAttribute('aria-pressed') === 'true') return;
+    modes.forEach(el => { el.disabled = true; });
+    try {
+      await saveConfig({auto_update:{official_sync:mode === 'auto', official_watch:mode === 'preview'}},
+        mode === 'auto' ? '已开启自动跟进' : mode === 'preview' ? '新公告将先生成预览' : '已改为手动同步');
+    } finally {
+      modes.forEach(el => { el.disabled = false; });
+    }
+  }));
+  $('official-hours').addEventListener('change', async event => {
+    const input = event.target;
+    const hours = Number(input.value);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 168) {
+      toast('请输入 1 到 168 之间的整数小时', 'error');
+      input.value = CURRENT_CONFIG.auto_update.official_hours || 6;
+      return;
+    }
+    if (!(await saveConfig({auto_update:{official_hours:hours}}, '官网检查间隔已保存'))) {
+      input.value = CURRENT_CONFIG.auto_update.official_hours || 6;
+    }
+  });
+}
+
 function bindLibrary() {
+  bindOfficial();
   $('check-official').addEventListener('click', () => previewLibrary('official'));
   $('check-builtin').addEventListener('click', () => previewLibrary('builtin'));
   $('check-pack').addEventListener('click', () => $('pack-file').click());
@@ -318,11 +406,9 @@ function bindLibrary() {
         countLine(item[d.totals], d.totals === 'before' ? null : item.before);
     }
   });
-  [['official-watch', 'official_watch'], ['topic-model', 'extract_with_model']].forEach(([id, key]) => {
-    $(id).addEventListener('change', async () => {
-      const value = $(id).checked;
-      if (!(await saveConfig({auto_update: {[key]: value}}, '已更新联网偏好'))) $(id).checked = !value;
-    });
+  $('topic-model').addEventListener('change', async () => {
+    const value = $('topic-model').checked;
+    if (!(await saveConfig({auto_update: {extract_with_model: value}}, '已更新联网偏好'))) $('topic-model').checked = !value;
   });
 }
 
@@ -335,9 +421,18 @@ async function refreshNotices() {
     if ($('panel-kb').classList.contains('active')) refreshLibrary();
   }
   const end = APP_STATE.update?.last_finished;
-  if (end && end !== previous?.update?.last_finished) {
+  const sync = APP_STATE.official_sync;
+  // 另一处的状态请求可能先收到了同步结果，首页数据要和已渲染的版本比较。
+  const changed = sync?.added || sync?.revised || sync?.schedules;
+  const received = sync?.checked_at && (sync.checked_at !== previous?.official_sync?.checked_at ||
+    (changed && PLAYER && sync.checked_at > (PLAYER.sync_checked || 0)));
+  if (received && changed) toast('官网资料已更新，' + sync.message);
+  if ((received && changed) || (end && end !== previous?.update?.last_finished)) {
     await loadPlayer();
+    renderStarterAsks();
     if ($('panel-kb').classList.contains('active')) openLibrary(LIB_VIEW);
+  } else if (received && $('panel-kb').classList.contains('active')) {
+    refreshLibrary();
   } else if (PLAYER) {
     // 常开窗口只在跨日与跨排期边界时重绘，保留用户正在展开的内容。
     const now = new Date(Date.now() + 8 * 3600000).toISOString().slice(0,16).replace('T',' ');

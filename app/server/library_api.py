@@ -37,6 +37,12 @@ def register_library(app, ctx, check):
         check(request)
         return perform(ctx.library.status)
 
+    @app.post("/api/library/official-sync")
+    def sync_official(request: Request):
+        check(request)
+        idle()
+        return perform(ctx.library.start_official)
+
     @app.post("/api/library/snapshots")
     def snapshot(request: Request):
         check(request)

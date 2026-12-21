@@ -378,7 +378,7 @@ test('离线入口一次关闭联网补查和后台更新，保存成功才退�
   element('allow-web').checked = true;
   await run('wizardUseOffline()');
   assert.equal(closed, false);
-  assert.deepEqual(payload, {answer: {auto_web: false}, auto_update: {enabled: false, official_watch: false}, ui: {wizard_done: true}});
+  assert.deepEqual(payload, {answer: {auto_web: false}, auto_update: {enabled: false, official_watch: false, official_sync: false}, ui: {wizard_done: true}});
   services.save = async () => true;
   await run('wizardUseOffline()');
   assert.equal(closed, true);
@@ -781,4 +781,102 @@ test('只有两位主角同期结束有明确依据时才并列卡池标题', ()
   example.title = '甲乙与丙丁';
   example.feature.note = '甲乙、丙丁的卡池不同时结束。';
   assert.equal(render(), example.feature.question);
+});
+
+test('向导跟进国服公告，保留单次补查与周期主题更新为关闭', async () => {
+  let submitted, closed = false;
+  const {run, element} = page({
+    save(data) { submitted = JSON.parse(JSON.stringify(data)); return true; },
+    close() { closed = true; }
+  });
+  element('allow-web').checked = true;
+  run("saveConfig=services.save; wizardClose=services.close;");
+  await run('wizardUseLocal(true)');
+  assert.deepEqual(submitted, {answer:{auto_web:false},
+    auto_update:{enabled:false, official_watch:false, official_sync:true}, ui:{wizard_done:true}});
+  assert.ok(closed);
+  assert.equal(element('allow-web').checked, false);
+});
+
+test('官网入口区分同步中、离线、仅预览和阻塞状态', () => {
+  const {run, element} = page();
+  run("APP_STATE={}; fillOfficialMode({official_sync:true,official_hours:9});renderOfficialState({enabled:true,running:true})");
+  assert.equal(element('official-badge').textContent, '同步中');
+  assert.equal(element('official-now').disabled, true);
+  assert.equal(element('official-hours').value, 9);
+  assert.equal(element('official-cadence').hidden, false);
+  run("renderOfficialState({state:'failed',message:'未能读取官网，沿用本机资料',success_at:123,checked_at:129})");
+  assert.equal(element('official-badge').textContent, '检查未完成');
+  assert.match(element('official-last').textContent, /上次成功/);
+  assert.match(element('official-result').textContent, /沿用本机资料/);
+  run("fillOfficialMode({official_watch:true}); renderOfficialState({preview:true, state:'failed'})");
+  assert.equal(element('official-cadence').hidden, true);
+  assert.equal(element('official-badge').textContent, '仅预览');
+  assert.match(element('official-now').innerHTML, /检查预览/);
+  run("renderOfficialState({blocked:true,enabled:true})");
+  assert.equal(element('official-now').disabled, true);
+  assert.match(element('official-result').textContent,/确认或取消/);
+});
+
+test('切换模式或间隔只写官网设置，预览模式不走直接入库请求', async () => {
+  let sent = [], preview = '', requests = [];
+  const {run,element} = page({
+    save(data) { sent.push(JSON.parse(JSON.stringify(data))); return true; },
+    preview(mode) { preview=mode; },
+    request(path) { requests.push(path); return {running:true}; }
+  });
+  run("APP_STATE={};CURRENT_CONFIG={auto_update:{official_hours:6}};" +
+    "saveConfig=services.save;toast=()=>{};switchTab=selectLibrary=()=>{};api=services.request;previewLibrary=services.preview;" +
+    "document.querySelectorAll=sel=>sel==='[data-notices]'?[$('auto-mode'),$('preview-mode')]:[];" +
+    "$('auto-mode').dataset={notices:'auto'};$('preview-mode').dataset={notices:'preview'};bindOfficial()");
+  await element('auto-mode').listeners.click();
+  assert.deepEqual(sent[0], {auto_update:{official_sync:true,official_watch:false}});
+  const hours=element('official-hours');
+  for (const invalid of ['0','1.2','169','']) {
+    hours.value=invalid;
+    await hours.listeners.change({target:hours});
+    assert.equal(hours.value,6);
+  }
+  assert.equal(sent.length,1);
+  hours.value='3';
+  await hours.listeners.change({target:hours});
+  assert.deepEqual(sent[1],{auto_update:{official_hours:3}});
+  run("CURRENT_CONFIG.auto_update.official_watch=true");
+  await element('official-now').listeners.click();
+  assert.equal(preview,'official');
+  assert.deepEqual(requests,[]);
+  run("CURRENT_CONFIG.auto_update.official_watch=false");
+  await element('official-now').listeners.click();
+  assert.deepEqual(requests,['/api/library/official-sync']);
+  assert.equal(element('official-now').disabled,true);
+});
+
+test('以当前首页顺序展示官网信息，截止排期退出首页且无固定版本兜底', () => {
+  const {run,element}=page();
+  run("PLAYER={watch:[],events:[],home:[],now:'2027-02-12T12:00+08:00'}");
+  const row = {key:'cn-01',kind:'活动',title:'雪国来信',version:'1.10',derived:true,published:'2027-02-10',
+    start:'2027-02-11 18:00',end:'2027-03-01 11:15',state:'公告时段内',subjects:['雪国来信'],
+    url:'https://yh.wanmei.com/news/gamebroad/20270210/8888.html',text:'原文',
+    feature:{label:'雪国来信',hint:'活动截止时间',question:'雪国来信何时结束？',note:'见原文'}};
+  run('PLAYER.events='+JSON.stringify([{...row,key:'old',title:'旧版',state:'已截止'},row])+
+    ";PLAYER.home=['old','cn-01']; renderLaunch()");
+  assert.match(element('today').innerHTML,/雪国来信何时结束/);
+  assert.match(element('today').innerHTML,/2027 年 3 月 1 日/);
+  assert.match(element('today').innerHTML,/1\.10/);
+  assert.match(element('edition-summary').textContent,/官网原文自动整理/);
+  run("PLAYER.home=['old'];renderLaunch()");
+  assert.doesNotMatch(element('today').innerHTML,/2027 年 3 月 1 日|1\.6|数据已同步/);
+  assert.match(element('today').innerHTML,/查看官网同步/);
+});
+
+test('跨页先收到状态时，新的活动排期仍能刷新首页且只刷新一次', async () => {
+  let repaints=0;
+  const {run}=page({paint(){repaints++;}});
+  run("APP_STATE={official_sync:{checked_at:9,schedules:2}};"+
+      "PLAYER={now:new Date(Date.now()+8*3600000).toISOString(),events:[],sync_checked:7};"+
+      "loadState=()=>{}; toast=()=>{}; renderStarterAsks=()=>{};"+
+      "loadPlayer=()=>{services.paint(); PLAYER.sync_checked=9;}");
+  await run('refreshNotices()');
+  await run('refreshNotices()');
+  assert.equal(repaints,1);
 });

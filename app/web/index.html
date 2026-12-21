@@ -187,7 +187,14 @@
       </button>
     </div>
   </header>
-  <div class="status-pills" id="status-pills" aria-label="当前资料范围"></div>
+  <div class="status-pills" id="status-pills" aria-label="当前资料范围">
+    <span class="connection"><i></i>国服<span class="status-mode"><span class="slash">/</span><span id="answer-mode"></span></span></span>
+    <div class="notice-tools"><span class="as-of" id="notice-date"></span>
+      <button class="ghost" id="official-shortcut" aria-controls="official-panel">
+        <svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><span id="official-badge">跟进官网</span>
+      </button>
+    </div>
+  </div>
 
   <main>
     <!-- ============ 问答 ============ -->
@@ -249,10 +256,12 @@
             <input id="time-search" placeholder="搜索角色、版本或活动" aria-label="搜索时间线" type="search" />
             <select id="time-kind" aria-label="筛选活动类型">
               <option value="">全部类型</option><option>卡池</option><option>弧盘</option><option>活动</option>
-              <option>维护</option><option>延期</option><option>补偿</option><option>前瞻</option><option>预下载</option>
+              <option>维护</option><option>延期</option><option>开服</option><option>补偿</option><option>返场</option>
+              <option>前瞻</option><option>预下载</option><option>公告</option><option>更新</option>
             </select>
             <select id="time-scope" aria-label="筛选排期">
-              <option value="">全部排期</option><option>公告时段内</option><option>已截止</option><option>已修订</option><option>已收藏</option>
+              <option value="">全部排期</option><option>公告时段内</option><option>未到开始日</option>
+              <option>已截止</option><option>已修订</option><option>已收藏</option>
             </select>
           </div>
           <div id="events" aria-live="polite"></div>
@@ -371,23 +380,36 @@
     <!-- ============ 自动更新 ============ -->
     <section class="panel" id="panel-update" role="tabpanel" aria-labelledby="tab-update">
       <div class="desk-heading"><h2>联网更新</h2><button data-go="kb">返回资料维护</button></div>
-      <div class="card">
-        <div class="card-head"><h3>国服公告</h3>
-          <label class="switch"><input type="checkbox" id="official-watch"/> 定期检查官网</label></div>
-        <p class="muted small">沿用设置里的检查间隔。仅获取新公告并生成预览，需在资料维护页确认后入库。</p>
-      </div>
+      <section class="card official-panel" id="official-panel" aria-labelledby="official-title">
+        <div class="desk-heading"><h3 id="official-title">国服官网公告</h3>
+          <button id="official-now" class="primary"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><span>立即同步</span></button>
+        </div>
+        <p class="muted small">从《异环》国服官网整理卡池、维护和活动时间。同步无需模型或密钥，不发送提问。资料有变化时先备份。</p>
+        <div class="official-options">
+          <div class="segment" id="official-modes" role="group" aria-label="国服公告同步方式">
+            <button type="button" data-notices="auto">自动跟进</button>
+            <button type="button" data-notices="preview" id="official-watch">仅预览</button>
+            <button type="button" data-notices="off">手动</button>
+          </div>
+          <label id="official-cadence" hidden>每 <input type="number" min="1" max="168" step="1" id="official-hours" value="6" aria-label="同步间隔小时数" /> 小时检查</label>
+        </div>
+        <p class="small" id="official-help"></p>
+        <div class="official-result" aria-live="polite" role="status">
+          <span id="official-result"></span><span class="muted small" id="official-last"></span>
+        </div>
+      </section>
       <div class="card">
         <div class="card-head">
           <h3>主题搜索</h3>
           <div class="row">
             <button class="primary" id="update-run">
-              <svg class="i" aria-hidden="true"><use href="#i-play" /></svg>立即更新
+              <svg class="i" aria-hidden="true"><use href="#i-play" /></svg>搜索主题
             </button>
-            <label class="switch"><input type="checkbox" id="update-enabled" /> 启用定时更新</label>
+            <label class="switch"><input type="checkbox" id="update-enabled" /> 定时搜索主题</label>
           </div>
         </div>
         <label class="switch"><input type="checkbox" id="topic-model" /> 允许主题更新使用已配置的模型提炼资料</label>
-        <p class="muted small">立即更新会按下方主题搜索并直接保存结果，运行前自动备份。外部搜索或模型服务可能计费。</p>
+        <p class="muted small">主题搜索独立于官网公告同步。搜索前会备份本机资料，完成后直接保存结果。外部搜索或模型服务可能计费。</p>
         <div id="update-summary" class="muted">尚未运行</div>
         <pre class="log" id="update-log"></pre>
       </div>
@@ -741,7 +763,7 @@
           <li><b>角色对比</b>并排列出角色的初始面板、弧盘效果和对应出处。资料缺失时保留空项。</li>
           <li><b>时间线</b>按发布日期排列国服公告。活动时段按北京时间计算，收藏后下次打开可见更新。</li>
           <li><b>资料维护</b>支持核对内置资料、检查官网、导入本地增量和恢复快照。可在资料库中编辑条目或勾选资料导出增量包。</li>
-          <li><b>联网更新</b>可选来源并预览。按主题搜索会直接存入本机库，搜索和模型服务可能计费。</li>
+          <li><b>联网更新</b>可以自动跟进国服公告，或先预览再确认。按主题搜索会直接存入本机库，搜索和模型服务可能计费。</li>
           <li><b>内置资料</b>来自 2026 年 9 月基础快照和后续补录。国服 1.5 公告收录至 2026 年 11 月 25 日。
             11 月 26 日停服维护安排和 12 月 9 日发布的国服 1.6 前瞻均为附官网链接的 AI 摘要。
             2.0 补入了 1.6 的预下载、版本更新和 12 月 17 日延迟开服公告，以及 1.3 历史卡池纠错。新增摘要仍待人工复核。
@@ -830,11 +852,12 @@
           <svg class="skyline" viewBox="0 0 400 228" aria-hidden="true"><use href="#night-harbour"/></svg>
           <div class="mini-label">NTE · RAG　2.0 · 非官方</div>
           <h3 id="wizard-intro-title">欢迎使用异环助手</h3>
-          <p>查公告、对比角色，收藏你关心的活动。</p>
+          <p>查公告、对比角色，收藏活动。</p>
         </div>
-        <button id="wizard-skip" class="start-choice primary"><svg class="i" aria-hidden="true"><use href="#i-book"/></svg><strong>先用内置资料（离线）</strong><span>无需 Key，关闭问答联网补查和后台自动更新。</span></button>
+        <button id="wizard-official" class="start-choice primary"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><strong>自动跟进官网</strong><span>定期同步国服公告，自动更新问答。无需密钥，不上传提问。</span></button>
+        <button id="wizard-skip" class="start-choice"><svg class="i" aria-hidden="true"><use href="#i-book"/></svg><strong>先用内置资料（离线）</strong><span>关闭问答联网补查和后台自动更新。</span></button>
         <button id="wizard-connect" class="start-choice"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><strong>连接模型</strong><span>选择本机模型或云端服务，测试连接后保存。</span></button>
-        <p class="muted small">以后可以在设置里更改。云端模型可能按用量计费。</p>
+        <p class="muted small">可随时更改选择。云端模型可能收费。</p>
       </section>
       <div id="wizard-setup">
       <div class="wizard-steps">

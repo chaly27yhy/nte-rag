@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 import threading
 import time
 from contextlib import closing
 
-from . import curation, decisions, editions, ingest, paths, provenance, snapshots, transfer
+from . import curation, decisions, editions, ingest, official_sync, paths, provenance, snapshots, transfer
 from .fetch import build_fetcher
 from .llm import build_llm, configured
+from .secrets import scrub
 from .sources import get_sources
 from .store import KnowledgeBase
+
+LOGGER = logging.getLogger(__name__)
 
 
 def counts(kb: KnowledgeBase) -> dict:
@@ -28,7 +32,11 @@ def records(kb: KnowledgeBase) -> dict:
         docs = {("document", r[0]): tuple(r[1:]) for r in kb._conn.execute(
             """SELECT id,title,status,url,content_hash,'',published_at,'published'
                FROM usable_documents""")}
-        return {**facts, **docs}
+        extras = json.loads(kb.get_meta("notice_supplements", "{}"))
+        periods = {("schedule", (url, e["title"])): (
+            e["title"], "active", extra["url"], e["text"], e["version"], e["start"], e["end"])
+            for url, extra in extras.items() for e in extra["items"]}
+        return {**facts, **docs, **periods}
 
 
 def delta(before: dict, after: dict, report: dict) -> list[dict]:
@@ -51,6 +59,8 @@ def delta(before: dict, after: dict, report: dict) -> list[dict]:
         def describe(value):
             if not value:
                 return ""
+            if key[0] == "schedule":
+                return f"{value[0]} · {value[5]} 至 {value[6]}"
             text = value[3][:240] if key[0] == "fact" else value[0]
             return " · ".join(filter(None, (value[4], value[5], text)))
         result.append(dict(kind=key[0], id=key[1], title=row[0], action=action,
@@ -144,6 +154,10 @@ class Library:
         self._preparing = threading.Lock()
         self._pending = None
         self._last_probe = 0.0
+        self._last_sync = 0.0
+        self._syncing = False
+        self._sync_cancel = threading.Event()
+        self._sync_thread = None
         self._closed = False
 
     def _discard(self):
@@ -154,6 +168,7 @@ class Library:
     def close(self):
         with self._lock:
             self._closed = True
+            self.cancel_official()
             self._discard()
 
     def cancel(self, token: str):
@@ -184,8 +199,134 @@ class Library:
             if self.kb.stats()["documents"] or self.kb.stats()["facts"]:
                 self.backups.create("主题更新前")
 
+    def official_status(self) -> dict:
+        """分开记录最近一次尝试和最近一次成功，断网不能冒充没有新公告。"""
+        result = json.loads(self.kb.get_meta("official_sync_result", "{}"))
+        auto = self.config.section("auto_update")
+        return {**result, "enabled": bool(auto.get("official_sync")), "running": self._syncing,
+                "hours": auto.get("official_hours", 6), "preview": bool(auto.get("official_watch")),
+                "blocked": self.has_proposal()}
+
+    def start_official(self, *, scheduled: bool = False) -> dict:
+        """HTTP 请求只负责排队。抓取在后台进行，与资料预演共用一把互斥锁。"""
+        with self._lock:
+            if self._closed or self._pending:
+                raise ValueError("请先在资料维护中确认或取消已有预览")
+            status = self.official_status()
+            if self._syncing:
+                return status
+            if status["preview"] and not scheduled:
+                raise ValueError("当前为仅预览模式，请到资料维护中检查公告")
+            if scheduled:
+                if not status["enabled"]:
+                    return status
+                interval = max(1, float(status["hours"])) * 3600
+                if status.get("state") in ("failed", "partial"):
+                    interval = min(interval, 1800)
+                last = max(float(status.get("checked_at", 0)), self._last_sync)
+                if 0 <= time.time() - last < interval:
+                    return status
+            if not self._preparing.acquire(blocking=False):
+                raise ValueError("正在检查其他资料，请稍后再试")
+            self._syncing = True
+            self._last_sync = time.time()
+            self._sync_cancel.clear()
+            self._sync_thread = threading.Thread(
+                target=self._sync_official, name="nte-official", daemon=True)
+            try:
+                self._sync_thread.start()
+            except Exception:
+                self._syncing = False
+                self._preparing.release()
+                raise
+            return {**status, "running": True}
+
+    def cancel_official(self):
+        self._sync_cancel.set()
+        self._last_sync = 0.0
+
+    def _sync_official(self):
+        def cancelled():
+            return self._closed or self._sync_cancel.is_set()
+
+        def result(state, message, *, new=0, revised=0, pages=0, schedules=0):
+            now = time.time()
+            previous = self.official_status()
+            return json.dumps(dict(state=state, message=message, checked_at=now, added=new,
+                                   revised=revised, pages=pages, schedules=schedules,
+                                   success_at=now if state == "ok" else previous.get("success_at", 0)),
+                              ensure_ascii=False)
+
+        work = None
+        try:
+            with self._lock, self.kb._lock:
+                if cancelled():
+                    return
+                known = official_sync.index(self.kb)
+            with closing(build_fetcher(self.config, timeout=12)) as fetcher:
+                fetched = official_sync.scan(known, self.config, fetcher, cancelled)
+            with self._lock, self.kb._lock:
+                if cancelled():
+                    return
+                stamp = snapshots.stamp(self.kb)
+                before = counts(self.kb)
+                original = records(self.kb)
+                work = snapshots.clone(self.kb)
+            report = official_sync.merge(work, self.config, fetched)
+            items = delta(original, records(work), report)
+            changes = self._state(work, "自动跟进国服公告", before, items, report, True)
+            docs = [r for r in items if r["kind"] == "document"]
+            added = sum(i["action"] == "added" for i in docs)
+            revised = len(docs) - added
+            schedules = sum(i["kind"] == "schedule" for i in items)
+            ok = bool(report["pages"] or report["reused"])
+            state = ("partial" if ok else "failed") if report["errors"] else ("ok" if ok else "failed")
+            parts = [f"新增 {added} 篇，修订 {revised} 篇"] if docs else []
+            if schedules:
+                parts.append(f"更新 {schedules} 条活动排期")
+            message = "，".join(parts) or "本次检查未发现新公告"
+            if state == "partial":
+                message = (message + "。部分公告未能读取" if items else "部分公告未能读取，沿用本机资料")
+            elif state == "failed":
+                message = "未能读取官网，沿用本机资料"
+            with self._lock, self.kb._lock:
+                if cancelled():
+                    return
+                if snapshots.stamp(self.kb) != stamp:
+                    raise ValueError("检查期间资料库有改动")
+                target = work if items else self.kb
+                for key, metrics in report["health"].items():
+                    target.set_meta("source_health:" + key, json.dumps(metrics, ensure_ascii=False))
+                target.set_meta("official_sync_result",
+                                result(state, message, new=added, revised=revised, pages=report["pages"], schedules=schedules))
+                if items:
+                    snapshots.validate(work._conn)
+                    backup = self.backups.create("跟进国服公告前")["id"]
+                    log_change(work, changes, backup)
+                    snapshots.replace(self.kb, work)
+        except Exception as exc:
+            if not cancelled():
+                LOGGER.warning("官网同步未完成：%s", scrub(str(exc))[:180])
+                with self._lock:
+                    if not cancelled():
+                        message = "同步未完成，已保留本机资料"
+                        if isinstance(exc, ValueError) and str(exc) == "检查期间资料库有改动":
+                            message = "其他资料刚刚发生变化，已保留本机资料，请稍后重试"
+                        self.kb.set_meta("official_sync_result", result("failed", message))
+        finally:
+            if work:
+                work.close()
+            with self._lock:
+                self._syncing = False
+                self._preparing.release()
+
     def periodic(self, hours: float) -> None:
         if self._pending or self._closed or self._preparing.locked():
+            return
+        if self.config.get("auto_update", "official_sync", False):
+            self.start_official(scheduled=True)
+            return
+        if not self.config.get("auto_update", "official_watch", False):
             return
         instant = time.time()
         last = max(self._last_probe, float(self.kb.get_meta("last_official_probe", "0")))
@@ -227,8 +368,11 @@ class Library:
                     model_pages=report.get("model_pages", 0), health=report.get("health", {}))
 
     def _scan(self, work, mode, selected, per_source, use_model):
-        official = mode == "official"
-        choices = ["official_news", "official_broad"] if official else selected
+        if mode == "official":
+            with closing(build_fetcher(self.config, timeout=12)) as fetcher:
+                fetched = official_sync.scan(official_sync.index(work), self.config, fetcher, lambda: self._closed)
+            return official_sync.merge(work, self.config, fetched)
+        choices = selected
         sources = {s["id"] for s in get_sources() if not s.get("paused_reason")}
         if (not isinstance(choices, list) or not choices or len(choices) > len(sources)
                 or not all(isinstance(x, str) and x in sources for x in choices)):
@@ -236,13 +380,13 @@ class Library:
         if type(per_source) is not int or not 1 <= per_source <= 24:
             raise ValueError("单个来源每次检查 1 至 24 页")
         llm = None
-        if not official and use_model is True:
+        if use_model is True:
             if not configured(self.config):
                 raise ValueError("请先配置模型，或关闭本次模型提炼")
             llm = build_llm(self.config)
         with closing(build_fetcher(self.config)) as fetcher:
             return ingest.ingest_sources(work, self.config, fetcher, llm=llm, source_ids=choices,
-                                         per_source_limit=per_source, incremental=official)
+                                         per_source_limit=per_source)
 
     def prepare(self, mode: str, *, raw: bytes = b"", snapshot: str = "", selected=None, per_source=4,
                 use_model=False, scheduled=False, seed=None) -> dict:

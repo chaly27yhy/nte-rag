@@ -158,12 +158,16 @@ function renderStatusPills() {
   const notice = APP_STATE.notice_date;
   const mode = APP_STATE.llm_ready ? '模型已配置' : '本地资料';
   const date = notice ? notice.replace(/-/g, '.') : '尚未收录';
-  $('status-pills').innerHTML = '<span class="connection"><i></i>国服 <span class="slash">/</span>' + mode
-    + '</span><span class="as-of">公告至　' + esc(date) + '</span>';
+  $('answer-mode').textContent = mode;
+  $('notice-date').textContent = '公告至 ' + date;
+  renderOfficialState(APP_STATE.official_sync || {});
   $('version-line').textContent = 'NTE · RAG　' + String(APP_STATE.version || '').replace(/\.0$/, '');
   $('first-run-hint').textContent = APP_STATE.llm_ready
     ? '提问将由已配置的模型整理。本次联网补查可单独选择。'
-    : '离线提问显示资料摘录。按 Enter 发送，Shift + Enter 换行。';
+    : APP_STATE.official_sync?.running ? '正在同步国服公告。现在提问会先查已保存的资料。'
+    : APP_STATE.official_sync?.enabled && ['failed', 'partial'].includes(APP_STATE.official_sync.state)
+      ? '上次官网检查未完成，当前使用本机资料。可在「联网更新」中重试。'
+      : '离线提问显示资料摘录。按 Enter 发送，Shift + Enter 换行。';
 }
 
 function loadState(priority) {
@@ -423,6 +427,7 @@ function bindEvents() {
   $('wizard-test').addEventListener('click', wizardTest);
   $('wizard-fetch').addEventListener('click', wizardFetchModels);
   $('wizard-skip').addEventListener('click', wizardUseOffline);
+  $('wizard-official').addEventListener('click', () => wizardUseLocal(true));
   $('wizard-connect').addEventListener('click', wizardSetup);
   $('wizard-cancel').addEventListener('click', wizardCancel);
   // 点已完成的步骤徽标也能回去改（等价于「上一步」）
@@ -517,13 +522,14 @@ async function init() {
   renderStarterAsks();
   let round = 0;
   polling = setInterval(() => {
-    if (++round % 10 === 0 && !document.hidden) refreshNotices();
+    if (!document.hidden && (++round % 10 === 0 || APP_STATE?.official_sync?.running)) refreshNotices();
     // 轮询用 'low'：用户正在提问或保存时，这两次请求直接跳过，
     // 免得把用户操作刚拿到的状态覆盖成轮询那一份。
     if (document.querySelector('#panel-update.active')) loadUpdateStatus('low');
     if (document.querySelector('#panel-kb.active') && LIB_VIEW === 'browse') loadStats('low');
     if (document.querySelector('#panel-kb.active') && LIB_VIEW === 'manage' && LIB_DATA?.checking) refreshLibrary();
   }, 3000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshNotices(); });
 }
 
 // 关窗/刷新时收掉定时器与向导留下的 inert，避免重新加载后页面还是「不可交互」的

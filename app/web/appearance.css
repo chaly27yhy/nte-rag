@@ -371,3 +371,47 @@ html[data-palette="dusk"][data-theme="light"] {
   .edition-note > svg { display:none; }
   #choose-scene { min-height:25px; }
 }
+
+/* 公告日期固定保留，短状态按钮打开独立的官网跟进设置。 */
+.notice-tools, .official-options, .official-result {
+  display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px;
+}
+.notice-tools { flex-wrap:nowrap; gap:12px; }
+#official-shortcut {
+  min-height:28px; gap:6px; padding:4px 10px; background:var(--accent-fill);
+  color:var(--accent-2); font-size:12px; border:1px solid transparent; border-radius:7px;
+}
+#official-shortcut .i { width:14px; height:14px; }
+#official-shortcut.is-weak { color:var(--warn); background:var(--warn-bg); }
+#official-shortcut:hover { border-color:currentColor; }
+.official-panel .desk-heading h3 { margin:0; }
+.official-panel p { margin:10px 0 15px; line-height:1.65; }
+#official-modes { flex-wrap:nowrap; }
+#official-cadence:not([hidden]) { display:inline-flex; flex-direction:row; align-items:center; gap:8px;
+  margin:0; color:var(--text-mute); font-size:13px; white-space:nowrap; }
+#official-hours { width:66px; padding:6px 8px; margin:0; text-align:center; }
+.official-result { justify-content:space-between; gap:6px 14px; border-top:1px solid var(--border); padding-top:13px; }
+#official-result { color:var(--accent-2); font-size:13px; }
+#official-result.weak { color:var(--warn); }
+.event-track:has(> span:nth-child(2):last-child) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.news-list button > span { min-width:0; overflow-wrap:anywhere; }
+[data-palette="dusk"] #official-modes button[aria-pressed="true"] { background:var(--mint-tile); color:var(--tile-ink); }
+[data-palette="dusk"] :is([data-kind="维护"],[data-kind="开服"]) { --kind:var(--gold); --kind-bg:var(--gold-fill); --kind-tile:var(--gold-tile); }
+[data-palette="dusk"] [data-kind="活动"] { --kind:var(--lilac); --kind-bg:var(--lilac-fill); --kind-tile:var(--lilac-tile); }
+@media (max-width:540px) {
+  .welcome p { max-width:55%; text-wrap:balance; }
+  .notice-tools { gap:8px; }
+  #official-shortcut { padding:3px 6px; gap:4px; min-height:26px; }
+  #official-modes { width:100%; }
+  #official-modes button { flex:1; padding:5px 4px; font-size:13px; }
+  .official-result { align-items:start; flex-direction:column; }
+  #official-now { padding-inline:10px; }
+  .news-list button { min-width:0; }
+}
+@media (max-width:410px) {
+  .status-pills .status-mode { display:none; }
+}
+@media (max-height:740px) {
+  #wizard-intro .start-choice { padding-block:10px; }
+  #wizard-intro .start-choice + .start-choice { margin-top:8px; }
+}

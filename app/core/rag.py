@@ -26,6 +26,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 from . import chunk as chunkmod
 from . import curation
+from . import notice_cards, player
 from . import provenance
 from . import secrets
 from . import versioning
@@ -93,7 +94,7 @@ def _pool_period_match(row: Dict[str, Any], subject: str) -> bool:
 
 def _needs_excerpt(retrieval: Dict[str, Any]) -> bool:
     """保留来源中的条件。版本更新后不能补成零时，维护计划不能代替实际开服时刻。"""
-    return bool(retrieval.get("current_version") or retrieval.get("pool_period")
+    return bool(retrieval.get("notice_answer") or retrieval.get("current_version") or retrieval.get("pool_period")
                 or retrieval.get("actual_clock") or retrieval.get("delayed_only"))
 
 
@@ -371,6 +372,16 @@ class RagEngine:
             chunks = [c for c in chunks if same_level(c)]
             if not facts and not chunks:
                 field_gap = f"资料不足，无法确认{name}的满级{field}。初始属性不能替代满级数值。"
+        notice_answer = ""
+        if (isinstance(self.kb, KnowledgeBase) and (scope.current or re.search(
+                r"卡池|棋盘|维护|补偿|开服|停服|截止|结束|开启|活动时间|什么时候|UP池|池子", question, re.I))):
+            current = datetime.now(player.CN)
+            with self.kb._lock:
+                direct = notice_cards.answer(question, scope, subject, player.timeline(self.kb, current),
+                                             current.strftime("%Y-%m-%d %H:%M"))
+            if direct:
+                notice_answer, chunks = direct
+                facts, missing_versions = [], []
         best = 0.0
         for fact in facts:
             if fact.get("id") and isinstance(self.kb, KnowledgeBase):
@@ -396,6 +407,7 @@ class RagEngine:
             "requested_status": scope.field == "status",
             "actual_clock": scope.field == "actual_clock",
             "pool_period": bool(subject),
+            "notice_answer": notice_answer,
             "delayed_only": bool(facts or chunks) and all(row.get("delayed_only") for row in facts + chunks),
             "field_gap": field_gap,
             "caveat": _current_caveat(question),
@@ -1177,7 +1189,7 @@ def _offline_answer(evidence: Sequence[Dict[str, Any]], cite_sources: bool = Tru
         heading = "已收录的官方公告列出了以下未来计划。下一版本的实际安排请以正式更新公告为准。"
     elif retrieval.get("current_version"):
         heading = "现有公告无法确认游戏当前运行的版本。下面是已收录的公告，前瞻只代表计划。"
-    lines = [retrieval.get("caveat") or heading, ""]
+    lines = [retrieval.get("notice_answer") or retrieval.get("caveat") or heading, ""]
     for item in offline_previews(evidence):
         title = item.get("title") or "未命名"
         url = item.get("url") or ""

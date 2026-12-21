@@ -165,6 +165,7 @@ class AppContext:
             "seed_import": dict(self._seed_status),
             "edition": self.kb.get_meta("data_edition"),
             "library_pending": self.library.has_proposal(),
+            "official_sync": self.library.official_status(),
             "notice_date": self.kb.latest_notice_date(),
         }
 
@@ -487,7 +488,17 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     @app.post("/api/config")
     def save_config(request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
         _check(request)
+        previous = ctx.config.get("auto_update", "official_sync", False)
         _apply_config(ctx.config, payload)
+        enabled = ctx.config.get("auto_update", "official_sync", False)
+        if previous and not enabled:
+            ctx.library.cancel_official()
+        elif enabled and not previous and not ctx.updater.busy and not ctx.library.update_blocked():
+            # 已有手动预演时不抢占。下一次后台轮询会重试。
+            try:
+                ctx.library.start_official(scheduled=True)
+            except ValueError:
+                pass
         return {"ok": True, "config": ctx.config.masked_summary()}
 
     # 「测试连接」「拉取可用模型」共用 _probe_config()：一次性副本 + 地址采用规则
@@ -885,6 +896,7 @@ _NUMERIC_LIMITS: Dict[str, Dict[str, Any]] = {
         "min_relevance": (0.0, 1.0),
     },
     "auto_update": {
+        "official_hours": (1, 168),
         "interval_hours": (1, 720),
         "max_pages_per_run": (1, 200),
         "max_topics_per_run": (1, 30),
@@ -947,6 +959,10 @@ def _sanitize_section(section: str, values: Dict[str, Any]) -> Dict[str, Any]:
         if key not in defaults:
             _LOGGER.warning("[api] 配置 %s.%s 不是已知字段，已忽略", section, key)
             continue
+        if section == "auto_update" and key == "official_hours":
+            low, high = limits[key]
+            if type(value) is not int or not low <= value <= high:
+                raise HTTPException(status_code=400, detail=f"官网检查间隔须为 {low} 到 {high} 之间的整数小时")
         coerced = _coerce(value, defaults[key])
         if coerced is None:
             if section in ("llm", "embedding") and key in ("base_url", "provider", "preset"):
@@ -983,6 +999,13 @@ def _apply_config(config: Config, payload: Dict[str, Any], persist: bool = True)
         for section, values in payload.items()
         if isinstance(values, dict) and isinstance(DEFAULT_CONFIG.get(section), dict)
     }
+    update = changes.get("auto_update", {})
+    if update.get("official_sync") and update.get("official_watch"):
+        raise HTTPException(status_code=400, detail="自动跟进和仅生成预览只能选择一种")
+    if update.get("official_sync"):
+        update["official_watch"] = False
+    elif update.get("official_watch"):
+        update["official_sync"] = False
     for section in ("llm", "embedding"):
         submitted = changes.get(section, {})
         if not {"base_url", "provider", "preset", "api_key"}.intersection(submitted):

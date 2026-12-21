@@ -14,6 +14,7 @@ This branch contains **2.0.0**, a local preview. The download links above still 
 
 ![The 2.0 home screen with a dated banner answer and links to evidence](docs/screenshots/v2/home.png)
 
+- Choose **自动跟进官网** at first launch, or use **跟进官网** beside the announcement date. While the app is running it checks the official mainland China feeds every six hours by default. New notices can update answers and the timeline without a client release. Sync needs no model or API key and never sends your questions. Manual and preview modes remain available. [How it works and what it covers](docs/v2.md#让版本问答跟进官网)
 - Ask about a banner in Chinese and open its source. The app distinguishes a scheduled maintenance window from the actual reopening time.
 - Compare initial stats for 19 characters or inspect Arc records at the same rank. Check missing fields and source links before drawing conclusions.
 - Track published announcements, revisions and deadlines on the timeline. Bookmarks stay on the device.

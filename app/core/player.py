@@ -7,7 +7,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import consistency, editions, provenance, versioning
+from . import consistency, editions, notice_cards, provenance, versioning
 
 CN = timezone(timedelta(hours=8))
 ROLE_FIELDS = ("初始生命", "初始攻击", "初始防御", "异能", "战斗定位", "所属", "生日")
@@ -120,8 +120,18 @@ def timeline(kb, instant=None):
         events.append({**event, "url": url, "published": doc["published"], "original_title": doc["title"],
                        "text": doc["pieces"][event["chunk"]], "aliases": doc["meta"].get("alternate_urls", []),
                        "ai": doc["meta"].get("summary_origin") == "ai", "reviewed": doc["reviewed"]})
+    for parent, extra in json.loads(kb.get_meta("notice_supplements", "{}")).items():
+        doc = docs.get(parent)
+        if (parent not in covered or doc["digest"] != extra["digest"] or extra["url"] in docs
+                or extra["url"] not in doc["meta"].get("alternate_urls", [])):
+            continue
+        events.extend(extra["items"])
     for url, doc in docs.items():
         if url in covered or not doc["published"]:
+            continue
+        extracted = notice_cards.extract(doc)
+        if extracted:
+            events.extend(extracted)
             continue
         title = doc["title"]
         piece = next(iter(doc["pieces"].values()), "")
@@ -131,6 +141,7 @@ def timeline(kb, instant=None):
                            condition="", revises="", published=doc["published"], url=url, text=piece[:650],
                            aliases=doc["meta"].get("alternate_urls", []),
                            ai=doc["meta"].get("summary_origin") == "ai", reviewed=doc["reviewed"]))
+    notice_cards.link_revisions(events)
     by_key = {row["key"]: row for row in events}
     changed = {row["revises"]: row for row in events if row["revises"]}
     for event in events:
@@ -159,7 +170,8 @@ def _change(term, events, roles, arcs):
 
 def overview(kb, instant=None):
     with kb._lock:
-        events = timeline(kb, instant)
+        current = (instant or datetime.now(CN)).astimezone(CN)
+        events = timeline(kb, current)
         data = _compare(kb, events)
         interests = json.loads(kb.get_meta("watchlist") or "[]")
         seen = json.loads(kb.get_meta("watch_seen") or "{}")
@@ -168,7 +180,9 @@ def overview(kb, instant=None):
             item["changed"] = item["fingerprint"] != seen.get(item["name"])
         return {**data, "events": events, "watch": watched, "edition": kb.get_meta("data_edition"),
                 "date": kb.latest_notice_date(), "unread": sum(1 for row in watched if row["changed"]),
-                "now": (instant or datetime.now(CN)).astimezone(CN).isoformat(timespec="minutes")}
+                "sync_checked": json.loads(kb.get_meta("official_sync_result", "{}")).get("checked_at", 0),
+                "home": notice_cards.home(events, current.date().isoformat()),
+                "now": current.isoformat(timespec="minutes")}
 
 
 def watch(kb, term, action, expected=""):

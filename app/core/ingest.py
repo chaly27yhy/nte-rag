@@ -994,10 +994,12 @@ def ingest_sources(
 
     seen_articles: set[str] = set()
     with kb._lock:
-        for url, raw in kb._conn.execute(
-                "SELECT url,meta FROM usable_documents WHERE source_type='official' AND status='active'"):
+        for url, title, raw in kb._conn.execute(
+                "SELECT url,title,meta FROM usable_documents WHERE source_type='official' AND status='active'"):
             if incremental:
                 seen_articles.add(provenance.article_key(url))
+                if mirror := provenance.notice_mirror(url, title, opposite=True):
+                    seen_articles.add(mirror)
             try:
                 aliases = json.loads(raw).get("alternate_urls", [])
             except (ValueError, AttributeError):

@@ -316,9 +316,10 @@ function loadUpdateStatus(priority) {
         summary = '上次完成：' + fmtTime(s.finished_at) + '｜' + parts.join('｜');
       }
       $('update-summary').textContent = (status.running ? '正在运行：' + (status.current_topic || '准备中') + '　' : '')
-        + summary + '　|　下次检查：' + (status.next_check_hint || '—');
+        + summary + '　|　' + (status.enabled === false ? '定时主题搜索已关闭' : '下次主题搜索　' + (status.next_check_hint || '—'));
       $('update-log').textContent = (status.progress || []).map((line) => line.time + '  ' + line.message).join('\n') || '（暂无日志）';
-      setButton($('update-run'), status.running ? '更新中…' : '立即更新', status.running ? 'i-refresh' : 'i-play', !!status.running);
+      setButton($('update-run'), status.running ? '更新中…' : '搜索主题', status.running ? 'i-refresh' : 'i-play',
+        !!(status.running || APP_STATE?.official_sync?.running || APP_STATE?.library_pending));
       if (updateWasRunning && !status.running) {
         // 刚跑完一轮：知识库里可能多了新公告，推荐问题的版本号要跟着更新。
         // 要用 status 里带回的进度行判断「真的跑过」，不能只看上一次采样：

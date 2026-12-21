@@ -37,6 +37,11 @@ function evidence(item) {
 }
 
 function featuredEvents() {
+  if (Array.isArray(PLAYER?.home)) {
+    const rows = new Map(knownEvents().map(e => [e.key, e]));
+    return PLAYER.home.map(key => rows.get(key)).filter(e =>
+      e?.feature && !['已截止', '已修订'].includes(e.state)).slice(0, 3);
+  }
   return knownEvents().filter(e => e.feature && e.state !== '已修订')
     .sort((a, b) => b.published.localeCompare(a.published) || a.feature.order - b.feature.order)
     .filter((e, _, all) => e.version === all[0].version)
@@ -48,7 +53,7 @@ function monthDay(value) {
 }
 
 function newsHeadline(item) {
-  if (!item.end) return '<strong>' + esc(item.feature.lead) + '</strong> <em>' + esc(item.feature.unit) + '</em>';
+  if (!item.end || item.feature?.lead) return '<strong>' + esc(item.feature.lead) + '</strong> <em>' + esc(item.feature.unit) + '</em>';
   const [year, month, day] = item.end.slice(0, 10).split('-');
   return '<strong>' + esc(year + ' 年 ' + Number(month) + ' 月 ' + Number(day) + ' 日')
     + '</strong> <em>' + esc(item.end.substring(11)) + '</em>';
@@ -85,10 +90,13 @@ function renderLaunch() {
   $('edition-note').hidden = !item;
   if (!item) {
     refreshScene('', []);
-    const recent = knownEvents()[0];
+    const recent = knownEvents().find(e => e.published && e.state !== '已修订');
     $('today').innerHTML = '<div class="sheet intro"><div class="mini-label">国服 · 本地资料</div>'
-      + '<h2>想查哪个角色或活动？</h2>' + (recent ? evidence(recent)
-        : '<p>在下方输入问题，或从资料维护导入本机资料。</p>') + '</div>';
+      + '<h2>' + (recent ? '暂无可确认的近期排期' : '想查哪个角色或活动？') + '</h2>'
+      + '<p>可以跟进官网公告，也可以直接用本机资料提问。</p>'
+      + '<button data-open-sync>' + icon('i-refresh') + '查看官网同步</button>'
+      + (recent ? '<details class="references"><summary>最近收录 · ' + esc(recent.published) + '</summary>'
+        + evidence(recent) + '</details>' : '') + '</div>';
     return;
   }
   focusKey = item.key;
@@ -96,11 +104,13 @@ function renderLaunch() {
   const other = knownEvents().find(e => e.key === feature.related_key);
   const primary = [item, other].filter(Boolean);
   const ai = primary.some(e => e.ai && !e.reviewed);
-  const topic = item.kind === '卡池' ? '限定棋盘' : item.kind === '延期' ? '延迟通知' : '维护补偿';
+  const topic = ({卡池:'限定棋盘', 延期:'延迟通知', 补偿:'维护补偿', 维护:'维护计划', 开服:'开服确认'})[item.kind] || item.kind;
   const tag = (item.end ? ' · ' + item.state : '');
-  const note = feature.note + (item.kind === '补偿' && other
-    ? ' 延期每小时追加 100 环石，最终金额待确认。' : '');
-  const badges = new Map([['卡池', 'i-calendar'], ['延期', 'i-clock'], ['补偿', 'i-gift']]);
+  const rate = item.kind === '补偿' && other?.kind === '延期'
+    && other.text?.match(/每延迟\s*1\s*小时(?:将)?追加\s*(?:环石\s*[*×]?\s*(\d+)|(\d+)\s*环石)/);
+  const note = feature.note + (rate ? ' 延期每小时追加 ' + (rate[1] || rate[2]) + ' 环石，最终金额待确认。' : '');
+  const badges = new Map([['卡池', 'i-calendar'], ['活动', 'i-calendar'], ['延期', 'i-clock'],
+    ['维护', 'i-clock'], ['开服', 'i-clock'], ['补偿', 'i-gift']]);
   // 狭窄窗口优先在角色名和问题之间换行，保留成对的书名号。
   const question = esc(featureQuestion(item)).replace(/^(.+)(卡池何时结束？)$/, '<span>$1</span><span>$2</span>');
   const description = esc(note).replace(/「[^「」]{1,10}」/g, '<span>$&</span>');
@@ -112,14 +122,16 @@ function renderLaunch() {
     + '<div class="feature-foot"><details class="references"><summary>' + icon('i-book') + '查看公告依据 · '
     + new Set(primary.map(e => e.url)).size + ' 篇</summary>' + primary.map(evidence).join('') + '</details>'
     + watchButton(item.subjects[0] || item.kind, false) + '</div></article>'
-    + '<aside class="sheet topics"><div class="desk-heading"><h3>版本问答</h3><span class="version-no">'
-    + esc(item.version) + '</span></div><div class="news-list">'
+    + '<aside class="sheet topics"><div class="desk-heading"><h3>' + (item.version ? '版本问答' : '公告速览')
+    + '</h3><span class="version-no">' + esc(item.version || '国服') + '</span></div><div class="news-list">'
     + list.map(e => '<button data-kind="' + esc(e.kind) + '" data-focus="' + esc(e.key) + '" aria-pressed="' + (item.key === e.key) + '">'
       + '<span class="topic-icon">' + icon(badges.get(e.kind) || 'i-info') + '</span><span><b>' + esc(e.feature.label) + '</b>'
       + '<small>' + esc(e.feature.hint) + '</small></span></button>').join('') + '</div>'
-    + '<button class="ghost to-stream" data-stream="' + esc(item.version) + '">查看版本时间线' + icon('i-play')
+    + '<button class="ghost to-stream" data-stream="' + esc(item.version) + '">查看时间线' + icon('i-play')
     + '</button></aside></div>';
-  $('edition-summary').textContent = (ai ? '官网 AI 摘要，待人工复核' : '已在本机核对 · AI 摘要') + ' · 北京时间';
+  const source = ai ? '官网 AI 摘要，待人工复核' : primary.some(e => e.ai) ? 'AI 摘要，已核对'
+    : item.derived ? '官网原文自动整理' : '国服官网公告';
+  $('edition-summary').textContent = source + ' · 北京时间';
   $('edition-updates').hidden = !PLAYER.unread;
   $('edition-updates').textContent = PLAYER.unread ? '收藏有 ' + PLAYER.unread + ' 项更新' : '';
   refreshScene(item.kind, item.subjects || []);
@@ -309,14 +321,14 @@ function renderTimeline() {
     const state = e.state;
     const color = state === '公告时段内' ? 'active-period' : ['延迟通知', '已修订'].includes(state) ? 'revision' : '';
     const range = [e.start, e.condition, e.end ? '至 ' + e.end : ''].filter(Boolean).join(' ');
-    const revised = e.related ? '<p class="related">' + (state === '已修订' ? '后续修订' : '原计划')
+    const revised = e.related ? '<p class="related">' + (state === '已修订' ? '后续修订' : '关联公告')
       + '　' + sourceAnchor(e.related.url, e.related.published + ' · ' + e.related.title) + '</p>' : '';
     const term = e.subjects[0] || e.title;
     return divider + '<article id="event-' + index + '" data-kind="' + esc(e.kind) + '" class="entry sheet ' + color + '"><div class="entry-top"><span class="eyeline">'
       + esc([e.version, e.kind].filter(Boolean).join(' · ')) + '</span><span class="period">' + esc(state) + '</span>'
       + watchButton(term, false) + '</div><h3>' + esc(e.title) + '</h3>'
       + (range ? '<p class="period-range">' + icon('i-clock') + esc(range) + '</p>' : '')
-      + revised + '<details class="references"><summary>查看内容与出处' + (e.ai ? (e.reviewed ? ' · AI 摘要已核对' : ' · AI 摘要待复核') : '')
+      + revised + '<details class="references"><summary>查看内容与出处' + (e.ai ? (e.reviewed ? ' · AI 摘要已核对' : ' · AI 摘要待复核') : e.derived ? ' · 官网原文自动整理' : '')
       + '</summary><p>' + esc(e.text) + '</p><p>' + articleLinks(e) + '</p></details></article>';
   });
   $('events').innerHTML = entries.join('') || emptyState('i-calendar', '没有匹配的排期', '可清除筛选或更换关键词。')
@@ -334,6 +346,7 @@ function renderTimeline() {
 }
 
 function paintPlayer(data) {
+  if (data.home?.[0] !== PLAYER?.home?.[0]) focusKey = '';
   PLAYER = data;
   $('watch-pin').hidden = !data.unread;
   $('tab-timeline').setAttribute('aria-label', data.unread ? '时间线，有 ' + data.unread + ' 项更新' : '时间线');
