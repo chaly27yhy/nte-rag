@@ -12,11 +12,26 @@ function appendBubble(role, html, extraClass) {
   box.className = 'bubble ' + role + (extraClass ? ' ' + extraClass : '');
   box.innerHTML = '<div class="bubble-body">' + html + '</div>';
   const log = $('chat-log');
-  log.appendChild(box);
+  const host = $('chat-thread') || log;
+  host.appendChild(box);
   // 长会话下 DOM 只增不减：多问几十轮之后滚动与重排会越来越卡。保留最近 200 条即可。
   while (log.querySelectorAll('.bubble').length > MAX_BUBBLES) log.querySelector('.bubble').remove();
   log.scrollTop = log.scrollHeight;
   return box;
+}
+
+function collapseLaunchForChat() {
+  const launch = $('launch');
+  if (launch) launch.hidden = true;
+  const bar = $('launch-bar');
+  if (bar) bar.hidden = false;
+  const toggle = $('launch-toggle');
+  if (toggle) {
+    toggle.textContent = '展开首页看板';
+    toggle.setAttribute('aria-expanded', 'false');
+  }
+  const fresh = $('new-chat');
+  if (fresh) fresh.hidden = false;
 }
 
 /**
@@ -92,7 +107,8 @@ function renderSources(citations, webUsed, warnings, candidateOnly = false, incl
     const meta = [item.basis, item.published_at ? '发布于 ' + item.published_at : '',
       item.version ? '版本 ' + item.version : '', item.summary_origin === 'ai' ? 'AI 摘要' : '',
       item.schedule_note].filter(Boolean);
-    html += '<div class="cite-card">' + (candidateOnly ? '' : '<span class="idx">' +
+    html += '<div class="cite-card" data-cite-indices=",' + group.map((r) => esc(r.index)).join(',') + ',">'
+      + (candidateOnly ? '' : '<span class="idx">' +
       group.map((r) => '[' + esc(r.index) + ']').join(' ') + '</span>') +
       '<div class="cite-body"><div class="cite-title">' + esc(title) + sourceTag(item.source_type) + '</div>' +
       '<div class="cite-meta">' + esc(meta.join(' · ')) + '</div>' +
@@ -134,7 +150,7 @@ async function sendQuestion() {
   web.checked = CHAT_WEB_DEFAULT;
   $('question').value = '';
   autoGrowQuestion();
-  $('launch').hidden = true;
+  collapseLaunchForChat();
   appendBubble('user', '<p>' + esc(question) + '</p>');
 
   const bubble = appendBubble('assistant', '<p class="muted">正在准备…</p>');

@@ -658,7 +658,8 @@ test('自动选图跟随内容和明暗主题，手选图片不被切换公告�
   assert.equal(root.classList.contains('scene-background'), true);
   run("paintAppearance({scene:'custom'})");
   assert.equal(root.dataset.scene, 'train');
-  run("paintAppearance({scene:'https://invalid.test/no.png'})");
+  assert.equal(root.classList.contains('scene-background'), true);
+  run("paintAppearance({scene:'https://invalid.test/no.png',scene_background:false})");
   assert.equal(root.dataset.scene, 'train');
   assert.equal(root.classList.contains('scene-background'), false);
 });
@@ -936,4 +937,47 @@ test('跨页先收到状态时，新的活动排期仍能刷新首页且只刷�
   await run('refreshNotices()');
   await run('refreshNotices()');
   assert.equal(repaints,1);
+});
+
+test('Markdown 保护代码块、支持表格和有序列表，引用角标可点击定位', () => {
+  const { run } = page();
+  const sample = '先看对比：\n\n| 角色 | 攻击 |\n| --- | --- |\n| 薄荷 | 75 |\n\n1. 第一步 [1]\n2. 第二步 [2]\n\n```py\n# 不是标题 **不加粗**\narr[0] = 1\n```';
+  const html = run('renderMarkdown(' + JSON.stringify(sample) + ')');
+  assert.match(html, /<table class="md-table">/);
+  assert.match(html, /<th>角色<\/th><th>攻击<\/th>/);
+  assert.match(html, /<td>薄荷<\/td><td>75<\/td>/);
+  assert.match(html, /<ol><li>第一步 <button[^>]*data-cite-idx="1"[^>]*>\[1\]<\/button><\/li>/);
+  assert.match(html, /<pre class="log small"># 不是标题 \*\*不加粗\*\*\narr\[0\] = 1<\/pre>/);
+  assert.doesNotMatch(html, /<h1># 不是标题/);
+  const sources = run("renderSources([{url:'https://example.org/a',title:'甲',index:1},{url:'https://example.org/a',title:'乙',index:2}],false,[])");
+  assert.match(sources, /data-cite-indices=",1,2,"/);
+});
+
+test('提问后看板收起为速览条，展开收起不清空对话', () => {
+  const { run, element } = page();
+  run('bindPlayer()');
+  run("collapseLaunchForChat(); CHAT_HISTORY=[{role:'user',content:'旧问题'}];");
+  assert.equal(element('launch').hidden, true);
+  assert.equal(element('launch-bar').hidden, false);
+  assert.equal(element('new-chat').hidden, false);
+  assert.equal(element('launch-toggle').getAttribute('aria-expanded'), 'false');
+  element('launch-toggle').listeners.click();
+  assert.equal(element('launch').hidden, false);
+  assert.equal(element('launch-toggle').getAttribute('aria-expanded'), 'true');
+  assert.equal(run('CHAT_HISTORY.length'), 1);
+  element('launch-toggle').listeners.click();
+  assert.equal(element('launch').hidden, true);
+  assert.equal(element('launch-toggle').getAttribute('aria-expanded'), 'false');
+  assert.equal(run('CHAT_HISTORY.length'), 1);
+});
+
+test('离线未核对仅显示中性提示类，仍保留可能过期文案', () => {
+  const { run, element } = page();
+  run("APP_STATE={llm_ready:false,official_sync:{enabled:false},notice_date:'2026-12-17',notice_freshness:{stale:true,reason:'本机尚未完整核对官网',label:'可能过期',message:'本机尚未完整核对官网，资料可能过期。',hours:24}};renderStatusPills()");
+  assert.equal(element('notice-freshness').textContent, '可能过期');
+  assert.ok(element('notice-freshness').classList.contains('is-stale'));
+  assert.ok(element('notice-freshness').classList.contains('is-offline-note'));
+  assert.match(run("noticeMessage(APP_STATE.notice_freshness)"), /is-offline-note/);
+  run("APP_STATE.official_sync.enabled=true;renderStatusPills()");
+  assert.ok(!element('notice-freshness').classList.contains('is-offline-note'));
 });

@@ -226,34 +226,64 @@ function humanizeError(error) {
     + '</div>';
 }
 
-/* 极简 Markdown 渲染：先转义再套用有限语法，避免 XSS */
+/* 极简 Markdown 渲染：先转义再套用有限语法，避免 XSS；保护代码块、支持表格与有序列表 */
 function renderMarkdown(text) {
   let html = esc(text || '');
-  html = html.replace(/```([\s\S]*?)```/g, (m, code) => '<pre class="log small">' + code.trim() + '</pre>');
+  const saved = [];
+  const stash = (fragment) => {
+    const token = '\u0002B' + saved.length + '\u0003';
+    saved.push(fragment);
+    return token;
+  };
+  // 1) 先抽离围栏代码块与行内代码，防止内部的 # / ** / [1] 被二次替换破坏
+  html = html.replace(/```[^\n]*\n?([\s\S]*?)```/g, (m, code) =>
+    stash('<pre class="log small">' + code.replace(/^\n+|\n+$/g, '') + '</pre>'));
+  html = html.replace(/`([^`\n]+)`/g, (m, code) => stash('<code>' + code + '</code>'));
+  // 2) 行内格式与可点击引用角标
   html = html.replace(/^### (.*)$/gm, '<h3>$1</h3>');
   html = html.replace(/^## (.*)$/gm, '<h2>$1</h2>');
   html = html.replace(/^# (.*)$/gm, '<h1>$1</h1>');
   html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
-  html = html.replace(/\[(\d+)\]/g, '<span class="cite-chip">[$1]</span>');
-  // 列表：连续的行合并成一个 <ul>。
-  // 曾经的写法是「每行转成 <li>，然后只把最后一个 <li> 包进 <ul>」，
-  // 于是模型输出「一句话引出列表」时得到
-  // `<p>文字<br /><ul><li>aaa</li><br /><li>bbb</li></ul></p>`——
-  // `<ul>` 嵌在 `<p>` 里是非法 HTML，只能靠浏览器纠错才显示正常。
+  html = html.replace(/\[(\d{1,3})\]/g,
+    '<button type="button" class="cite-chip" data-cite-idx="$1" title="查看第 $1 条来源">[$1]</button>');
+  // 3) Markdown 表格（表头 + 分隔行 + 数据行）
+  const splitRow = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+  html = html.replace(
+    /(?:^|\n)([^\n]*\|[^\n]*)\n([ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)+\|?[ \t]*)\n((?:[^\n]*\|[^\n]*(?:\n|$))+)/g,
+    (match, headLine, sepLine, bodyBlock) => {
+      const lead = match.startsWith('\n') ? '\n' : '';
+      const headers = splitRow(headLine);
+      const bodyLines = bodyBlock.trimEnd().split('\n').filter((l) => l.includes('|'));
+      if (!headers.length || !bodyLines.length) return match;
+      const thead = '<thead><tr>' + headers.map((c) => '<th>' + c + '</th>').join('') + '</tr></thead>';
+      const tbody = '<tbody>' + bodyLines.map((row) =>
+        '<tr>' + splitRow(row).map((c) => '<td>' + c + '</td>').join('') + '</tr>').join('') + '</tbody>';
+      return lead + stash('<div class="md-table-wrap"><table class="md-table">' + thead + tbody + '</table></div>') + '\n';
+    }
+  );
+  // 4) 无序列表与有序列表：连续行合并成一个 <ul> / <ol>，避免非法嵌套进 <p>
   html = html.replace(/(?:^[ \t]*[-*] .*(?:\n|$))+/gm, (block) => {
     const items = block.split('\n')
       .filter((line) => /^[ \t]*[-*] /.test(line))
       .map((line) => '<li>' + line.replace(/^[ \t]*[-*] /, '') + '</li>')
       .join('');
-    return '\u0000' + items + '\u0001';
+    return stash('<ul>' + items + '</ul>') + '\n';
   });
+  html = html.replace(/(?:^[ \t]*\d+\. .*(?:\n|$))+/gm, (block) => {
+    const items = block.split('\n')
+      .filter((line) => /^[ \t]*\d+\. /.test(line))
+      .map((line) => '<li>' + line.replace(/^[ \t]*\d+\. /, '') + '</li>')
+      .join('');
+    return stash('<ol>' + items + '</ol>') + '\n';
+  });
+  // 5) 分段并还原占位块
   html = html.split(/\n{2,}/).map((block) => {
-    // 含占位符的块已经带着 <li> 结构，不能再包进 <p>（那正是原来产出的非法 HTML）
-    if (/^\s*<(h\d|ul|pre|li)/.test(block) || block.indexOf('\u0000') >= 0) return block;
-    return '<p>' + block.replace(/\n/g, '<br />') + '</p>';
-  }).join('');
-  html = html.replace(/\u0000/g, '<ul>').replace(/\u0001/g, '</ul>');
+    const trimmed = block.trim();
+    if (!trimmed) return '';
+    if (/^<(h\d|ul|ol|pre|li|div|table)/.test(trimmed) || /^\u0002B\d+\u0003$/.test(trimmed)) return trimmed;
+    return '<p>' + trimmed.replace(/\n/g, '<br />') + '</p>';
+  }).filter(Boolean).join('');
+  html = html.replace(/\u0002B(\d+)\u0003/g, (m, i) => saved[Number(i)]);
   return html;
 }
 

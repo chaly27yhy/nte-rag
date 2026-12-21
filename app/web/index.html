@@ -42,6 +42,7 @@
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.4V12l3.2 2"/></symbol>
   <symbol id="i-gift" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8M12 8v12M12 8H8.5a2.5 2.5 0 1 1 2.3-3.5L12 8Zm0 0h3.5a2.5 2.5 0 1 0-2.3-3.5L12 8Z"/></symbol>
   <symbol id="i-theme" viewBox="0 0 24 24"><path d="M20 14.6A8.4 8.4 0 0 1 9.4 4 8.6 8.6 0 1 0 20 14.6z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.2m0 14.4v2.2M2.6 12h2.2m14.4 0h2.2M5.4 5.4l1.6 1.6m10 10 1.6 1.6M18.6 5.4 17 7M7 17l-1.6 1.6"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8.2" cy="15.8" r="3.6"/><path d="M10.8 13.2 19 5M16 8l2.2 2.2M13.4 10.6l2.2 2.2"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.4" width="14" height="9.6" rx="2.2"/><path d="M8.4 10.4V8a3.6 3.6 0 0 1 7.2 0v2.4"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M13.4 3.6H7a1.8 1.8 0 0 0-1.8 1.8v13.2A1.8 1.8 0 0 0 7 20.4h10a1.8 1.8 0 0 0 1.8-1.8V9z"/><path d="M13.4 3.6V9h5.4"/></symbol>
@@ -182,7 +183,7 @@
       </button>
     </nav>
     <div class="topbar-actions">
-      <button class="ghost" id="theme-toggle" aria-label="切换主题" title="切换暗色、亮色或跟随系统">
+      <button class="ghost" id="theme-toggle" aria-label="切换到亮色主题" title="切换到亮色主题">
         <svg class="i" aria-hidden="true"><use href="#i-theme" /></svg>
       </button>
     </div>
@@ -201,6 +202,16 @@
     <!-- ============ 问答 ============ -->
     <section class="panel active" id="panel-chat" role="tabpanel" aria-labelledby="tab-chat">
       <div class="chat-wrap">
+        <div class="launch-bar" id="launch-bar" hidden>
+          <span class="launch-thumb" aria-hidden="true"></span>
+          <span class="launch-bar-text" id="launch-bar-text"></span>
+          <div class="launch-bar-actions">
+            <button type="button" class="ghost" id="launch-cover-btn" aria-label="换封面" title="换封面">
+              <svg class="i" aria-hidden="true"><use href="#i-image"/></svg>
+            </button>
+            <button type="button" class="ghost" id="launch-toggle" aria-expanded="false" aria-controls="launch">展开首页看板</button>
+          </div>
+        </div>
         <div class="chat-log" id="chat-log" role="log" aria-live="polite" aria-label="对话记录">
           <div class="launch" id="launch">
             <div id="today" aria-live="polite"><p class="muted">正在读取国服资料…</p></div>
@@ -218,6 +229,7 @@
             </div>
             <p id="first-run-hint" class="muted small"></p>
           </div>
+          <div class="chat-thread" id="chat-thread"></div>
         </div>
         <div class="chat-input">
           <textarea id="question" aria-label="输入问题" rows="1" maxlength="4000" placeholder="问角色、卡池或版本活动…"></textarea>
@@ -228,7 +240,7 @@
               <span class="phase hidden" id="chat-phase"><span class="dot"></span><span id="chat-phase-text">正在检索…</span></span>
             </div>
             <div class="row">
-              <button class="ghost" id="new-chat" type="button" aria-label="新对话" title="返回首页，清空当前对话">
+              <button class="ghost" id="new-chat" type="button" aria-label="新对话" title="返回首页，清空当前对话" hidden>
                 <svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>新对话
               </button>
               <button id="stop-btn" class="hidden">

@@ -137,7 +137,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "vivid": True,                 # 晚霞配色，关闭后恢复经典配色
         "avatar_enabled": True,        # 仅影响应用头像和标签页
         "scene": "auto",               # auto | 本机角色名 | harbour | train | station | custom
-        "scene_background": False,     # 仅在未启用壁纸时显示淡背景
+        "scene_background": True,      # 仅在未启用壁纸时显示淡背景
         # 壁纸：默认关闭，且**只使用用户自备的本地图片**。
         # 分发包内不含任何官方美术素材（官方《派生作品指引》禁止直接复制使用官方素材），
         # 所以这里存的是用户自己导入的文件名。

@@ -373,17 +373,17 @@ class RagEngine:
             facts, chunks = facts[:max(4, top_k // 2)], chunks[:max(6, top_k)]
         stat = _MAX_STAT.fullmatch(re.sub(r"\s+", "", question))
         if stat and not (scope.current or scope.targets or versioning.OTHER_SERVER.search(question)):
-            name, field = stat[1].removesuffix("的"), stat[2]
+            name, stat_field = stat[1].removesuffix("的"), stat[2]
 
             def same_level(row):
                 text = row.get("title", "") + " " + (row.get("answer") or row.get("text") or "")
-                return (name in text and field in text and versioning.same_region("国服", text)
-                        and re.search(r"(?:满级|最高).{0,4}" + field + "|" + field + r".{0,4}满级", text))
+                return (name in text and stat_field in text and versioning.same_region("国服", text)
+                        and re.search(r"(?:满级|最高).{0,4}" + stat_field + "|" + stat_field + r".{0,4}满级", text))
 
             facts = [f for f in facts if same_level(f)]
             chunks = [c for c in chunks if same_level(c)]
             if not facts and not chunks:
-                field_gap = f"资料不足，无法确认{name}的满级{field}。初始属性不能替代满级数值。"
+                field_gap = f"资料不足，无法确认{name}的满级{stat_field}。初始属性不能替代满级数值。"
         notice_answer = ""
         notices = {}
         if (isinstance(self.kb, KnowledgeBase) and (scope.current or re.search(

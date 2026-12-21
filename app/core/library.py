@@ -328,7 +328,7 @@ class Library:
         if not self.config.get("auto_update", "official_watch", False):
             return
         instant = time.time()
-        last = max(self._last_probe, float(self.kb.get_meta("last_official_probe", "0")))
+        last = max(self._last_probe, float(self.kb.get_meta("last_official_probe", "0") or 0))
         if instant - last < max(hours, 1) * 3600:
             return
         self._last_probe = instant

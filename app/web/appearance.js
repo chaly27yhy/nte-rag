@@ -110,7 +110,7 @@ function paintAppearance(ui) {
   const choices = autoPortraits.length ? portraits : [...landscapeKeys, ...portraits];
   sceneMode = choices.includes(ui.scene) || (ui.scene === 'custom' && artwork.cover) ? ui.scene : 'auto';
   root.style.setProperty('--custom-scene', artwork.cover ? 'url("' + artwork.cover + '")' : 'none');
-  $('scene-background').checked = ui.scene_background === true;
+  $('scene-background').checked = ui.scene_background !== false;
   root.classList.toggle('scene-background', $('scene-background').checked);
   $('scene-custom').hidden = !artwork.cover;
   document.querySelectorAll('[data-scene-opt]').forEach(button => {

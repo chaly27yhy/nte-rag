@@ -286,3 +286,9 @@ class LocalCases(TemporaryLibrary):
             regular = client.post("/api/chat", json={"question": "薄荷生日"}).json()
             self.assertEqual(regular["model"], "test-model")
             llm.assert_called_once()
+
+    def test_max_stat_query_does_not_overwrite_local_field(self):
+        self.load()
+        retrieval = self.engine.retrieve("薄荷的满级攻击力是多少？")
+        self.assertIsNone(retrieval["local_field"])
+        self.assertIn("满级攻击", retrieval["field_gap"])

@@ -19,6 +19,15 @@ function paintTheme() {
   refreshScene();
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
+  const toggle = $('theme-toggle');
+  if (toggle) {
+    const next = resolved === 'dark' ? '亮色' : '暗色';
+    const label = '切换到' + next + '主题';
+    toggle.setAttribute('aria-label', label);
+    toggle.setAttribute('title', label);
+    const use = toggle.querySelector('use');
+    if (use) use.setAttribute('href', resolved === 'light' ? '#i-sun' : '#i-theme');
+  }
   document.querySelectorAll('#theme-seg [data-theme-opt]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.themeOpt === THEME_MODE);
     btn.setAttribute('aria-pressed', String(btn.dataset.themeOpt === THEME_MODE));
@@ -172,8 +181,10 @@ function renderStatusPills() {
   const badge = $('notice-freshness');
   badge.hidden = !review;
   if (review) {
+    const offlineOnly = !!review.stale && review.reason === '本机尚未完整核对官网' && !APP_STATE.official_sync?.enabled;
     badge.textContent = review.label;
     badge.classList.toggle('is-stale', review.stale);
+    badge.classList.toggle('is-offline-note', offlineOnly);
     badge.title = review.message;
     badge.setAttribute('aria-label', review.message);
   }
@@ -261,7 +272,7 @@ function bindEvents() {
       return;
     } finally { $('fact-save').disabled = false; }
     editingFact = null;
-    $('fact-title').value = ''; $('fact-topic').value = ''; $('fact-tags').value = ''; $('fact-answer').value = '';
+    $('fact-title').value = ''; $('fact-topic').value = ''; $('fact-tags').value = ''; $('fact-url').value = ''; $('fact-answer').value = '';
     $('fact-editor').classList.add('hidden');
     toast(entry ? '已保存。可从快照恢复编辑前记录。' : '已添加', 'ok');
     loadFacts(); loadStats(); loadPlayer(); refreshLibrary();
@@ -406,6 +417,24 @@ function bindEvents() {
   });
   $('seed-retry').addEventListener('click', retrySeedImport);
   $('chat-log').addEventListener('click', (event) => {
+    const chip = event.target.closest && event.target.closest('[data-cite-idx]');
+    if (chip) {
+      const bubble = chip.closest('.bubble');
+      const idx = chip.dataset.citeIdx;
+      const details = bubble && bubble.querySelector('.sources details.references');
+      if (details) {
+        details.open = true;
+        const card = details.querySelector('.cite-card[data-cite-indices*=",' + idx + ',"]');
+        if (card) {
+          card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          card.classList.remove('cite-highlight');
+          void card.offsetWidth;
+          card.classList.add('cite-highlight');
+          setTimeout(() => card.classList.remove('cite-highlight'), 1600);
+        }
+      }
+      return;
+    }
     const button = event.target.closest && event.target.closest('[data-copy-answer]');
     if (!button) return;
     const bubble = button.closest('.bubble');

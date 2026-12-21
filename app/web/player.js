@@ -84,10 +84,25 @@ function featureQuestion(item) {
   return a + '、' + b + '卡池何时结束？';
 }
 
+function updateLaunchBar(item) {
+  const textEl = $('launch-bar-text');
+  if (!textEl) return;
+  if (!item) {
+    textEl.textContent = '国服 · 本地资料速览';
+    return;
+  }
+  const lead = item.end && !item.feature?.lead
+    ? item.end.slice(0, 10).replace(/-/g, '.') + ' ' + item.end.slice(11) + ' 截止'
+    : [item.feature?.lead, item.feature?.unit].filter(Boolean).join(' ');
+  const prefix = item.version ? item.version + ' · ' : '';
+  textEl.textContent = prefix + (item.feature?.label || item.title) + (lead ? ' · ' + lead : '');
+}
+
 function renderLaunch() {
   const list = featuredEvents();
   const item = list.find(e => e.key === focusKey) || list[0];
   $('edition-note').hidden = !item;
+  updateLaunchBar(item);
   if (!item) {
     refreshScene('', []);
     const recent = knownEvents().find(e => e.published && e.state !== '已修订');
@@ -150,7 +165,9 @@ function answerPeriod(question, firstRow, citations) {
 
 function noticeMessage(info) {
   if (!info?.stale) return '';
-  return '<div class="answer-review">' + icon('i-info') + '<span>' + esc(info.message)
+  const offlineOnly = info.reason === '本机尚未完整核对官网' && !APP_STATE?.official_sync?.enabled;
+  return '<div class="answer-review' + (offlineOnly ? ' is-offline-note' : '') + '">' + icon('i-info')
+    + '<span>' + esc(info.message)
     + '</span><button type="button" class="ghost" data-open-sync>联网更新</button></div>';
 }
 
@@ -403,11 +420,32 @@ async function changeInterest(name, action) {
 
 function bindPlayer() {
   $('next-asks').addEventListener('click', renderStarterAsks);
+  if ($('launch-toggle')) {
+    $('launch-toggle').addEventListener('click', () => {
+      const launch = $('launch');
+      const expand = launch.hidden;
+      launch.hidden = !expand;
+      $('launch-toggle').textContent = expand ? '收起看板' : '展开首页看板';
+      $('launch-toggle').setAttribute('aria-expanded', String(expand));
+      const log = $('chat-log');
+      if (expand) log.scrollTop = 0;
+      else log.scrollTop = log.scrollHeight;
+    });
+  }
+  if ($('launch-cover-btn')) {
+    $('launch-cover-btn').addEventListener('click', () => $('choose-scene')?.click());
+  }
   $('new-chat').addEventListener('click', () => {
     if (CHAT_ABORT) { toast('请先停止或等待本次回答完成'); return; }
     CHAT_HISTORY = [];
     $('chat-log').querySelectorAll('.bubble').forEach(el => el.remove());
     $('launch').hidden = false;
+    if ($('launch-bar')) $('launch-bar').hidden = true;
+    if ($('launch-toggle')) {
+      $('launch-toggle').textContent = '展开首页看板';
+      $('launch-toggle').setAttribute('aria-expanded', 'false');
+    }
+    $('new-chat').hidden = true;
     $('chat-log').scrollTop = 0;
     $('question').value = '';
     autoGrowQuestion();

@@ -188,6 +188,8 @@ def check(b: Browser, port: int, out: Path, temp: Path):
     click('[data-palette="dusk"]')
     wait_for("document.documentElement.dataset.palette === 'dusk'")
     click('#scene-background')
+    wait_for("!document.documentElement.classList.contains('scene-background')")
+    click('#scene-background')
     wait_for("document.documentElement.classList.contains('scene-background')")
     for scene in ("train", "station", "harbour", "custom"):
         click(f'[data-scene-opt="{scene}"]')
@@ -209,6 +211,8 @@ def check(b: Browser, port: int, out: Path, temp: Path):
         click("#tab-settings")
     click('#scene-background')
     wait_for("!document.documentElement.classList.contains('scene-background')")
+    click('#scene-background')
+    wait_for("document.documentElement.classList.contains('scene-background')")
     js("window.confirm=()=>false")
     click("#avatar-delete")
     assert js("!!artwork.avatar")
