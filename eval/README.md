@@ -103,13 +103,19 @@ CI 读取三份既有题集中已审核、可回答且有预期来源的 82 道�
 题集或单题可用 `visible_top_k` 指定检查本地直出的前几条摘要，取值 1 至 5。公告专项在前三条内核对具体时间、资格等文字，首次提问专项还要求薄荷生日的来源和日期出现在第一条。
 
 ~~~powershell
-# 与 CI 一致的六组离线检索检查
+# 与 CI 一致的六组离线检索检查，历史版本题固定在 v1.2.4 资料
 .venv\Scripts\python.exe tools\run_eval.py --retrieval-only --tag source-baseline
-.venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/version_cases.json --tag versions
+.venv\Scripts\python.exe tools\run_eval.py --retrieval-only --base-only --set eval/version_cases.json --tag versions
 .venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/accuracy_cases.json --seed eval/accuracy_cases.json --tag accuracy-cases
 .venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/cn_maintenance_20261126.json --tag cn1126
 .venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/first_run_cases.json --tag first-run
 .venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/real_snapshot_cases.json --tag checked-snapshot
+
+# 当前公告、1.6 与历史卡池补充题，单独报告待审题
+foreach ($set in @('version_current','cn_16','cn_history')) {
+    .venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set "eval/$set.json" --include-pending --tag $set
+    if ($LASTEXITCODE -ne 0) { throw "$set 未通过" }
+}
 
 # 另测旧库缺证、错误补查、追问和更新恢复
 .venv\Scripts\python.exe -m unittest tools.test_maintenance
@@ -119,6 +125,16 @@ CI 读取三份既有题集中已审核、可回答且有预期来源的 82 道�
 ~~~
 
 ### 离线检索验收记录
+
+2026-12-21，2.0 本地预览使用随包增量和独立历史快照，原六组共 129 道来源回归通过。主基准 82 道里，前 1、3、5 条可见摘要分别命中 72、80、82 道。全部返回证据命中不代表首条就能答对。
+
+| 补充集 | 题数 | 目的 |
+| --- | ---: | --- |
+| [version_current.json](version_current.json) | 18 | 核对正式公告发布后应采用的证据，同时保留旧前瞻题的冻结回放 |
+| [cn_16.json](cn_16.json) | 12 | 预下载、开服延迟、棋盘时段与补偿条件 |
+| [cn_history.json](cn_history.json) | 4 | 9 月国服卡池纠错 |
+
+这 34 道补充题包含衍生题和待复核题。与主基准存在内容重叠，不能作为独立盲测。离线评测不调用回答和判分模型。`--base-only` 只用于复现历史版本题，当前资料用默认增量路径单独检查。
 
 2026-12-14，v1.2.4 在隔离库中通过以下六组检查。**129/129 表示检索结果满足各题的证据要求**。本轮没有调用答题或判分模型，无法据此推算生成答案的准确率。
 

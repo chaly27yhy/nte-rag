@@ -151,13 +151,7 @@ def typed_value(text: Any) -> str:
 
 
 def merged_domains(tags: Any) -> List[str]:
-    """从 tags 里取「并入:<域名>」标记 → 同一件事的第二个独立来源。
-
-    必须认这个标记：内容**完全相同**的二次确认会在入库时被合并成一行
-    （`dedupe.merge_into` 只把域名追加进 tags），
-    如果投票只按 `source_url` 取域名，越是「两源说法一致」越数不出 multi——
-    恰好把跨源投票最该确认的那一类判例漏掉（实测跨源前 multi 恒为 0）。
-    """
+    """仅复现原始审计档案时使用。活库按 fact_links 的有效链接取证。"""
     found: List[str] = []
     for host in _MERGED_DOMAIN_RE.findall(str(tags or "")):
         clean = domain_of(host) or host.strip().lower()
@@ -197,22 +191,29 @@ def _version_key(row: Mapping[str, Any]) -> Tuple[str, str]:
     return (str(row.get("effective_from") or "")[:10], str(row.get("version") or ""))
 
 
-def _candidate(row: Mapping[str, Any]) -> Dict[str, Any]:
+def _candidate(row: Mapping[str, Any], legacy_tags: bool = False) -> Dict[str, Any]:
     domain = domain_of(row.get("source_url") or "")
     tags = str(row.get("tags") or "")
+    supporting = [domain_of(u) for u in row.get("supporting_urls") or [] if provenance.article_key(u)]
+    if legacy_tags:
+        supporting.extend(merged_domains(tags))
     return {
         "id": row.get("id"),
         "title": row.get("title"),
         "answer": row.get("answer"),
-        "signature": typed_value(row.get("answer")) or signature(row.get("answer")),
+        "signature": typed_value(row.get("answer")) or re.sub(r"\s+", "", value_body(row.get("answer"))),
         "numbers": numbers(row.get("answer")),
         "confidence": float(row.get("confidence") or 0.0),
         "effective_from": str(row.get("effective_from") or "")[:10],
         "version": str(row.get("version") or ""),
         "conditions": provenance.conditions(row),
         "domain": domain,
-        # 一行可能背着多个来源域名：「并入:<域名>」是入库时同一件事的二次确认
-        "domains": ([domain] if domain else []) + merged_domains(tags),
+        "domains": ([domain] if domain else []) + supporting,
+        "digest": row.get("document_digest", ""),
+        "date_kind": row.get("date_kind", ""),
+        "status": row.get("status", "active"),
+        "extraction": row.get("extraction", ""),
+        "source_type": row.get("source_type", ""),
         "source_url": row.get("source_url") or "",
         "tags": tags,
     }
@@ -248,7 +249,8 @@ def no_vote_reason(row: Mapping[str, Any]) -> str:
     return ""
 
 
-def vote(rows: Iterable[Mapping[str, Any]], min_domains: int = MIN_DOMAINS) -> List[Dict[str, Any]]:
+def vote(rows: Iterable[Mapping[str, Any]], min_domains: int = MIN_DOMAINS, *,
+         legacy_tags: bool = False) -> List[Dict[str, Any]]:
     """按槽位投票，返回**只带有结论的**槽位（`single` 也返回，便于报告展示覆盖面）。
 
     返回项：`{slot, title, verdict, values, domains, fact_ids, version_keys}`。
@@ -270,7 +272,9 @@ def vote(rows: Iterable[Mapping[str, Any]], min_domains: int = MIN_DOMAINS) -> L
             continue
         if no_vote_reason(row):
             continue
-        item = _candidate(row)
+        if row.get("extraction") == "local_pack" and "本地已核对" not in (row.get("tags") or ""):
+            continue
+        item = _candidate(row, legacy_tags)
         if not item["domains"]:
             # 没有来源域名就无从判断「独立来源」，不参与投票
             continue
@@ -279,11 +283,14 @@ def vote(rows: Iterable[Mapping[str, Any]], min_domains: int = MIN_DOMAINS) -> L
         for domain in item["domains"]:
             publisher = provenance.publisher(domain)
             current = bucket["by_domain"].get(publisher)
+            # 字段所属的文章优先，避免同一链接回指时用一条记录替掉两位作者。
             if current is None or (
+                publisher == provenance.publisher(item["domain"]),
                 item["confidence"],
                 versioning.version_sort_key(item["version"]),
                 item["effective_from"],
             ) > (
+                publisher == provenance.publisher(current["domain"]),
                 current["confidence"],
                 versioning.version_sort_key(current["version"]),
                 current["effective_from"],
@@ -309,7 +316,9 @@ def vote(rows: Iterable[Mapping[str, Any]], min_domains: int = MIN_DOMAINS) -> L
             unique.append(cand)
         signatures = {c["signature"] for c in unique}
         version_keys = {_version_key(c) for c in unique}
-        if len(by_domain) < min_domains:
+        copies = [c["digest"] for c in unique if c["digest"]]
+        independent = len(by_domain) - len(copies) + len(set(copies))
+        if independent < min_domains:
             verdict = VERDICT_SINGLE
         elif len(version_keys) > 1 or len({c["conditions"] for c in unique}) > 1:
             verdict = VERDICT_VERSIONED
@@ -389,6 +398,14 @@ def apply(
                 if fid is None:
                     continue
                 tags = str(fact.get("tags") or "")
+                if ("manual" in (fact.get("source_type"), fact.get("extraction"))
+                        or fact.get("status") != "active"):
+                    report["skipped"] += 1
+                    continue
+                if not dry_run:
+                    for other in item.get("facts") or []:
+                        if other is not fact:
+                            provenance.corroboration(kb, fact, other["source_url"], other)
                 if MULTI_SOURCE_TAG in tags:
                     report["skipped"] += 1
                     continue
@@ -421,7 +438,7 @@ def apply(
                 if fid is None:
                     continue
                 tags = str(fact.get("tags") or "")
-                if CONFLICT_TAG_PREFIX in tags:
+                if CONFLICT_TAG_PREFIX in tags or "manual" in (fact.get("source_type"), fact.get("extraction")):
                     report["skipped"] += 1
                     continue
                 report["conflicts"] += 1
@@ -434,9 +451,20 @@ def apply(
     return report
 
 
+def live_rows(kb: Any, limit: int = 0) -> List[Dict[str, Any]]:
+    """仅在当前读数仍匹配、链接仍有效时才认作第二份依据。"""
+    with kb._lock:
+        digests = dict(kb._conn.execute("SELECT url,content_hash FROM usable_documents WHERE status='active'"))
+        rows = kb.list_facts(limit=int(limit) if limit else 100000, offset=0)
+        for row in rows:
+            row["supporting_urls"] = provenance.links(kb, row)
+            row["document_digest"] = digests.get(row["source_url"], "")
+    return rows
+
+
 def reconcile(kb: Any, dry_run: bool = True, limit: int = 0) -> Dict[str, Any]:
     """对整库跑一次投票（可只跑前 `limit` 条），返回汇总 + 每槽结论。"""
-    rows = kb.list_facts(limit=int(limit) if limit else 100000, offset=0)
+    rows = live_rows(kb, limit)
     verdicts = vote(rows)
     summary = summarize(verdicts)
     changes = apply(kb, verdicts, dry_run=dry_run)
@@ -474,7 +502,7 @@ def describe() -> Dict[str, Any]:
             "『值型』判定会先剥掉「<实体> 的<字段>为：」模板前缀，否则三字名角色与生日类字段会被误杀",
             "至少一个数字有 2 位以上，孤立个位数不参与投票",
             "同一域名在一个槽位只投一票（取可信度最高、版本最新的一条）",
-            "同一行 tags 里的「并入:<域名>」算第二个独立来源（内容完全相同的二次确认入库时会被并成一行）",
+            "同一发布者、相同正文与历史域名标签均不增加证据票数。交叉依据绑定具体链接与当时的读数",
             "版本/生效时间不同的两条判 versioned（谁新谁在前），不判 conflict",
             "叙事/世界观来源（标签带「叙事/世界观（不参与字段投票）」）不参与任何字段投票",
             "施工期站点（BWIKI）的数值字段不跨源比对；一旦冲突只做字段级存疑标记",

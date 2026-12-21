@@ -88,8 +88,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         # 2026-09-21 人工审核裁定：单独立「叙事/世界观来源」，不参与数值/字段投票
         "source_class": SOURCE_CLASS_NARRATIVE,
         "no_vote": True,
-        "note": "官方角色设定长文与城区介绍（首页「角色介绍」板块），服务端渲染，实测 200；"
-                "按 2026-09-21 人工审核裁定归入叙事/世界观来源，只作答世界观/剧情/角色背景，不参与字段投票",
+        "note": "核对故事设定、城区与角色背景。叙事资料不参与数值或属性投票。",
     },
     {
         "id": "official_news",
@@ -103,7 +102,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "page_pattern": "index{p}.html",
         "max_pages": 3,
         "max_items": 24,
-        "note": "官网新闻 26 页分页，robots.txt 为空文件（无限制）",
+        "note": "发现版本前瞻与活动新闻。与公告列表的同稿只计一次，前瞻保留计划属性。",
     },
     {
         "id": "official_broad",
@@ -117,7 +116,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "page_pattern": "index{p}.html",
         "max_pages": 2,
         "max_items": 20,
-        "note": "版本更新与维护公告，回答「最近更新了什么」的关键来源",
+        "note": "核对国服更新、卡池和维护时段。后续修订关联原公告，延期后不推算实际开服时间。",
     },
     # 结构化 API 源：直接读 MediaWiki 的模板字段，而不是抓渲染后的 HTML。
     # 实测：
@@ -233,7 +232,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "priority": 1,
         "enabled": True,
         "container": ".mw-parser-output",
-        "note": "走条目页而非 API：其 robots 禁止 /*action=，条目路径未禁",
+        "note": "辅助核对名称和背景。只读取条目页，版本日期以国服公告为准。",
     },
     {
         "id": "moegirl_glossary",
@@ -244,7 +243,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "priority": 2,
         "enabled": True,
         "container": ".mw-parser-output",
-        "note": "异象/异能者/维特海默值等术语定义，实体对齐的黄金数据",
+        "note": "核对异象、异能者等术语及别名，不单独确认数值或排期。",
     },
     {
         "id": "gamersky_handbook",
@@ -283,7 +282,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
     # 投票逻辑等于从未被真实数据验证过。选它的依据见 app/core/wywyx.py 开头。
     {
         "id": "wywyx_characters",
-        "name": "玩一玩·角色图鉴（第二来源）",
+        "name": "玩一玩·角色图鉴",
         "kind": "wywyx",
         "url": "https://m.wywyx.com/wiki/578640.html",
         "seed_urls": [
@@ -305,8 +304,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "priority": 0,
         "enabled": True,
         "max_items": 40,
-        "note": "robots.txt 404（未设限制）；生日与 BWIKI 逐条一致 10/10，"
-                "初始面板与 BWIKI 的 生命/攻击 口径不同故分槽位存放（只让生日参与跨源投票）",
+        "note": "收录角色生日和初始面板。仅比较同一属性、等级与单位，单站记录标记为单一来源。",
     },
 ]
 

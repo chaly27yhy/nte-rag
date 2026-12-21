@@ -80,6 +80,8 @@ def _credit_multi_source(kb: KnowledgeBase, existing: Dict[str, Any], url: str,
     # 直接拿旧 tags 写回去会把刚追加的标记（例如「并入:域名」）抹掉。
     fresh = kb.get_fact(int(existing["id"])) if existing.get("id") is not None else None
     if fresh:
+        if existing.get("answer") != fresh["answer"]:
+            return False
         existing = fresh
     old_url = str(existing.get("source_url") or "")
     if not old_url or _page_key(old_url) == _page_key(url):
@@ -311,7 +313,9 @@ def store_table_facts(
     """
     result = {"added": 0, "duplicate": 0, "confirmed": 0, "conflict": 0}
     for fact in tables.extract_table_facts(text, page_title, max_rows_per_table=max_rows):
-        hit = dedupe.find_duplicate(kb, fact["title"], fact["answer"], threshold=3)
+        meta = versioning.fact_meta(fact["title"], fact["answer"], url=url)
+        fact = {**fact, **meta, "tags": _ensure_extra_tag(fact["tags"], extra_tags)}
+        hit = dedupe.find_duplicate(kb, fact["title"], fact["answer"], threshold=3, candidate=fact)
         if hit and hit["action"] == "duplicate":
             result["duplicate"] += 1
             dedupe.merge_into(
@@ -319,6 +323,7 @@ def store_table_facts(
                 hit["fact"],
                 fact["answer"],
                 candidate_url=url,
+                candidate=fact,
             )
             if _credit_multi_source(kb, hit["fact"], url, fact):
                 result["confirmed"] += 1
@@ -336,7 +341,6 @@ def store_table_facts(
             title=fact["title"],
             answer=fact["answer"],
         )
-        meta = versioning.fact_meta(fact["title"], fact["answer"], url=url)
         kb.add_fact(
             title=fact["title"],
             answer=fact["answer"],
@@ -385,10 +389,12 @@ def store_api_facts(
         answer = str(fact.get("answer") or "").strip()
         if not title or not answer:
             continue
-        hit = dedupe.find_duplicate(kb, title[:40], answer, threshold=3)
+        meta = versioning.fact_meta(title, answer, url=url)
+        fact = {**fact, **meta, "tags": _ensure_extra_tag(str(fact.get("tags") or ""), extra_tags)}
+        hit = dedupe.find_duplicate(kb, title[:40], answer, threshold=3, candidate=fact)
         if hit and hit["action"] == "duplicate":
             result["duplicate"] += 1
-            dedupe.merge_into(kb, hit["fact"], answer, candidate_url=url)
+            dedupe.merge_into(kb, hit["fact"], answer, candidate_url=url, candidate=fact)
             if _credit_multi_source(kb, hit["fact"], url, fact):
                 result["confirmed"] += 1
             continue
@@ -404,7 +410,6 @@ def store_api_facts(
             title=title,
             answer=answer,
         )
-        meta = versioning.fact_meta(title, answer, url=url)
         kb.add_fact(
             title=title[:40],
             answer=answer,
@@ -607,7 +612,8 @@ def extract_facts(
                 "date_kind": meta["date_kind"],
                 # 确定性近似重复判定：同标题下答案一样/一方包含另一方 → 直接并入，
                 # 不必再问模型（省一次调用，也避免模型把「多出的限定词」当成新事实）。
-                "dedupe": dedupe.find_duplicate(kb, fact_title, answer, threshold=6),
+                "dedupe": dedupe.find_duplicate(kb, fact_title, answer, threshold=6,
+                    candidate=dict(meta, title=fact_title, answer=answer, tags=tags_text)),
                 "similar": kb.find_similar_facts(f"{fact_title} {answer}", limit=3, threshold=6),
             }
         )
@@ -656,6 +662,7 @@ def extract_facts(
                 candidate["answer"],
                 candidate_url=url,
                 candidate_confidence=candidate["confidence"],
+                candidate=candidate,
             )
             if _credit_multi_source(kb, pre["fact"], url, candidate):
                 stats["confirmed"] += 1
@@ -947,6 +954,7 @@ def ingest_sources(
     on_progress: Optional[Any] = None,
     per_source_limit: Optional[int] = None,
     max_facts_per_page: int = 4,
+    *, incremental: bool = False,
 ) -> Dict[str, Any]:
     """按内置数据源目录抓取并入库（种子知识库构建 / 手动全量更新都用它）。"""
     report = {
@@ -985,6 +993,18 @@ def ingest_sources(
         catalog = [item for item in catalog if item["id"] in set(source_ids)]
 
     seen_articles: set[str] = set()
+    with kb._lock:
+        for url, raw in kb._conn.execute(
+                "SELECT url,meta FROM usable_documents WHERE source_type='official' AND status='active'"):
+            if incremental:
+                seen_articles.add(provenance.article_key(url))
+            try:
+                aliases = json.loads(raw).get("alternate_urls", [])
+            except (ValueError, AttributeError):
+                aliases = []
+            for alias in aliases:
+                if provenance.publisher(alias) == provenance.publisher(url):
+                    seen_articles.add(provenance.article_key(alias))
     report["health"] = {}
     for source in catalog:
         if source.get("paused_reason"):
@@ -996,6 +1016,8 @@ def ingest_sources(
                   ("pages", "failed", "filtered", "model_pages", "extraction_failed", "skipped")}
         metrics = {"links": 0, "reused": 0}
         source = {**source, "_metrics": metrics, "_seen": seen_articles}
+        if incremental and source["id"] in ("official_news", "official_broad"):
+            source["max_pages"] = 1
         # 只留最近的若干条：一个被 WAF 全拦的来源会在这里堆上几百条字符串，
         # 而报告里最多只展示 5 条 + 一个总数。
         dropped: deque = deque(maxlen=200)
@@ -1429,13 +1451,16 @@ def load_seed(kb: KnowledgeBase, config: Any, seed_path: Any, on_progress: Optio
             continue
         try:
             answer = fact.get("answer", "")
+            if kb.get_meta("isolated:" + editions.identity(dict(title=title, answer=answer, source_url=url))):
+                report["revoked"] += 1
+                continue
             if _apply_seed_observation_version(kb, fact):
                 report["duplicates"] += 1
                 continue
             # 去重：升级版本会重新导入一次种子，而 add_fact 是纯 INSERT，
             # 不做这步就会把同一批条目复制一遍（文档层有 upsert，条目层没有）。
             # 两层判定：SimHash 兜跨标题的近似重复，同标题的用 dedupe 判关系。
-            hit = dedupe.find_duplicate(kb, title, answer, threshold=2)
+            hit = dedupe.find_duplicate(kb, title, answer, threshold=2, candidate=fact)
             if hit and hit["action"] == "duplicate":
                 report["duplicates"] += 1
                 # 重复不等于「丢掉候选」：种子里同一件事常有一详一略两条
@@ -1447,6 +1472,7 @@ def load_seed(kb: KnowledgeBase, config: Any, seed_path: Any, on_progress: Optio
                     answer,
                     candidate_url=str(fact.get("source_url") or ""),
                     candidate_confidence=float(fact.get("confidence") or 0.0),
+                    candidate=fact,
                 )
                 continue
             # 种子自带的可信度是生成时用 trust 派生的；缺列时用来源类型补算，
@@ -1499,9 +1525,12 @@ def load_seed(kb: KnowledgeBase, config: Any, seed_path: Any, on_progress: Optio
     if report["failed"]:
         return report
     if payload.get("edition"):
+        totals = kb.stats()
+        report["merged"] = {key: totals[key] for key in ("facts", "documents", "chunks")}
         report["repairs"] = editions.repair(kb, payload)
         report["edition"] = payload["edition"]
         kb.set_meta("data_edition", payload["edition"])
         kb.set_meta("data_as_of", payload.get("as_of", ""))
+        kb.set_meta("events", json.dumps(payload.get("events", []), ensure_ascii=False))
     kb.set_meta("seed_fingerprint", seed_fingerprint(path))
     return report

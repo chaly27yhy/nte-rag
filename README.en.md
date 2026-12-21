@@ -8,7 +8,22 @@ Ask about characters, equipment (弧盘) and mainland China server announcements
 
 > **Already using NTE-RAG?** [Back up your library and settings](#upgrading-nte-rag) before opening the new version. If you already opened it and your old entries are missing, [check the data directory](#missing-entries-after-an-upgrade).
 
+## Local preview of 2.0
+
+This branch contains **2.0.0**, a local preview. The download links above still point to the public release. Data edition `cn-20261221.1` covers mainland China announcements through December 17, 2026. A fresh installation contains **42 documents, 109 passages and 268 active facts**. Upgrades preserve local records, so totals will vary.
+
+![The 2.0 home screen with a dated banner answer and links to evidence](docs/screenshots/v2/home.png)
+
+- Ask about a banner in Chinese and open its source. The app distinguishes a scheduled maintenance window from the actual reopening time.
+- Compare initial stats for 19 characters or inspect Arc records at the same rank. Check missing fields and source links before drawing conclusions.
+- Track published announcements, revisions and deadlines on the timeline. Bookmarks stay on the device.
+- Select records for offline transfer, preview changes and restore a verified database snapshot. A reading export is for reference only. Web lookup, scheduled checks and model calls remain optional.
+
+[2.0 walkthrough in Chinese](docs/v2.md) · [Light theme](docs/screenshots/v2/day.png) · [Compare](docs/screenshots/v2/compare.png) · [Timeline](docs/screenshots/v2/timeline.png) · [Library](docs/screenshots/v2/library.png)
+
 ## Quick start
+
+The remaining walkthrough and examples cover the public v1.2.4 release.
 
 1. Fully extract `NTE-RAG-onedir.zip`. Open the `NTE-RAG\` folder and double-click `NTE-RAG.exe`. Keep the `_internal` folder beside it. The release includes the Python runtime.
 2. To try the bundled data first, choose **先用内置资料（离线）** (Use bundled data offline) in the setup wizard. Web lookup and scheduled updates start switched off on a fresh installation. Ask **薄荷的生日是哪天？** (“When is Mint’s birthday?”).

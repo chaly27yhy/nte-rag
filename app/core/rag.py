@@ -31,7 +31,7 @@ from . import secrets
 from . import versioning
 from .fetch import Fetcher, build_fetcher
 from .ingest import store_page
-from .llm import LLMClient, LLMError, build_llm
+from .llm import LLMClient, LLMError, build_llm, configured
 from .search import SearchClient, classify_source
 from .sources import NARRATIVE_LABEL, NARRATIVE_TAG
 from .store import KnowledgeBase
@@ -239,8 +239,7 @@ class RagEngine:
         return build_llm(self.config)
 
     def llm_ready(self) -> bool:
-        section = self.config.section("llm")
-        return bool(self.config.get_secret("key_enc", "llm")) and bool(section.get("model"))
+        return configured(self.config)
 
     def search_client(self) -> SearchClient:
         from .search import build_search

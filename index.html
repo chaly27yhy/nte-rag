@@ -36,14 +36,14 @@
     <div class="wrap header-row">
       <a class="brand" href="#top" aria-label="NTE-RAG 首页"><img src="./assets/icon.ico?v=1.2.1" width="36" height="36" alt=""><span>NTE<span class="brand-dash">-</span>RAG</span></a>
       <nav class="main-nav" aria-label="主导航">
-        <a href="#界面预览">界面预览</a>
+        <a href="#界面预览">2.0 预览</a>
         <a href="#使用说明">使用指南</a>
         <a href="#常见问题">常见问题</a>
       </nav>
       <a class="repo-link" href="https://github.com/chaly27yhy/nte-rag"><svg class="icon" aria-hidden="true"><use href="#code"/></svg>GitHub</a>
       <details class="mobile-menu">
         <summary><svg class="icon" aria-hidden="true"><use href="#menu"/></svg>导航</summary>
-        <nav aria-label="手机导航"><a href="#界面预览">界面预览</a><a href="#使用说明">使用指南</a><a href="#常见问题">常见问题</a><a href="https://github.com/chaly27yhy/nte-rag">GitHub 仓库</a></nav>
+        <nav aria-label="手机导航"><a href="#界面预览">2.0 预览</a><a href="#使用说明">使用指南</a><a href="#常见问题">常见问题</a><a href="https://github.com/chaly27yhy/nte-rag">GitHub 仓库</a></nav>
       </details>
     </div>
   </header>
@@ -61,10 +61,10 @@
           <h1 id="异环-rag-知识助手">异环 <span lang="en">RAG</span><br>知识助手</h1>
           <p class="hero-lead">用中文查角色、弧盘和国服公告。先查本地资料，再用你选择的模型整理答案，点开出处就能核对。</p>
           <div class="hero-actions">
-            <a class="button primary" href="https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>下载 Windows 便携版</a>
+            <a class="button primary" href="https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>下载 Windows 正式版</a>
             <a class="button secondary" href="https://github.com/chaly27yhy/nte-rag/releases/latest">发行说明与单文件版</a>
           </div>
-          <p class="requirements">Windows 10 / 11 <span aria-hidden="true">·</span> v1.2.4 解压即用 <span aria-hidden="true">·</span> 非官方玩家工具</p>
+          <p class="requirements">Windows 10 / 11 <span aria-hidden="true">·</span> v1.2.4 便携版 <span aria-hidden="true">·</span> 非官方玩家工具</p>
         </div>
       </div>
     </section>
@@ -80,48 +80,79 @@
     <section class="tour page-section" id="界面预览" aria-labelledby="tour-title">
       <div class="wrap">
         <div class="section-top">
-          <h2 id="tour-title">界面预览</h2>
+          <div class="tour-intro">
+            <p class="panel-label">本地预览 · 尚未发布</p>
+            <h2 id="tour-title">异环助手 2.0</h2>
+          </div>
           <div class="view-list" aria-label="选择预览界面">
             <a id="tab-chat" href="#问答预览" data-view="问答预览">问答</a>
-            <a id="tab-library" href="#知识库预览" data-view="知识库预览">知识库</a>
-            <a id="tab-update" href="#更新预览" data-view="更新预览">自动更新</a>
+            <a id="tab-compare" href="#对比预览" data-view="对比预览">对比</a>
+            <a id="tab-timeline" href="#时间线预览" data-view="时间线预览">时间线</a>
+            <a id="tab-library" href="#知识库预览" data-view="知识库预览">资料</a>
+            <a id="tab-update" href="#更新预览" data-view="更新预览">来源</a>
           </div>
         </div>
+        <p class="edition-note">资料批次 <b>cn-20261221.1</b><span>国服公告收录至 <time datetime="2026-12-17">2026 年 12 月 17 日</time></span><span>新增正式更新、预下载与延期通知，修订 9 月卡池资料。</span></p>
         <article class="tour-panel" id="问答预览" aria-labelledby="tab-chat">
           <div class="panel-copy">
-            <p class="panel-label">本地问答示例</p>
-            <h3>薄荷的生日是哪天？</h3>
-            <p class="sample-answer">6 月 1 日</p>
-            <p>这是内置角色图鉴的第一条检索结果。跳过模型配置、关闭联网补查，也能读到这条资料和它的出处。</p>
-            <a class="source" href="https://m.wywyx.com/wiki/578643.html"><svg class="icon" aria-hidden="true"><use href="#source-link"/></svg>玩一玩 · 薄荷角色图鉴</a>
+            <p class="panel-label">国服 1.6 · 首期限定棋盘</p>
+            <h3>妮夏的卡池什么时候结束？</h3>
+            <p class="sample-answer">2027.01.07 <small>05:59</small></p>
+            <p>北京时间。妮夏的「流形理论」与伊洛伊的「生命线」同期截止。点开依据能看到公告摘要和官网链接。</p>
+            <a class="source" href="https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html"><svg class="icon" aria-hidden="true"><use href="#source-link"/></svg>核对国服 1.6 更新公告</a>
           </div>
           <figure class="screen">
-            <a href="./docs/screenshots/02-chat-dark.png" aria-label="打开问答界面原图"><img src="./docs/screenshots/02-chat-dark.png" width="1080" height="640" alt="问答界面显示薄荷生日为 6 月 1 日，并列出角色图鉴网址。" loading="lazy"></a>
-            <figcaption>v1.2.4 · 问答界面<a href="./docs/screenshots/02-chat-dark.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
+            <a href="./docs/screenshots/v2/home.png" aria-label="打开查资料原图"><img src="./docs/screenshots/v2/home.png" width="1280" height="840" alt="本地资料列出两个限定棋盘的截止时间、公告依据和维护延期入口。" loading="lazy"></a>
+            <figcaption>2.0 本地实拍 · 查资料<a href="./docs/screenshots/v2/home.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
+          </figure>
+        </article>
+        <article class="tour-panel" id="对比预览" aria-labelledby="tab-compare">
+          <div class="panel-copy">
+            <p class="panel-label">19 名角色 · 11 个弧盘</p>
+            <h3>谁的初始攻击更高？</h3>
+            <p class="sample-answer">80 <small>和</small> 83</p>
+            <p>娜娜莉的初始攻击是 80，小吱是 83。逐行比较生命、攻击和防御，切换到弧盘还能查同一阶数的效果。缺少可比字段时会直接说明。</p>
+            <a class="source" href="./docs/screenshots/v2/arcs.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看弧盘对比实拍</a>
+          </div>
+          <figure class="screen">
+            <a href="./docs/screenshots/v2/compare.png" aria-label="打开角色对比原图"><img src="./docs/screenshots/v2/compare.png" width="1280" height="906" alt="左右两栏分别列出娜娜莉与小吱的初始属性、差值和资料来源。" loading="lazy"></a>
+            <figcaption>2.0 本地实拍 · 角色对比<a href="./docs/screenshots/v2/compare.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
+          </figure>
+        </article>
+        <article class="tour-panel" id="时间线预览" aria-labelledby="tab-timeline">
+          <div class="panel-copy">
+            <p class="panel-label">排期与修订 · 北京时间</p>
+            <h3>维护延长了，几点能进？</h3>
+            <p>原公告写明计划维护至 11 时，后续通知确认延期。当前资料没有确切开服时间。时间线把两篇公告连在一起，收藏后可以在本机追踪后续变更。</p>
+            <a class="source" href="https://yh.wanmei.com/m/news/gamebroad/20261217/265658.html"><svg class="icon" aria-hidden="true"><use href="#source-link"/></svg>查看 12 月 17 日延期通知</a>
+          </div>
+          <figure class="screen">
+            <a href="./docs/screenshots/v2/timeline.png" aria-label="打开版本时间线原图"><img src="./docs/screenshots/v2/timeline.png" width="1280" height="906" alt="公告按发布日排列，延期通知关联原计划，侧栏列出本地收藏和即将截止的活动。" loading="lazy"></a>
+            <figcaption>2.0 本地实拍 · 版本时间线<a href="./docs/screenshots/v2/timeline.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
           </figure>
         </article>
         <article class="tour-panel" id="知识库预览" aria-labelledby="tab-library">
           <div class="panel-copy">
-            <p class="panel-label">知识条目与原始资料</p>
-            <h3>按角色或标签查资料</h3>
-            <p>按角色名、内容或标签检索。使用「加载更多」继续浏览结果。条目附有来源和更新时间，方便回到原文核对。你也可以手动补录自己的记录。</p>
-            <a class="source" href="https://github.com/chaly27yhy/nte-rag/blob/v1.2.4/docs/data_sources_cn.md"><svg class="icon" aria-hidden="true"><use href="#source-link"/></svg>查看中文数据源清单</a>
+            <p class="panel-label">预览、复核和快照</p>
+            <h3>这次更新改了什么？</h3>
+            <p>新装内置 42 篇资料、109 段正文和 268 条有效事实。检查官网或导入增量包时，先看新增、重复与分歧。确认后自动备份，再合并到本机。</p>
+            <a class="source" href="./docs/screenshots/v2/answer.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看离线回答实拍</a>
           </div>
           <figure class="screen">
-            <a href="./docs/screenshots/04-knowledge-base.png" aria-label="打开知识库界面原图"><img src="./docs/screenshots/04-knowledge-base.png" width="1080" height="800" alt="知识库界面列出角色条目、来源网址和按标题或标签搜索的入口。" loading="lazy"></a>
-            <figcaption>v1.2.4 · 知识库界面<a href="./docs/screenshots/04-knowledge-base.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
+            <a href="./docs/screenshots/v2/library.png" aria-label="打开资料维护原图"><img src="./docs/screenshots/v2/library.png" width="1280" height="840" alt="资料维护显示资料批次、最新公告日期、待复核项目、合并预览和本机快照。" loading="lazy"></a>
+            <figcaption>2.0 本地实拍 · 资料维护<a href="./docs/screenshots/v2/library.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
           </figure>
         </article>
         <article class="tour-panel" id="更新预览" aria-labelledby="tab-update">
           <div class="panel-copy">
-            <p class="panel-label">主题与更新队列</p>
-            <h3>跟踪关心的更新</h3>
-            <p>把版本公告、角色图鉴等主题加入列表，按需立即更新或启用定时更新。通过筛选的网页会保存在本地，后续查询可以复用。</p>
-            <a class="source" href="https://github.com/chaly27yhy/nte-rag#联网补查和更新资料"><svg class="icon" aria-hidden="true"><use href="#book"/></svg>阅读联网补查说明</a>
+            <p class="panel-label">按需联网 · 来源健康</p>
+            <h3>官网没发，还是没查到？</h3>
+            <p>查看上次检查、最近成功时间、读取页数和异常说明。可以只检查官网公告，不开启全网补查，也不调用模型。已暂停的来源会单独标明。</p>
+            <a class="source" href="https://yh.wanmei.com/m/news/gamebroad/20261215/265582.html"><svg class="icon" aria-hidden="true"><use href="#source-link"/></svg>查看 1.6 预下载公告</a>
           </div>
           <figure class="screen">
-            <a href="./docs/screenshots/05-auto-update.png" aria-label="打开自动更新界面原图"><img src="./docs/screenshots/05-auto-update.png" width="1080" height="800" alt="自动更新界面显示更新状态、主题列表和等待处理的队列。" loading="lazy"></a>
-            <figcaption>v1.2.4 · 自动更新界面<a href="./docs/screenshots/05-auto-update.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
+            <a href="./docs/screenshots/v2/health.png" aria-label="打开来源状态原图"><img src="./docs/screenshots/v2/health.png" width="1280" height="840" alt="各来源列出检查状态和最近成功时间，尚未联网的来源明确标为未检查。" loading="lazy"></a>
+            <figcaption>2.0 本地实拍 · 来源状态<a href="./docs/screenshots/v2/health.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看原图</a></figcaption>
           </figure>
         </article>
       </div>

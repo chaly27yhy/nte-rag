@@ -15,6 +15,20 @@ README 只保留**用户使用**部分（快速开始、使用说明、常见问
 
 ---
 
+## 2.0 本地验收
+
+在仓库根目录使用锁定环境。`tools/check_client_v2.py` 会以空配置启动本机服务，通过独立的 Edge 无头配置验证离线向导、问答、角色与弧盘对比、时间线、增量导出和 192 个布局组合。选用新的空目录，检查 `layout.json` 和截图后再更新公开展示素材。
+
+```powershell
+.venv\Scripts\python.exe -m unittest discover -s tools -p "test_*.py"
+node --test tools/test_player_ui.cjs
+.venv\Scripts\python.exe tools\quality_check.py
+.venv\Scripts\python.exe -m tools.check_client_v2 --out .shots\preview-2
+.venv\Scripts\python.exe tools\secret_scan.py
+```
+
+Windows 单文件与目录版由同一批次构建。运行 `tools/release_checks.py verify <批次路径> --port 0` 时会校验清单、解压 ZIP 并分别验证两个成品。请只把干净新库的截图放到 `docs/screenshots/v2`。完整用户数据、运行时配置、模型凭据及资料快照都不参与构建。上面的命令不发布任何内容。
+
 ## 评测
 
 「这次改动到底让答案更准了还是更差了」不能凭感觉判断，因此仓库里带了一套可复跑的评测集，
@@ -317,7 +331,7 @@ $out = Join-Path '.shots' ([guid]::NewGuid().ToString('N'))
 
 ### 重建种子知识库
 
-[`seed/seed_kb.json`](../seed/seed_kb.json) 保存审计档案。两份打包配置都会调用 [`write_release_seed()`](../tools/release_seed.py)，过滤暂停来源、含暂停来源内容的混合条目及已撤回的事实。以下命令只检查仓库档案。核对随包数量时请读取同批 ZIP 中的 `NTE-RAG/_internal/seed/seed_kb.json`。
+[`seed/seed_kb.json`](../seed/seed_kb.json) 保存冻结审计档案。`seed/updates` 中的后续批次按序叠加。两份打包配置都会调用 [`write_release_seed()`](../tools/release_seed.py)，过滤暂停来源、含暂停来源内容的混合条目及已撤回的事实。以下命令只检查仓库档案。核对随包数量时请读取同批 ZIP 中的 `NTE-RAG/_internal/seed/seed_kb.json`。
 
 ```powershell
 .venv\Scripts\python.exe tools\seed_builder.py --inspect
@@ -575,8 +589,9 @@ nte-rag/
 │  │  ├─ version_query.py  # 版本、区服、卡池期次和历史排期的匹配
 │  │  └─ rag.py            # 问答链路：检索 → 联网补齐 → 带引用作答
 │  ├─ server/api.py        # FastAPI 接口（含一次性令牌鉴权）
-│  └─ web/                 # 原生前端（index.html / style.css / app.js）
-├─ seed/seed_kb.json       # 审计档案，打包前由 tools/release_seed.py 过滤
+│  └─ web/                 # 原生前端，公共层、聊天、设置、玩家视图和资料维护分文件加载
+├─ seed/seed_kb.json       # 冻结档案，打包时合并增量并过滤
+├─ seed/updates/           # 国服补充批次、摘要来源及排期索引
 ├─ assets/icon.ico         # 应用图标（由 tools/make_icon.py 从 app/web/icon.png 生成）
 ├─ tools/                  # 开发与构建工具（不进入 exe）
 ├─ docs/                   # 操作排障、架构、维护手册与来源复核记录

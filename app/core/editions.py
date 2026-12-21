@@ -48,6 +48,7 @@ def read(path: Path, *, base_only: bool = False) -> dict:
             seen.add(doc["url"])
         data["documents"].extend(update["documents"])
         data["facts"].extend(update["facts"])
+        data.setdefault("events", []).extend(update.get("events", []))
         data.update(edition=update["edition"], as_of=update["as_of"])
     return data
 
@@ -59,6 +60,11 @@ def identity(row: dict) -> str:
 
 def protected(row: dict) -> bool:
     return "manual" in (row.get("source_type"), row.get("extraction"))
+
+
+def document_decision(url: str, digest: str) -> str:
+    # 审阅结论仅对应一份正文，来源更新后自动回到待复核。
+    return "document_review:" + hashlib.sha256((url + "\n" + digest).encode()).hexdigest()
 
 
 def metadata(fact: dict) -> dict[str, str]:
@@ -88,7 +94,8 @@ def repair(kb: Any, payload: dict) -> dict:
             if not row:
                 continue
             if key in decisions.HOLD_DATE:
-                report["held"].append(row["id"])
+                if "本地已核对" not in row["tags"]:
+                    report["held"].append(row["id"])
                 continue
             values = metadata(fact)
             # 不拼接两个不同的版本或日期，不覆盖用户的任何非空值。

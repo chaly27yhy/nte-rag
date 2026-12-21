@@ -6,7 +6,10 @@ const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const source = readFileSync(path.join(__dirname, '../app/web/app.js'), 'utf8');
+const web = path.join(__dirname, '../app/web');
+const template = readFileSync(path.join(web, 'index.html'), 'utf8');
+const source = Array.from(template.matchAll(/<script src="\/([a-z-]+\.js)"><\/script>/g),
+  match => readFileSync(path.join(web, match[1]), 'utf8')).join('\n');
 
 function page(services = {}) {
   const controls = new Map();
@@ -33,7 +36,7 @@ function page(services = {}) {
   }
   doc.getElementById = element;
   const context = vm.createContext({
-    document: doc, window: { addEventListener() {} }, URLSearchParams, services,
+    document: doc, window: { addEventListener() {} }, URL, URLSearchParams, services,
     AbortController, DOMException, TextDecoder, setTimeout, clearTimeout
   });
   vm.runInContext(source, context);
@@ -369,7 +372,7 @@ test('离线入口一次关闭联网补查和后台更新，保存成功才退�
   element('allow-web').checked = true;
   await run('wizardUseOffline()');
   assert.equal(closed, false);
-  assert.deepEqual(payload, {answer: {auto_web: false}, auto_update: {enabled: false}, ui: {wizard_done: true}});
+  assert.deepEqual(payload, {answer: {auto_web: false}, auto_update: {enabled: false, official_watch: false}, ui: {wizard_done: true}});
   services.save = async () => true;
   await run('wizardUseOffline()');
   assert.equal(closed, true);
@@ -431,4 +434,141 @@ test('连续分页期间数据集变化时回到当前筛选的第一页', async
   assert.equal(element('doc-more').disabled, false);
   await run('loadDocuments(true)');
   assert.equal(element('doc-count').textContent, '已显示 102 / 102 条');
+});
+
+test('时间线首卡只使用当前公告和北京时间，截止后不再停留在进行中', () => {
+  const { run, element } = page();
+  run("PLAYER={watch:[],events:[],now:'2027-01-10T02:00+08:00'}; renderLaunch()");
+  assert.doesNotMatch(element('today').innerHTML, /妮夏|2027/);
+  const e = {key:'n1',kind:'卡池',title:'样本',start:'2026-12-17',end:'2027-01-07 05:59',
+    state:'已截止',published:'2026-12-16',subjects:['妮夏'],url:'https://news.example/one',text:'第一条资料',
+    version:'1.6',feature:{order:1,question:'何时截止？',label:'样本',hint:'时段',note:'国服'}};
+  run('PLAYER.events = [' + JSON.stringify(e) + ']; renderLaunch()');
+  const html = element('today').innerHTML;
+  assert.match(html,/已截止/);
+  assert.ok(html.indexOf('01.07') < html.indexOf('01.10'));
+  assert.match(html, /2027 年 1 月 7 日/);
+  assert.doesNotMatch(html, /公告时段内/);
+});
+
+test('同站同版本的初始面板可算差值，不同版本、分歧或只有一方有记录时不算', () => {
+  const { run } = page();
+  const a = {value:'1320',url:'https://reader.example/list/1',status:'active',method:'html_fields',version:'',date:''};
+  const b = {...a, value:'1280',url:'https://reader.example/list/2'};
+  const display = pair => run('fieldDisplay(' + JSON.stringify(pair) + ',0,"初始生命")');
+  assert.match(display([[a],[b]]), />\+40</);
+  for (const row of [{...b,version:'1.6'}, {...b,status:'conflict'}, {...b,value:'12%'}, {...b,date:'2026-12-17'},
+    {...b,url:'https://second.example/list/2'}]) {
+    assert.doesNotMatch(display([[a],[row]]), /stat-bar|higher/);
+  }
+  assert.match(display([[],[b]]), /暂无同口径数据/);
+  assert.doesNotMatch(display([[a,a],[b]]), /stat-bar|higher/);
+});
+
+test('角色与弧盘保留特殊符号，转义本机文本并拒绝不安全的来源协议', () => {
+  const { run, element } = page();
+  const entry = {value:'<img src=x> & "测"',url:'javascript:1',links:['file:///fake'],version:'1.6',title:'<a>',basis:'<script>'};
+  const data = {arcs:{'e8=Q#':{'1阶效果':[entry]},'<script>':{'2阶效果':[entry]}},watch:[]};
+  run('comparisonGroup="arcs"; PLAYER='+JSON.stringify(data)+';renderCompare()');
+  const html = element('compare-sheet').innerHTML;
+  assert.match(html,/e8=Q#/);
+  assert.match(html,/&lt;script&gt;/);
+  assert.doesNotMatch(html, /<script>|<img|href="javascript:|href="file:/);
+  assert.match(html, /暂无同口径数据/);
+});
+
+test('一个网址只显示一份出处，保留引用编号、警告与补充来源', () => {
+  const {run} = page();
+  const one = {title:'同一篇',index:1,url:'https://example.org/first',source_type:'official',summary_origin:'ai',
+    supporting_urls:['https://independent.example/second']};
+  const list = [one,{...one,index:2}];
+  const html = run('renderSources('+JSON.stringify(list)+',false,["检查截止日期"])');
+  assert.equal((html.match(/class="cite-card"/g)||[]).length,1);
+  assert.equal((html.match(/同一篇/g)||[]).length,1);
+  assert.match(html,/\[1\] \[2\]/);
+  assert.match(html,/检查截止日期/);
+  assert.match(html,/独立依据|交叉依据/);
+  assert.match(html,/AI 摘要/);
+});
+
+test('只有检索原文和首条链接都匹配时才把时间线的截止日期放大显示', () => {
+  const {run} = page();
+  const event = {title:'公告',kind:'卡池',subjects:['示例'],text:'原文截止日',url:'https://a.example/info',
+    end:'2027-01-07 05:59',state:'公告时段内'};
+  run('PLAYER={events:[' + JSON.stringify(event) + ']}');
+  const answer = (a, url, q = '示例什么时候结束？') => run('presentAnswer('+JSON.stringify(a)
+    + ',{degraded:true},[{index:1,url:'+JSON.stringify(url)+'}],'+JSON.stringify(q)+')');
+  const text = '注意原计划已变更\n\n**[1] 公告**\n原文截止日\n\n**[2] 补充**\n内容';
+  assert.match(answer(text,event.url), /answer-period/);
+  assert.match(answer(text,event.url), /注意原计划已变更/);
+  assert.match(answer(text,event.url), /其余 1 条摘录/);
+  assert.doesNotMatch(answer(text,event.url,'示例和别人的对比'),/其余 1 条摘录/);
+  assert.doesNotMatch(answer(text,'https://b.example/info'),/answer-period/);
+  assert.doesNotMatch(answer(text.replace('原文截止日','旧公告'),event.url),/answer-period/);
+});
+
+test('预演为空时没有提交按钮，未确认的恢复预览永远有取消入口', () => {
+  const {run} = page();
+  const basic = {after:{facts:123,documents:12,chunks:20},before:{facts:122,documents:12,chunks:19},
+    network:false,summary:{added:1},items:[{title:'<img>',url:'data:text/html,x',action:'added'}]};
+  const paint = x => run('renderProposal('+JSON.stringify({...basic,...x})+')');
+  assert.doesNotMatch(paint({}), /data-proposal/);
+  const restored = paint({mode:'restore',token:'pending'});
+  assert.match(restored, /确认恢复/);
+  assert.match(restored, /取消预览/);
+  assert.match(restored, /保留当前收藏/);
+  assert.match(restored, /&lt;img&gt;/);
+  assert.doesNotMatch(restored, /<img|href="data:/);
+});
+
+test('网络状态、快照、复核和变更列表展示外部文字时只按文本处理', () => {
+  const {run} = page();
+  const evil = '<svg onload=x>';
+  const x = {id:123,title:evil,url:'javascript:0',reason:evil,answer:evil,stats:{facts:1},name:evil,
+    sha256:evil,created:'2026-12-21',action:'held',state:'ok'};
+  for (const fn of ['renderHealth','renderBackups','renderReview']) {
+    const html=run(fn+'(['+JSON.stringify(x)+'])');
+    assert.doesNotMatch(html, /<svg onload|href="javascript:/);
+    assert.match(html, /&lt;svg onload=x&gt;/);
+  }
+});
+
+test('即将截止按真实日期排序，不展示已修订、已过期或缺时间的条目', () => {
+  const { run } = page();
+  const events = [
+    {state:'公告时段内',end:'2027-01-07 05:59'},
+    {state:'未到开始日',end:'2026-12-23 04:59'},
+    {state:'已修订',end:'2026-12-17 11:00'},
+    {state:'已截止',end:'2026-12-17 05:59'},
+    {state:'公告时段内',end:''},
+  ];
+  const actual = run('closingSoon(' + JSON.stringify(events) + ').map(r=>r.index).join(",")');
+  assert.equal(actual, '1,0');
+});
+
+test('历史详情截断仍区分篇数、条目数并标注范围', () => {
+  const { run } = page();
+  const data = {items:[{kind:'document', title:'示例', action:'added'}],
+    summary:{added:312},total:312,documents:{added:42}};
+  const html = run('renderDifference(' + JSON.stringify(data) + ')');
+  assert.match(html, /42 篇资料、270 条事实/);
+  assert.match(html, /前 1 条，共 312 条/);
+});
+
+test('内置本机地址允许留空密钥，切换外部地址恢复预检', async () => {
+  const { run, element, calls } = settingsPage();
+  run("CURRENT_CONFIG.llm.key={set:false}; PROVIDER_MAP.ollama={id:'ollama',protocol:'openai',local_default:true,base_url:'http://127.0.0.1:11434/v1'}");
+  element('llm-preset').value='ollama';
+  run('applyPreset(false)');
+  element('llm-model').value='sample';
+  assert.equal(run('llmPayload().local_no_key'), true);
+  await run('pullModels()');
+  assert.equal(calls.at(-1).url,'/api/config/models');
+  assert.equal(calls.at(-1).body.local_no_key,true);
+  assert.ok(!('api_key' in calls.at(-1).body));
+  element('llm-base').value='https://custom.invalid/v1';
+  assert.ok(!run('llmPayload().local_no_key'));
+  const before=calls.length;
+  await run('pullModels()');
+  assert.equal(calls.length,before);
 });

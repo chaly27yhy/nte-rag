@@ -177,11 +177,13 @@ class LLMClient:
         timeout: float = 120,
         extra_headers: Optional[Dict[str, str]] = None,
         allow_default_url: bool = True,
+        local_preset: str = "",
     ) -> None:
         self.provider = (provider or "openai").lower()
         if self.provider not in PROVIDERS:
             self.provider = "openai"
         self.base_url = normalize_base_url(self.provider, base_url) if allow_default_url else base_url
+        self.local = local_default(local_preset, self.provider, self.base_url)
         self.api_key = api_key or ""
         self.model = model or ""
         self.temperature = float(temperature)
@@ -194,7 +196,7 @@ class LLMClient:
 
     def client(self) -> httpx.Client:
         if self._client is None:
-            self._client = httpx.Client(timeout=self.timeout, follow_redirects=True)
+            self._client = httpx.Client(timeout=self.timeout, follow_redirects=not self.local, trust_env=not self.local)
         return self._client
 
     def reset_client(self) -> None:
@@ -251,7 +253,8 @@ class LLMClient:
     def _headers(self) -> Dict[str, str]:
         headers = {"Content-Type": "application/json"}
         if self.provider == "openai":
-            headers["Authorization"] = f"Bearer {self.api_key}"
+            if self.api_key:
+                headers["Authorization"] = f"Bearer {self.api_key}"
         elif self.provider == "anthropic":
             headers["x-api-key"] = self.api_key
             headers["anthropic-version"] = ANTHROPIC_VERSION
@@ -327,7 +330,7 @@ class LLMClient:
     def _ensure_ready(self) -> None:
         if not self.base_url:
             raise LLMError("请填写自定义模型服务的完整地址")
-        if not self.api_key:
+        if not self.api_key and not self.local:
             raise LLMError("尚未配置模型 API Key，请到「设置」页填写并保存。")
         if not self.model:
             raise LLMError("尚未配置模型名称，请到「设置」页填写（例如 deepseek-chat）。")
@@ -573,7 +576,7 @@ class LLMClient:
         headers["Accept"] = "application/json"
         limit = min(self.timeout, 30) if timeout is None else max(1.0, float(timeout))
         try:
-            with httpx.Client(timeout=limit, follow_redirects=True) as client:
+            with httpx.Client(timeout=limit, follow_redirects=not self.local, trust_env=not self.local) as client:
                 response = client.get(url, headers=headers)
             _raise_for_status(response, f"{self.provider} 模型列表")
             payload = response.json()
@@ -719,6 +722,25 @@ def resolve_llm_endpoint(section: Dict[str, Any]) -> tuple[str, str]:
     return provider, normalize_base_url(provider, base_url)
 
 
+def local_default(preset: str, provider: str, base_url: str) -> bool:
+    """仅匹配程序内置的回环地址。改为内网、自定义或云端端点须按原规则提供凭据。"""
+    from . import providers
+    return (provider == "openai" and preset in ("ollama", "lmstudio", "vllm")
+            and base_url.startswith("http://127.0.0.1:")
+            and base_url == providers.default_base_url(preset))
+
+
+def configured(config: Any) -> bool:
+    if not str(config.get("llm", "model", "") or "").strip():
+        return False
+    if config.get_secret("key_enc", "llm"):
+        return True
+    if config.get("llm", "local_no_key") is not True:
+        return False
+    section = config.section("llm")
+    return local_default(section.get("preset"), *resolve_llm_endpoint(section))
+
+
 def build_llm(config: Any) -> LLMClient:
     """从 Config 构造对话客户端。
 
@@ -735,6 +757,7 @@ def build_llm(config: Any) -> LLMClient:
         provider=provider,
         base_url=base_url,
         allow_default_url=False,
+        local_preset=section.get("preset", "") if section.get("local_no_key") is True else "",
         api_key=config.get_secret("key_enc", "llm"),
         model=str(section.get("model") or "").strip(),
         temperature=section.get("temperature", 0.3),

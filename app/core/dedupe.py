@@ -179,6 +179,7 @@ def find_duplicate(
     title: str,
     answer: str,
     threshold: int = 3,
+    candidate: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """在既有条目里找同标题的重复/冲突。返回 `{"fact", "action", "keep", "reason"}`。
 
@@ -186,6 +187,8 @@ def find_duplicate(
     """
     conflict_hit: Optional[Dict[str, Any]] = None
     for row in kb.find_facts_by_title(title, limit=6):
+        if candidate and not provenance.comparable(row, candidate):
+            continue
         verdict = compare(row.get("answer") or "", answer)
         if verdict["action"] == "duplicate":
             return {"fact": row, **verdict}
@@ -199,6 +202,8 @@ def find_duplicate(
     # 而它已经被上面的 find_facts_by_title 循环处理过了，于是永远走不到这里。
     # 现在取一小组近邻，并要求标题确实不同才算「跨标题」命中。
     for row in kb.find_similar_facts(f"{title} {answer}", limit=20, threshold=threshold):
+        if candidate and not provenance.comparable(row, candidate):
+            continue
         if normalize_text(row.get("title") or "") == normalize_text(title):
             continue
         verdict = compare(row.get("answer") or "", answer)
@@ -244,12 +249,16 @@ def merge_into(
     candidate_answer: str,
     candidate_url: str = "",
     candidate_confidence: float = 0.0,
+    candidate: Optional[Dict[str, Any]] = None,
 ) -> str:
     """把候选并入既有条目：答案取并集、可信度取高者、追加「并入:域名」标记。
 
     返回最终写入的答案（便于调用方写日志/断言）。
     """
     if editions.protected(existing):
+        return existing.get("answer") or ""
+    candidate = candidate or {"title": existing.get("title"), "answer": candidate_answer}
+    if not provenance.comparable(existing, candidate):
         return existing.get("answer") or ""
     merged = merge_answers(existing.get("answer") or "", candidate_answer)
     confidence = max(float(existing.get("confidence") or 0.0), float(candidate_confidence or 0.0))
@@ -262,9 +271,9 @@ def merge_into(
     fields: Dict[str, Any] = {"answer": merged, "confidence": confidence}
     if tags != (existing.get("tags") or ""):
         fields["tags"] = tags
-    # 内容完全相同的二次确认（merged 与 confidence 都没变化）也必须落盘：
-    # 否则「并入:<域名>」标记丢失 → consistency 认不出第二个独立来源 → 跨源 multi 恒为 0，
-    # 而「两源说法完全一致」恰恰是跨源投票最该确认的判例。
+    # 域名只记录合并历史。新增文字不能反过来让原来源替它背书。
+    if independent and merged == existing.get("answer") and candidate_url:
+        provenance.corroboration(kb, existing, candidate_url, candidate)
     if (
         merged != (existing.get("answer") or "")
         or confidence > float(existing.get("confidence") or 0.0)

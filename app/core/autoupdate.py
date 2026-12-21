@@ -20,7 +20,7 @@ from typing import Any, Deque, Dict, List, Optional, Sequence
 from . import secrets
 from .fetch import build_fetcher
 from .ingest import update_topic
-from .llm import build_llm
+from .llm import build_llm, configured
 from .search import build_search, retryable_search_error
 from .store import KnowledgeBase
 
@@ -57,6 +57,9 @@ class UpdateManager:
         self._progress: Deque[Dict[str, str]] = deque(maxlen=MAX_PROGRESS_LINES)
         self._summary: Dict[str, Any] = {}
         self._last_finished = ""
+        self.official_probe = None
+        self.before_update = None
+        self.update_blocked = None
 
     # ------------------------------------------------------------------
     # 生命周期
@@ -113,6 +116,8 @@ class UpdateManager:
                 return {"started": False, "reason": "更新调度器正在停止"}
             if self._running:
                 return {"started": False, "reason": "已有更新任务在执行", "status": self.status()}
+            if self.update_blocked and self.update_blocked():
+                return {"started": False, "reason": "请先确认或取消待处理的资料预览"}
             selected = list(topics) if topics else None
             self._running = True
             self._cancel.clear()
@@ -223,11 +228,15 @@ class UpdateManager:
             totals["attempted"] += 1
 
         try:
-            log_id = self.kb.start_update_log(trigger, "")
-            model_ready = _llm_configured(self.config)
+            if self.update_blocked and self.update_blocked():
+                return
+            model_ready = bool(self.config.get("auto_update", "extract_with_model", True)) and _llm_configured(self.config)
             if model_ready and not topics and not retry_only:
                 self.kb.resume_topic_extractions(include_chat=self._include_chat_topics())
             topic_list = self._collect_topics(topics, max_topics, retry_only=retry_only)
+            if topic_list and self.before_update:
+                self.before_update()
+            log_id = self.kb.start_update_log(trigger, "")
             if not topic_list:
                 message = "当前没有可运行的主题，可检查「自动更新」页的主题与下一次检查时间"
                 self._log(message)
@@ -242,7 +251,7 @@ class UpdateManager:
             fetcher = build_fetcher(self.config)
             llm = build_llm(self.config) if model_ready else None
             if llm is None:
-                self._log("未配置模型，本轮仍更新正文和表格，暂停模型抽取。")
+                self._log("本轮没有启用模型，仍更新正文和表格。")
 
             for i, entry in enumerate(topic_list):
                 if self._cancel.is_set():
@@ -379,7 +388,7 @@ class UpdateManager:
         finally:
             finished = _now_iso()
             try:
-                if not retry_only:
+                if not retry_only and log_id is not None:
                     self.kb.set_meta("last_update_finished", finished)
             finally:
                 with self._lock:
@@ -399,11 +408,20 @@ class UpdateManager:
     # 定时
     # ------------------------------------------------------------------
 
+    def _probe_official(self, section: dict) -> None:
+        if self.official_probe and section.get("official_watch") and not self.busy:
+            try:
+                self.official_probe(float(section.get("interval_hours") or 24))
+            except Exception as exc:
+                self._log("官网增量检查未完成：" + secrets.scrub(str(exc))[:120])
+
     def _scheduler_loop(self) -> None:
         # 启动后先等 20 秒，避免和开窗、种子导入抢资源
         if self._stop.wait(20):
             return
         section = self.config.section("auto_update")
+        if section.get("on_startup", True):
+            self._probe_official(section)
         # enabled 是总开关：以前启动分支只判 on_startup，于是用户关掉自动更新后
         # 每次启动照样全网抓取写库，而界面文字显示「已关闭」。
         if section.get("enabled", True) and section.get("on_startup", True) and not self.busy:
@@ -415,6 +433,7 @@ class UpdateManager:
         while not self._stop.wait(300):
             try:
                 section = self.config.section("auto_update")
+                self._probe_official(section)
                 if not section.get("enabled", True) or self.busy:
                     continue
                 if self._should_run():
@@ -488,4 +507,4 @@ class UpdateManager:
 
 
 def _llm_configured(config: Any) -> bool:
-    return bool(config.get_secret("key_enc", "llm")) and bool(config.get("llm", "model", ""))
+    return configured(config)

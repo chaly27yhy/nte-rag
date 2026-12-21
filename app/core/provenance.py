@@ -73,17 +73,24 @@ def corroboration(kb, row: dict, url: str, candidate: dict | None = None) -> boo
             or publisher(old) == publisher(url) or curation.paused_reason(url)
             or curation.revoked_reason(url) or row.get("status", "active") != "active"):
         return False
+    from .consistency import no_vote_reason, typed_value
+    if (no_vote_reason(row) or curation.revoked_reason(old) or curation.source_paused(old, row.get("tags", ""))
+            or "manual" in (row.get("source_type"), row.get("extraction"))
+            or row.get("extraction") == "local_pack" and "本地已核对" not in row.get("tags", "")):
+        return False
     if candidate is not None:
-        from .consistency import typed_value
+        if no_vote_reason(dict(candidate, source_url=url)):
+            return False
         if row["title"].strip() != candidate["title"].strip() or not comparable(row, candidate, strict=True):
             return False
         a, b = row["answer"].strip(), candidate["answer"].strip()
-        if a != b and not (typed_value(a) and typed_value(a) == typed_value(b)):
+        if (len(a) > 40 or a != b) and not (typed_value(a) and typed_value(a) == typed_value(b)):
             return False
     with kb._lock, kb._conn as db:
-        hashes = db.execute("SELECT content_hash FROM documents WHERE url IN (?, ?) AND content_hash <> ''",
-                            (old, url)).fetchall()
-        if len(hashes) == 2 and hashes[0][0] == hashes[1][0]:
+        docs = db.execute("SELECT content_hash,status FROM documents WHERE url IN (?, ?)", (old, url)).fetchall()
+        if any(doc[1] != "active" for doc in docs):
+            return False
+        if len(docs) == 2 and docs[0][0] and docs[0][0] == docs[1][0]:
             return False
         db.execute("""INSERT OR IGNORE INTO fact_links(fact_id,source_url,publisher,reading)
                       VALUES (?,?,?,?)""", (row["id"], url, publisher(url), fingerprint(row)))
@@ -98,13 +105,15 @@ def links(kb, row: dict) -> list[str]:
             """SELECT l.source_url FROM fact_links l LEFT JOIN documents d ON d.url=l.source_url
                WHERE l.fact_id=? AND l.reading=? AND (d.status IS NULL OR d.status='active')
                ORDER BY l.source_url""", (row["id"], fingerprint(row))).fetchall()
-    return [r[0] for r in rows if not curation.source_paused(r[0], "") and not curation.revoked_reason(r[0])]
+    return [r[0] for r in rows if not curation.source_paused(r[0], "") and not curation.revoked_reason(r[0])
+            and publisher(r[0]) != publisher(row.get("source_url") or "")]
 
 
 def label(item: dict) -> str:
     if item.get("status") == "conflict":
         return "存在争议"
-    if item.get("status") in ("superseded", "revoked") or "已结束" in str(item.get("schedule_note") or ""):
+    if item.get("status") in ("superseded", "revoked") or re.search(
+            "已结束|截止日已过", item.get("schedule_note") or ""):
         return "历史资料"
     if item.get("source_type") == "manual":
         return "人工记录"

@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import chunk as chunkmod
-from . import curation
+from . import curation, editions
 from . import paths
 from . import versioning
 from .chunk import simhash64
@@ -492,6 +492,8 @@ class KnowledgeBase:
             row = self._conn.execute(
                 "SELECT id, content_hash, meta, status FROM documents WHERE url=?", (url,)
             ).fetchone()
+            if row is not None and self.get_meta("isolated:" + editions.document_decision(url, text_hash)):
+                return int(row["id"]), False
             if row is None:
                 cursor = self._conn.execute(
                     """INSERT INTO documents
@@ -512,6 +514,7 @@ class KnowledgeBase:
                                        and old_meta.get("content_kind") not in _SEED_SUMMARY_KINDS)
                 if (
                     (replacing_live_page or replacing_full_text)
+                    and old_meta.get("connector") != "local_pack"
                     and row["status"] == "active"
                     and self._conn.execute(
                         "SELECT 1 FROM chunks WHERE doc_id=? AND status='active' LIMIT 1", (doc_id,)
@@ -541,6 +544,8 @@ class KnowledgeBase:
                     ),
                 )
                 if content_changed:
+                    # 两端任一正文被替换，旧的交叉依据都必须重新建立。
+                    self._unlink_document(url)
                     # 这些条目来自上一版正文。新切片和旧条目退出检索须同时生效。
                     # API 模板字段由独立采集流程维护，手写条目也不随网页正文变更。
                     self._conn.execute(
@@ -622,8 +627,16 @@ class KnowledgeBase:
                 self._conn.execute("RELEASE read_page")
         return {"items": [dict(row) for row in rows], "total": total}
 
+    def _unlink_document(self, url: str) -> None:
+        self._conn.execute(
+            "DELETE FROM fact_links WHERE source_url=? OR fact_id IN (SELECT id FROM facts WHERE source_url=?)",
+            (url, url))
+
     def delete_document(self, doc_id: int) -> None:
         with self._lock:
+            doc = self.get_document(doc_id)
+            if doc:
+                self._unlink_document(doc["url"])
             if self.fts_enabled:
                 self._conn.execute(
                     "DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE doc_id=?)",
@@ -1437,6 +1450,9 @@ class KnowledgeBase:
             by_source = self._conn.execute(
                 "SELECT source_type, COUNT(1) AS n FROM usable_documents WHERE status='active' GROUP BY source_type"
             ).fetchall()
+            # WAL 未合并时主文件可能只有 4 KB。这里按 SQLite 的逻辑页数统计库大小。
+            pages = self._conn.execute("PRAGMA page_count").fetchone()[0]
+            page_bytes = self._conn.execute("PRAGMA page_size").fetchone()[0]
         return {
             "documents": documents,
             "chunks": chunks,
@@ -1446,6 +1462,6 @@ class KnowledgeBase:
             "by_source": {row["source_type"]: row["n"] for row in by_source},
             "fts_enabled": self.fts_enabled,
             "db_path": str(self.path),
-            "db_size_kb": round(self.path.stat().st_size / 1024, 1) if self.path.exists() else 0,
+            "db_size_kb": round(pages * page_bytes / 1024, 1),
             "last_update": dict(last_log) if last_log else None,
         }

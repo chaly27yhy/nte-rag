@@ -279,6 +279,8 @@ def open_window(url: str, config=None) -> bool:
         LOGGER.warning("pywebview 不可用，将改用浏览器：%s", error)
         return False
     try:
+        # WebView2 默认取消下载。开启后由系统保存窗口再次确认目标文件。
+        webview.settings["ALLOW_DOWNLOADS"] = True
         webview.create_window(
             f"{APP_TITLE} v{__version__}",
             url,
@@ -505,6 +507,12 @@ def run_selftest(port: int) -> int:
             js = httpx.get(f"{base}/app.js", timeout=5)
             css = httpx.get(f"{base}/style.css", timeout=5)
             icon = httpx.get(f"{base}/icon.png", timeout=5)
+            modules = ("common.js", "chat.js", "knowledge.js", "settings.js", "player.js", "maintenance.js", "desk.css")
+            assets = [authed.get(f"{base}/{part}", timeout=5) for part in modules]
+            view = authed.get(f"{base}/api/player", timeout=10)
+            checks.append(("player_catalog", view.status_code == 200 and "roles" in view.json()
+                           and "events" in view.json() and "arcs" in view.json()))
+            checks.append(("library_status", authed.get(f"{base}/api/library", timeout=10).status_code == 200))
             config = authed.get(f"{base}/api/config", timeout=10).json()
 
             cookie_client = httpx.Client(timeout=10)
@@ -528,7 +536,7 @@ def run_selftest(port: int) -> int:
             )
 
             checks.append(("health", bool(health.get("ok"))))
-            checks.append(("static_assets", all(r.status_code == 200 for r in (index, js, css, icon))
+            checks.append(("static_assets", all(r.status_code == 200 and r.content for r in (index, js, css, icon, *assets))
                            and icon.content.startswith(b"\x89PNG\r\n\x1a\n")))
             checks.append(("cookie_issued", TOKEN_COOKIE in index.cookies))
             if AUTH_DISABLED:

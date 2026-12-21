@@ -47,7 +47,10 @@
           "checked_at": "2026-12-21",
           "comment": "AI 对照官网整理了 PC 预下载部分。排期已过，保留供历史查询。"
         },
-        "edition": "cn-20261221.1"
+        "edition": "cn-20261221.1",
+        "alternate_urls": [
+          "https://yh.wanmei.com/news/gamebroad/20261215/265583.html"
+        ]
       },
       "chunks": [
         "国服 PC 端的 1.6 版本预下载时段为北京时间 2026-12-15 20:00 至 2026-12-17 05:59，包体约 65 GB。该数值指预下载资源量，不能据此估算更新完成后的净磁盘占用。"
@@ -71,7 +74,10 @@
           "checked_at": "2026-12-21",
           "comment": "AI 对照国服官网整理部分内容。首期按开服这一批棋盘标记，次年 1 月按跨年排期补全年份。维护安排受次日延迟公告修订，未做实机核验。"
         },
-        "edition": "cn-20261221.1"
+        "edition": "cn-20261221.1",
+        "alternate_urls": [
+          "https://yh.wanmei.com/news/gamebroad/20261216/265608.html"
+        ]
       },
       "chunks": [
         "国服 1.6 版本「绯愿的终幕曲」计划于 2026-12-17 版本更新后开启。公告原定维护时间为北京时间 06:00 至 11:00，结束时刻取决于进度。这是当时的计划，不能证明实际开服时间。",
@@ -100,7 +106,10 @@
           "checked_at": "2026-12-21",
           "comment": "AI 对照国服官网整理。原题未列版本号，按 12 月 16 日公告中相同日期和维护时段关联 1.6，需复核。"
         },
-        "edition": "cn-20261221.1"
+        "edition": "cn-20261221.1",
+        "alternate_urls": [
+          "https://yh.wanmei.com/news/gamebroad/20261217/265659.html"
+        ]
       },
       "chunks": [
         "国服 1.6 版本在 2026-12-17 发布延迟开服通知。原定维护时间为北京时间 06:00 至 11:00，现已宣布维护延长，11:00 不能当作实际开服时间。此次公告未给出实际开服时刻或延期总时长。延期补偿按维护每延迟 1 小时追加 100 环石计算，适用于当天 06:00 前已创建角色的玩家。仅凭该通知无法计算最终追加总额。"
@@ -139,6 +148,304 @@
         "status": "pending",
         "checked_at": "2026-12-21"
       }
+    }
+  ],
+  "events": [
+    {
+      "key": "263842-0",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20260902/263842.html",
+      "content_hash": "23aa5a05fa8c6196f2988c3ce33b97d9d2b80869",
+      "chunk": 0,
+      "kind": "卡池",
+      "title": "灵可与浔 · 9 月限定棋盘",
+      "version": "1.3",
+      "subjects": [
+        "灵可",
+        "浔",
+        "全频带漫游中！",
+        "独酌胧月流"
+      ],
+      "start": "2026-09-03",
+      "end": "2026-09-24 05:59",
+      "condition": "维护后",
+      "revises": ""
+    },
+    {
+      "key": "265225-2",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html",
+      "content_hash": "5c89563f3c4a48d52e8985f46d086c7c1ebddde7",
+      "chunk": 2,
+      "kind": "卡池",
+      "title": "Exe 与卡厄斯 · 限定棋盘",
+      "version": "1.5",
+      "subjects": [
+        "Exe",
+        "卡厄斯",
+        "离线的算式",
+        "无归路"
+      ],
+      "start": "2026-11-26",
+      "end": "2026-12-17 05:59",
+      "condition": "维护后",
+      "revises": ""
+    },
+    {
+      "key": "265225-3",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html",
+      "content_hash": "5c89563f3c4a48d52e8985f46d086c7c1ebddde7",
+      "chunk": 3,
+      "kind": "弧盘",
+      "title": "虚线彼方与众人追寻之物",
+      "version": "1.5",
+      "subjects": [
+        "虚线彼方",
+        "众人追寻之物"
+      ],
+      "start": "2026-11-26",
+      "end": "2026-12-17 05:59",
+      "condition": "维护后",
+      "revises": ""
+    },
+    {
+      "key": "265225-5",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html",
+      "content_hash": "5c89563f3c4a48d52e8985f46d086c7c1ebddde7",
+      "chunk": 5,
+      "kind": "活动",
+      "title": "铺满全城",
+      "version": "1.5",
+      "subjects": [
+        "铺满全城"
+      ],
+      "start": "2026-11-26",
+      "end": "2026-12-17 05:59",
+      "condition": "维护后",
+      "revises": ""
+    },
+    {
+      "key": "265225-6",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html",
+      "content_hash": "5c89563f3c4a48d52e8985f46d086c7c1ebddde7",
+      "chunk": 6,
+      "kind": "活动",
+      "title": "奇想翻翻乐",
+      "version": "1.5",
+      "subjects": [
+        "奇想翻翻乐"
+      ],
+      "start": "2026-12-04 05:00",
+      "end": "2026-12-17 05:59",
+      "condition": "",
+      "revises": ""
+    },
+    {
+      "key": "265225-7",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html",
+      "content_hash": "5c89563f3c4a48d52e8985f46d086c7c1ebddde7",
+      "chunk": 7,
+      "kind": "活动",
+      "title": "淘方斯记",
+      "version": "1.5",
+      "subjects": [
+        "淘方斯记"
+      ],
+      "start": "2026-11-30 05:00",
+      "end": "2026-12-07 04:59",
+      "condition": "",
+      "revises": ""
+    },
+    {
+      "key": "265464-0",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html",
+      "content_hash": "b4f571ce0253b3953afe1c32c8a699e1a1be8350",
+      "chunk": 0,
+      "kind": "前瞻",
+      "title": "绯愿的终幕曲 · 前瞻",
+      "version": "1.6",
+      "subjects": [
+        "1.6",
+        "绯愿的终幕曲"
+      ],
+      "start": "",
+      "end": "",
+      "condition": "",
+      "revises": ""
+    },
+    {
+      "key": "265582-0",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261215/265582.html",
+      "content_hash": "e3896683a9f8abc933981106e31c59ea0d820ffd",
+      "chunk": 0,
+      "kind": "预下载",
+      "title": "PC 预下载 · 约 65 GB",
+      "version": "1.6",
+      "subjects": [
+        "预下载",
+        "PC"
+      ],
+      "start": "2026-12-15 20:00",
+      "end": "2026-12-17 05:59",
+      "condition": "",
+      "revises": ""
+    },
+    {
+      "key": "265609-0",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html",
+      "content_hash": "4c7efccf846e6e01286f1280d35090f49fd1f2a6",
+      "chunk": 0,
+      "kind": "维护",
+      "title": "1.6 维护原计划",
+      "version": "1.6",
+      "subjects": [
+        "维护",
+        "开服",
+        "绯愿的终幕曲"
+      ],
+      "start": "2026-12-17 06:00",
+      "end": "2026-12-17 11:00",
+      "condition": "原计划",
+      "revises": ""
+    },
+    {
+      "key": "265609-1",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html",
+      "content_hash": "4c7efccf846e6e01286f1280d35090f49fd1f2a6",
+      "chunk": 1,
+      "kind": "补偿",
+      "title": "维护与问题修复补偿",
+      "feature": {
+        "order": 3,
+        "label": "维护补偿",
+        "hint": "基础补偿与追加条件",
+        "question": "这次维护能领多少环石？",
+        "lead": "600",
+        "unit": "环石",
+        "note": "维护和问题修复各 300 环石。12 月 17 日 06:00 前已创建角色才符合条件，维护完成后通过邮件发放。",
+        "points": [["300 环石", "维护补偿"], ["300 环石", "问题修复"], ["另计", "延期补偿"]],
+        "related_key": "265658-0"
+      },
+      "version": "1.6",
+      "subjects": [
+        "维护补偿",
+        "问题修复",
+        "环石"
+      ],
+      "start": "",
+      "end": "",
+      "condition": "",
+      "revises": ""
+    },
+    {
+      "key": "265609-2",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html",
+      "content_hash": "4c7efccf846e6e01286f1280d35090f49fd1f2a6",
+      "chunk": 2,
+      "kind": "卡池",
+      "title": "妮夏与伊洛伊 · 首期限定棋盘",
+      "feature": {
+        "order": 1,
+        "label": "妮夏卡池",
+        "hint": "首期角色与截止时间",
+        "question": "妮夏的卡池什么时候结束？",
+        "note": "妮夏的「流形理论」与伊洛伊的返场棋盘「生命线」同时结束，时间均为北京时间。"
+      },
+      "version": "1.6",
+      "subjects": [
+        "妮夏",
+        "伊洛伊",
+        "流形理论",
+        "生命线",
+        "薄荷",
+        "埃德嘉",
+        "阿德勒"
+      ],
+      "start": "2026-12-17",
+      "end": "2027-01-07 05:59",
+      "condition": "版本更新后",
+      "revises": ""
+    },
+    {
+      "key": "265609-3",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html",
+      "content_hash": "4c7efccf846e6e01286f1280d35090f49fd1f2a6",
+      "chunk": 3,
+      "kind": "弧盘",
+      "title": "e8=Q# 与错误的门 · 首期研募",
+      "version": "1.6",
+      "subjects": [
+        "e8=Q#",
+        "错误的门",
+        "终局特刊",
+        "启门特刊"
+      ],
+      "start": "2026-12-17",
+      "end": "2027-01-07 05:59",
+      "condition": "版本更新后",
+      "revises": ""
+    },
+    {
+      "key": "265609-4",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html",
+      "content_hash": "4c7efccf846e6e01286f1280d35090f49fd1f2a6",
+      "chunk": 4,
+      "kind": "活动",
+      "title": "活力焕能",
+      "version": "1.6",
+      "subjects": [
+        "活力焕能",
+        "都市闲趣"
+      ],
+      "start": "2026-12-21 05:00",
+      "end": "2027-01-04 04:59",
+      "condition": "",
+      "revises": ""
+    },
+    {
+      "key": "265609-5",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html",
+      "content_hash": "4c7efccf846e6e01286f1280d35090f49fd1f2a6",
+      "chunk": 5,
+      "kind": "活动",
+      "title": "环期赏令",
+      "version": "1.6",
+      "subjects": [
+        "环期赏令",
+        "憩息时间"
+      ],
+      "start": "2026-12-17",
+      "end": "2027-01-27 23:59",
+      "condition": "版本更新后",
+      "revises": ""
+    },
+    {
+      "key": "265658-0",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261217/265658.html",
+      "content_hash": "92a337e91a65fada1b6a90c394990161850acb1a",
+      "chunk": 0,
+      "kind": "延期",
+      "title": "维护延长 · 实际开服时间待确认",
+      "feature": {
+        "order": 2,
+        "label": "实际开服",
+        "hint": "原计划与延迟公告",
+        "question": "1.6 版本实际几点开服？",
+        "lead": "实际时间",
+        "unit": "待确认",
+        "note": "12 月 17 日官网宣布维护延长。11:00 是原定结束时间，延迟公告没有给出实际开服时刻。",
+        "points": [["06:00", "计划开始"], ["11:00", "原定结束"], ["待公布", "实际开服"]],
+        "related_key": "265609-0"
+      },
+      "version": "1.6",
+      "subjects": [
+        "维护",
+        "开服",
+        "维护补偿",
+        "环石"
+      ],
+      "start": "",
+      "end": "",
+      "condition": "",
+      "revises": "265609-0"
     }
   ]
 }

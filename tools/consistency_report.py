@@ -85,7 +85,7 @@ def main() -> int:
         if not db_file.exists():
             db_file = base / "knowledge.db"
         kb = KnowledgeBase(db_file=db_file)
-        facts = kb.list_facts(limit=100000)
+        facts = consistency.live_rows(kb)
         source_label = f"本地库 {db_file}"
     else:
         if not seed_file.exists():

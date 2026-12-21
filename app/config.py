@@ -37,6 +37,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # ---- 对话模型 ----
     "llm": {
         "preset": "deepseek",          # 服务商预设 id，见 app/core/providers.py
+        "local_no_key": False,        # 只对明确保存的内置本机预设生效
         "provider": "openai",          # openai | anthropic | gemini（由预设决定协议）
         "base_url": "",                # 留空则用预设的官方地址（不会再回落到 OpenAI）
         "model": "",
@@ -93,6 +94,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     # ---- 自动联网更新 ----
     "auto_update": {
+        "official_watch": False,      # 独立的官网增量检查，仅生成待确认预览
+        "extract_with_model": True,  # 主题更新沿用旧设置，官网增量默认不调用模型
         "enabled": False,            # 新安装先体验内置资料，玩家可在自动更新页开启
         "on_startup": True,
         "interval_hours": 24,
