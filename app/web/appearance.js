@@ -3,7 +3,6 @@
 /* 用户图片与资料库分开。新文件只通过本地固定槽位读取，配置只记选项名。 */
 const artwork = { avatar: '', cover: '' };
 const artLabels = { avatar: '应用头像', cover: '自选封面' };
-const landscapeKeys = ['harbour', 'train', 'station'];
 const portraitNames = {
   nitsa: '妮夏', yiluoyi: '伊洛伊', blackbird: '黑羽', nanally: '娜娜莉',
   akane: '明音凛', mintcat: '薄荷猫', jiuyuan: '九原', sakiri: '早雾'
@@ -27,9 +26,7 @@ function automaticScene(root, subject) {
     const fallback = light ? ['nanally', 'yiluoyi', 'akane'] : ['blackbird', 'jiuyuan', 'nitsa'];
     return [...preferred, ...fallback].find(key => autoPortraits.includes(key)) || autoPortraits[0];
   }
-  if (root.dataset.palette === 'classic') return 'vector';
-  if (subject === '延期') return 'station';
-  return subject === '补偿' || light ? 'train' : 'harbour';
+  return 'vector';
 }
 
 function refreshScene(subject = currentSubject, subjects = currentCast) {
@@ -59,7 +56,6 @@ function setPortraits(available) {
   const hasArt = autoPortraits.length > 0;
   document.querySelectorAll('[data-scene-opt]').forEach(button => {
     const key = button.dataset.sceneOpt;
-    if (landscapeKeys.includes(key)) button.hidden = hasArt;
     if (!Object.hasOwn(portraitNames, key)) return;
     button.hidden = !portraits.includes(key);
     const img = $('portrait-' + key);
@@ -85,7 +81,7 @@ function setPortraits(available) {
   $('auto-landscape').toggleAttribute('hidden', hasArt);
   const tip = hasArt
     ? '自动切换会先匹配卡池角色，再按主题和问答选图。选择一张即可固定。'
-    : '自动切换会按明暗主题和公告内容选图，经典蓝默认使用星环线稿。';
+    : '当前未加载角色封面，默认使用星环线稿；导入自选封面后可直接切换。';
   const manual = portraits.includes('mintcat') ? '薄荷猫只在手动选择时显示。' : '';
   $('scene-tip').textContent = tip + manual + '已启用的本机壁纸优先于淡背景。';
   $('cover-hint').textContent = tip + manual;
@@ -107,7 +103,7 @@ function paintAppearance(ui) {
     $('app-avatar').src = icon;
     $('favicon').href = icon;
   }
-  const choices = autoPortraits.length ? portraits : [...landscapeKeys, ...portraits];
+  const choices = portraits;
   sceneMode = choices.includes(ui.scene) || (ui.scene === 'custom' && artwork.cover) ? ui.scene : 'auto';
   root.style.setProperty('--custom-scene', artwork.cover ? 'url("' + artwork.cover + '")' : 'none');
   $('scene-background').checked = ui.scene_background !== false;
@@ -127,7 +123,7 @@ function setArtwork(slot, present) {
   $(slot + '-delete').hidden = !present;
   $(slot + '-pick').textContent = present ? '更换' : '选择图片';
   $(slot + '-status').textContent = present ? '已导入本机' :
-    (slot === 'avatar' ? '使用书本图标' : '未导入封面');
+    (slot === 'avatar' ? '使用薄荷猫图标' : '未导入封面');
   if (slot === 'cover') {
     $('cover-fallback').toggleAttribute('hidden', present);
     img.hidden = !present;

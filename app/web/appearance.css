@@ -177,6 +177,7 @@ html[data-palette="dusk"][data-theme="light"][data-scene="mintcat"] { --glow-a:#
 #appearance-jump { color:var(--accent); min-height:28px; padding:4px 10px; }
 #appearance { scroll-margin-top:10px; }
 .artwork-head, .art-links, .art-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; }
+#panel-update label:has(#source-limit) { display:inline-flex; flex-direction:row; align-items:center; gap:6px; white-space:nowrap; }
 .artwork-head { margin:18px 0 10px; }
 .art-links { margin:10px 0 18px; }
 .art-links a { color:var(--accent); }
@@ -200,9 +201,7 @@ html[data-palette="dusk"][data-theme="light"][data-scene="mintcat"] { --glow-a:#
 #auto-portraits #strip-jiuyuan { background-position:65% 44%; }
 
 /* 角色封面和标志各自独立。遮罩让日期与正文留在卡片底色上。 */
-:root { --scene:url("/harbour.png"); --focal-point:32%; }
-:root[data-scene="train"] { --scene:url("/train.png"); --focal-point:66%; }
-:root[data-scene="station"] { --scene:url("/station.png"); --focal-point:70%; }
+:root { --scene:none; --focal-point:53%; }
 :root[data-scene="custom"] { --scene:var(--custom-scene); --focal-point:56%; }
 :root[data-scene="vector"] { --scene:none; }
 :root.portrait { --scene:var(--portrait-scene); --focal-point:53%; }
@@ -220,7 +219,6 @@ html[data-palette="dusk"][data-theme="light"][data-scene="mintcat"] { --glow-a:#
 :root:not([data-scene="vector"]) .welcome::before { top:0; right:0; bottom:-18px; width:60%; }
 [data-theme="light"] :is(.feature-body,.welcome)::before { opacity:.91; }
 :root.portrait .feature .feature-body::before { background-position-y:0; }
-[data-theme="light"][data-scene="station"] :is(.feature-body,.welcome)::before { opacity:.82; }
 .scene-background body:not(.has-wallpaper) .bg::after {
   content:""; position:absolute; inset:0; pointer-events:none;
   background:var(--scene) var(--focal-point) 28% / cover no-repeat;

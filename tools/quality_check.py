@@ -4097,18 +4097,21 @@ def test_fixes_round3() -> None:
                   if item.is_file() and item.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico")}
     import hashlib
     permitted_art = {
-        "icon.png": "fc5e8bb786ac6a2b729af8b3c54fa776a0357cb6e8696ac294fc36d0e5db6e94",
-        "harbour.png": "afd880fafbfd1d039fbfcf28c12d459d5f36483dcdf9433d53281bef31cad7a4",
-        "train.png": "f0aa7822bccf5c5f663e73436948f9c92af063808c4bac905e0739bf41fbe784",
-        "station.png": "f17b7bca9a49430c6179cfc36dd5aa9271bd8438163b291f0c0fcc553597fba1",
+        "icon.png": "033349f28523903a4498ce8d3943d130df70419a4cc8da7b516911a126ad4ce6",
+        "nitsa.png": "0cdd718b3fdecea44c61385992521b1a485e6fea6055db87f026587acd0335f8",
+        "yiluoyi.png": "619dd1a63626248b7f76f8820c7f5bb66ce95a0e3ec30b7379387b3b4c61e436",
+        "blackbird.png": "7025f132d31e1a4aa7d57cc375d16fd9f3a11834a587b7cb68901248a9a39193",
+        "nanally.png": "f4bf6b4bb7cb9e37e82afe1b52cf55a3712953bee94da642eafffc1935c995e4",
+        "akane.png": "fd310e5cca46a3ef9737fc7071839d373babd7aa38a5911440aa009eac0157e0",
+        "mintcat.png": "0ebfe0120b08ff4532ccdcc79214901aea6e6681c89d76b037af035996d4b97a",
     }
-    check("分发图片仅含书本图标和三张城市风景，不含用户导入的头像、封面或壁纸",
+    check("分发图片仅含内置薄荷猫图标与 6 张同人封面，不含风景图或用户导入图片",
           web_images == set(permitted_art), str(sorted(web_images)))
     check("内置图片与已核对的本地素材匹配",
           all((web_dir / name).is_file() and hashlib.sha256((web_dir / name).read_bytes()).hexdigest() == digest
               for name, digest in permitted_art.items()))
-    check("素材声明区分了自备图片、生成插图与官方发布",
-          "harbour.png" in notices and "ImageGen" in notices and "本机图片" in notices)
+    check("素材声明区分了内置 AI 同人图（非 MIT）、自备图片与官方发布",
+          "nitsa.png" in notices and "mintcat.png" in notices and "MIT" in notices and "本机图片" in notices)
 
     # ---- 静态钉子 ----
     check("流式调用也会对 LLMError 重试（原来只捕 httpx.HTTPError，retries 形同虚设）",

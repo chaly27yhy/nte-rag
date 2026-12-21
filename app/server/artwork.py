@@ -9,8 +9,10 @@ from fastapi import HTTPException, Request, Response
 from ..core import paths
 
 SLOTS = ("avatar", "cover")
-# 只识别下列本机文件。不扫描其他文件，不接受来自页面的路径或外链。
-PORTRAITS = ("nitsa", "yiluoyi", "blackbird", "nanally", "akane", "mintcat", "jiuyuan", "sakiri")
+# 随包内置且只读的封面（不适用 MIT，仅限非盈利展示）。
+BUILTIN_PORTRAITS = ("nitsa", "yiluoyi", "blackbird", "nanally", "akane", "mintcat")
+# 只识别下列本机文件或内置封面。不扫描其他文件，不接受来自页面的路径或外链。
+PORTRAITS = (*BUILTIN_PORTRAITS, "jiuyuan", "sakiri")
 MAX_BYTES = 4 * 1024 * 1024
 MAX_EDGE = 2048
 NO_CACHE = {"Cache-Control": "private, no-store"}
@@ -61,9 +63,17 @@ def _save(target: Path, data: bytes) -> None:
         Path(tmp.name).unlink(missing_ok=True)
 
 
+def _builtin_file(slot: str) -> Path | None:
+    if slot not in BUILTIN_PORTRAITS:
+        return None
+    candidate = paths.web_root() / f"{slot}.png"
+    return candidate if candidate.is_file() else None
+
+
 def _present(slot: str) -> bool:
     try:
-        return _target(slot, reading=True).is_file()
+        target = _target(slot, reading=True)
+        return target.is_file() or bool(_builtin_file(slot))
     except (OSError, HTTPException):
         return False
 
@@ -81,8 +91,12 @@ def register_artwork(app, check):
     @app.get("/api/ui/artwork/{slot}")
     def get_artwork(slot: str, request: Request):
         check(request)
+        local = _target(slot, reading=True)
+        source = local if local.is_file() else _builtin_file(slot)
+        if source is None:
+            raise HTTPException(404, "未找到本机图片")
         try:
-            with _target(slot, reading=True).open("rb") as handle:
+            with source.open("rb") as handle:
                 data = handle.read(MAX_BYTES + 1)
         except OSError as error:
             raise HTTPException(404, "未找到本机图片") from error

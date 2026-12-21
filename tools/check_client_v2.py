@@ -166,7 +166,7 @@ def check(b: Browser, port: int, out: Path, temp: Path):
     wait_for("document.documentElement.dataset.palette === 'classic' && !CURRENT_CONFIG.ui.vivid")
     for slot in ("avatar", "cover"):
         js("""(async slot => {
-          const png = await (await fetch(slot === 'avatar' ? '/icon.png' : '/harbour.png')).blob();
+          const png = await (await fetch(slot === 'avatar' ? '/icon.png' : '/nitsa.png')).blob();
           const files = new DataTransfer();
           files.items.add(new File([png], 'test.png', {type:'image/png'}));
           const input = $(slot+'-file');
@@ -191,7 +191,7 @@ def check(b: Browser, port: int, out: Path, temp: Path):
     wait_for("!document.documentElement.classList.contains('scene-background')")
     click('#scene-background')
     wait_for("document.documentElement.classList.contains('scene-background')")
-    for scene in ("train", "station", "harbour", "custom"):
+    for scene in ("nitsa", "yiluoyi", "mintcat", "custom"):
         click(f'[data-scene-opt="{scene}"]')
         wait_for(f"document.documentElement.dataset.scene === '{scene}'")
         click("#tab-chat")
@@ -203,7 +203,7 @@ def check(b: Browser, port: int, out: Path, temp: Path):
               const art = getComputedStyle(box,'::before').backgroundImage;
               const logo = $('app-avatar');
               const panel = $('panel-chat');
-              return art.includes('""" + ('/artwork/cover' if scene == 'custom' else '/' + scene + '.png') + """')
+              return art.includes('""" + ('/artwork/cover' if scene == 'custom' else '/artwork/' + scene) + """')
                 && !art.includes('avatar') && logo.naturalWidth && logo.src === $('favicon').href
                 && panel.scrollWidth <= panel.clientWidth && box.getBoundingClientRect().right <= innerWidth;
             })()"""), ("封面、头像或排版异常", scene, width, height)
@@ -228,7 +228,7 @@ def check(b: Browser, port: int, out: Path, temp: Path):
     web = Path(__file__).resolve().parents[1] / "app" / "web"
     roles = ("nitsa", "yiluoyi", "blackbird", "nanally", "akane", "jiuyuan", "sakiri", "mintcat")
     for i, key in enumerate(roles):
-        source = "icon" if key == "mintcat" else ("harbour", "train", "station")[i % 3]
+        source = "icon" if key == "mintcat" else ("nitsa", "yiluoyi", "blackbird")[i % 3]
         shutil.copyfile(web / (source + ".png"), folder / (key + ".png"))
     b.open(f"http://127.0.0.1:{port}/", settle=1.1)
     wait_for(f"!!PLAYER && !!CURRENT_CONFIG && portraits.length === {len(roles)}")
@@ -257,7 +257,7 @@ def check(b: Browser, port: int, out: Path, temp: Path):
         click("#tab-settings")
         click("#appearance-jump")
         wait_for(f"!!$('portrait-{key}').naturalWidth")
-        assert js("document.querySelector('[data-scene-opt=harbour]').hidden && !$('auto-portraits').hidden")
+        assert js("!document.querySelector('[data-scene-opt=harbour]') && !$('auto-portraits').hidden")
         click(f'[data-scene-opt="{key}"]')
         wait_for(f"CURRENT_CONFIG.ui.scene === '{key}'")
         click("#tab-chat")

@@ -13,6 +13,9 @@ PNG = (ROOT / "app" / "web" / "icon.png").read_bytes()
 ART = "/api/ui/artwork"
 
 
+BUILTIN = ["nitsa", "yiluoyi", "blackbird", "nanally", "akane", "mintcat"]
+
+
 class ArtworkCases(TemporaryLibrary):
     def setUp(self):
         super().setUp()
@@ -42,24 +45,27 @@ class ArtworkCases(TemporaryLibrary):
         self.assertEqual(self.client.get("/avatar.png").status_code, 404)
         self.assertEqual(self.client.get("/cover.png").status_code, 404)
         self.assertEqual(self.client.get("/icon.png").content, PNG)
-        for scene in ("harbour", "train", "station"):
+        for removed in ("harbour", "train", "station"):
+            self.assertEqual(self.client.get(f"/{removed}.png").status_code, 404)
+        for scene in BUILTIN:
             response = self.client.get(f"/{scene}.png")
+            self.assertEqual(response.status_code, 200)
             self.assertEqual(response.headers["content-type"], "image/png")
             self.assertEqual(response.content, (ROOT / "app" / "web" / f"{scene}.png").read_bytes())
 
     def test_import_clear_and_toggles_are_independent(self):
         self.client.headers.update(self.auth)
-        self.assertEqual(self.client.get(ART).json(), {"avatar": False, "cover": False, "portraits": []})
+        self.assertEqual(self.client.get(ART).json(), {"avatar": False, "cover": False, "portraits": BUILTIN})
         self.assertEqual(self.client.get(ART + "/avatar").status_code, 404)
         for name in ("avatar", "cover"):
             self.assertTrue(self.upload(name).json()["ok"])
-        ui = {"vivid": False, "avatar_enabled": False, "theme": "light", "scene": "train", "scene_background": True}
+        ui = {"vivid": False, "avatar_enabled": False, "theme": "light", "scene": "nitsa", "scene_background": True}
         result = self.client.post("/api/config", json={"ui": ui}).json()["config"]["ui"]
         self.assertEqual({key: result[key] for key in ui}, ui)
-        self.assertEqual(self.client.get(ART).json(), {"avatar": True, "cover": True, "portraits": []})
+        self.assertEqual(self.client.get(ART).json(), {"avatar": True, "cover": True, "portraits": BUILTIN})
         for _ in range(2):
             self.assertTrue(self.client.delete(ART + "/cover").json()["ok"])
-        self.assertEqual(self.client.get(ART).json(), {"avatar": True, "cover": False, "portraits": []})
+        self.assertEqual(self.client.get(ART).json(), {"avatar": True, "cover": False, "portraits": BUILTIN})
         self.assertFalse((self.folder / "artwork" / "cover.png").exists())
         archive = self.client.get("/api/kb/export")
         self.assertEqual(archive.status_code, 200)
@@ -74,7 +80,7 @@ class ArtworkCases(TemporaryLibrary):
             (folder / f"{key}.png").write_bytes(PNG)
             self.assertEqual(self.client.get(f"{ART}/{key}").status_code, 403)
         self.client.headers.update(self.auth)
-        self.assertEqual(self.client.get(ART).json(), {"avatar": False, "cover": False, "portraits": keys})
+        self.assertEqual(self.client.get(ART).json(), {"avatar": False, "cover": False, "portraits": BUILTIN})
         for key in keys:
             self.assertEqual(self.client.get(f"{ART}/{key}").content, PNG)
             self.assertEqual(self.upload(key).status_code, 404)
@@ -89,9 +95,9 @@ class ArtworkCases(TemporaryLibrary):
             (folder / f"{name}.png").write_bytes(PNG)
         self.assertEqual(self.client.get(ART + "/jiuyuan").status_code, 403)
         self.client.headers.update(self.auth)
-        self.assertEqual(self.client.get(ART).json()["portraits"], ["jiuyuan", "sakiri"])
+        self.assertEqual(self.client.get(ART).json()["portraits"], [*BUILTIN, "jiuyuan", "sakiri"])
         self.assertEqual(self.client.get(ART + "/jiuyuan").content, PNG)
-        self.assertEqual(self.client.get(ART + "/nanally").status_code, 404)
+        self.assertEqual(self.client.get(ART + "/nanally").content, (ROOT / "app" / "web" / "nanally.png").read_bytes())
         self.assertEqual(self.client.get(ART + "/other").status_code, 404)
         self.assertEqual(self.client.get("/jiuyuan.png").status_code, 404)
         self.assertEqual(self.upload("jiuyuan").status_code, 404)

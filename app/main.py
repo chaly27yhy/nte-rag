@@ -508,7 +508,8 @@ def run_selftest(port: int) -> int:
             css = httpx.get(f"{base}/style.css", timeout=5)
             icon = httpx.get(f"{base}/icon.png", timeout=5)
             modules = ("common.js", "chat.js", "knowledge.js", "settings.js", "player.js", "maintenance.js",
-                       "appearance.js", "desk.css", "appearance.css", "harbour.png", "station.png", "train.png")
+                       "appearance.js", "desk.css", "appearance.css",
+                       "nitsa.png", "yiluoyi.png", "blackbird.png", "nanally.png", "akane.png", "mintcat.png")
             assets = [authed.get(f"{base}/{part}", timeout=5) for part in modules]
             view = authed.get(f"{base}/api/player", timeout=10)
             checks.append(("player_catalog", view.status_code == 200 and "roles" in view.json()

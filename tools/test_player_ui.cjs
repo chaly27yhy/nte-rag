@@ -627,7 +627,7 @@ test('应用头像和封面独立保存，清除头像会恢复默认标签页�
   const avatar = element('app-avatar').src;
   assert.match(avatar, /^\/api\/ui\/artwork\/avatar\?v=\d+$/);
   assert.equal(element('favicon').href, avatar);
-  assert.equal(root.dataset.scene, 'harbour');
+  assert.equal(root.dataset.scene, 'vector');
   run("paintAppearance({vivid:false,avatar_enabled:false,scene:'custom'})");
   assert.equal(root.dataset.palette, 'classic');
   assert.equal(root.dataset.scene, 'custom');
@@ -648,20 +648,20 @@ test('自动选图跟随内容和明暗主题，手选图片不被切换公告�
   const { run, element } = page();
   const root = element('html');
   run("paintAppearance({}); refreshScene('卡池')");
-  assert.equal(root.dataset.scene, 'harbour');
+  assert.equal(root.dataset.scene, 'vector');
   root.dataset.theme = 'light';
   run('refreshScene()');
-  assert.equal(root.dataset.scene, 'train');
+  assert.equal(root.dataset.scene, 'vector');
   run("refreshScene('延期')");
-  assert.equal(root.dataset.scene, 'station');
+  assert.equal(root.dataset.scene, 'vector');
   run("paintAppearance({scene:'harbour',scene_background:true}); refreshScene('补偿')");
-  assert.equal(root.dataset.scene, 'harbour');
+  assert.equal(root.dataset.scene, 'vector');
   assert.equal(root.classList.contains('scene-background'), true);
   run("paintAppearance({scene:'custom'})");
-  assert.equal(root.dataset.scene, 'train');
+  assert.equal(root.dataset.scene, 'vector');
   assert.equal(root.classList.contains('scene-background'), true);
   run("paintAppearance({scene:'https://invalid.test/no.png',scene_background:false})");
-  assert.equal(root.dataset.scene, 'train');
+  assert.equal(root.dataset.scene, 'vector');
   assert.equal(root.classList.contains('scene-background'), false);
 });
 
@@ -673,7 +673,7 @@ test('无效图片回退默认外观，仍能清除损坏的副本', () => {
   assert.equal(element('avatar-delete').hidden, false);
   assert.equal(element('html').dataset.scene, 'custom');
   element('cover-preview').onerror();
-  assert.equal(element('html').dataset.scene, 'harbour');
+  assert.equal(element('html').dataset.scene, 'vector');
   assert.equal(element('cover-delete').hidden, false);
   assert.match(element('cover-status').textContent,/读取失败/);
 });
@@ -711,7 +711,7 @@ test('丢图、单图和旧设置均可回退，拒用未列出的本地或网�
   run("refreshScene('补偿'); paintAppearance({scene:'harbour'})");
   assert.equal(root.dataset.scene, 'nanally');
   run("setPortraits([]); paintAppearance({scene:'sakiri'})");
-  assert.equal(root.dataset.scene, 'train');
+  assert.equal(root.dataset.scene, 'vector');
   assert.equal(element('portrait-credit').hidden, true);
   assert.equal(element('auto-portraits').hidden, true);
   run("paintAppearance({scene:'auto',vivid:false})");
@@ -760,14 +760,14 @@ test('只有薄荷猫时仍能自动切换常规图，损坏时回退到有效�
   const {element,run} = page();
   const root = element('html');
   run("setPortraits(['mintcat']); refreshScene('延期',[])");
-  assert.equal(root.dataset.scene, 'station');
+  assert.equal(root.dataset.scene, 'vector');
   assert.equal(element('auto-portraits').hidden, true);
   run("paintAppearance({scene:'train'})");
-  assert.equal(root.dataset.scene, 'train');
+  assert.equal(root.dataset.scene, 'vector');
   run("paintAppearance({scene:'mintcat'})");
   assert.equal(root.dataset.scene, 'mintcat');
   run("setPortraits([]); paintAppearance({scene:'mintcat'})");
-  assert.equal(root.dataset.scene, 'station');
+  assert.equal(root.dataset.scene, 'vector');
 });
 
 test('只有两位主角同期结束有明确依据时才并列卡池标题', () => {
@@ -1018,7 +1018,7 @@ test('封面弹窗底部快捷开关与外观设置保持同步', async () => {
   const { run, element } = page({
     async saveConfig(patch) { savedUi = patch; return true; }
   });
-  run("saveConfig = services.saveConfig; bindAppearance(); paintAppearance({scene:'harbour',scene_background:false});");
+  run("saveConfig = services.saveConfig; bindAppearance(); paintAppearance({scene:'nitsa',scene_background:false});");
   assert.equal(element('scene-background').checked, false);
   assert.equal(element('picker-scene-bg').checked, false);
   element('picker-scene-bg').checked = true;

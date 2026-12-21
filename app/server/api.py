@@ -370,8 +370,8 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
 
     @app.get("/{scene}.png")
     def scenery(scene: str) -> Response:
-        if scene not in ("harbour", "station", "train"):
-            raise HTTPException(status_code=404, detail="没有这张内置风景图")
+        if scene not in ("nitsa", "yiluoyi", "blackbird", "nanally", "akane", "mintcat"):
+            raise HTTPException(status_code=404, detail="没有这张内置封面图")
         return _static(scene + ".png", "image/png")
 
     @app.get("/style.css")
