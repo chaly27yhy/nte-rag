@@ -8,7 +8,7 @@ const portraitNames = {
   akane: '明音凛', mintcat: '薄荷猫', jiuyuan: '九原', sakiri: '早雾'
 };
 let portraits = [];
-// 读书的薄荷猫仅在手选时使用。保留旧版只读槽位，用户已有的图片仍能显示。
+// 全部内置与兼容的只读封面都可参与自动切换；旧版槽位继续保留。
 let autoPortraits = [];
 let sceneMode = 'auto';
 let currentSubject = '';
@@ -19,11 +19,17 @@ function automaticScene(root, subject) {
   if (autoPortraits.length) {
     // 卡池只匹配首两位主角，避免四星陪跑或旧批次角色盖过本期主角。
     const matching = subject === '卡池'
-      ? autoPortraits.filter(key => currentCast.includes(portraitNames[key])) : [];
-    const day = ['yiluoyi', 'nanally', 'akane', 'sakiri'], night = ['nitsa', 'blackbird', 'jiuyuan'];
+      ? autoPortraits.filter(key => key === 'mintcat'
+        ? currentCast.some(n => n === '薄荷' || n === '薄荷猫')
+        : currentCast.includes(portraitNames[key])) : [];
+    const day = ['yiluoyi', 'nanally', 'akane', 'mintcat', 'sakiri'], night = ['nitsa', 'blackbird', 'jiuyuan'];
     if (matching.length) return (light ? day : night).find(key => matching.includes(key)) || matching[0];
-    const preferred = subject === '补偿' ? ['akane', 'sakiri'] : [];
-    const fallback = light ? ['nanally', 'yiluoyi', 'akane'] : ['blackbird', 'jiuyuan', 'nitsa'];
+    const preferred = subject === '补偿'
+      ? ['akane', 'sakiri']
+      : (!subject || (subject !== '卡池' && subject !== '延期'))
+        ? ['mintcat']
+        : [];
+    const fallback = light ? ['nanally', 'yiluoyi', 'akane', 'mintcat'] : ['blackbird', 'jiuyuan', 'nitsa', 'mintcat'];
     return [...preferred, ...fallback].find(key => autoPortraits.includes(key)) || autoPortraits[0];
   }
   return 'vector';
@@ -52,14 +58,14 @@ function refreshScene(subject = currentSubject, subjects = currentCast) {
 
 function setPortraits(available) {
   portraits = Object.keys(portraitNames).filter(key => available.includes(key));
-  autoPortraits = portraits.filter(key => key !== 'mintcat');
+  autoPortraits = portraits.slice();
   const hasArt = autoPortraits.length > 0;
   document.querySelectorAll('[data-scene-opt]').forEach(button => {
     const key = button.dataset.sceneOpt;
     if (!Object.hasOwn(portraitNames, key)) return;
     button.hidden = !portraits.includes(key);
     const img = $('portrait-' + key);
-    const strip = key === 'mintcat' ? null : $('strip-' + key);
+    const strip = $('strip-' + key);
     if (strip) strip.hidden = button.hidden || autoPortraits.indexOf(key) >= 3;
     if (button.hidden) {
       img.removeAttribute('src');
@@ -82,9 +88,8 @@ function setPortraits(available) {
   const tip = hasArt
     ? '自动切换会先匹配卡池角色，再按主题和问答选图。选择一张即可固定。'
     : '当前未加载角色封面，默认使用星环线稿；导入自选封面后可直接切换。';
-  const manual = portraits.includes('mintcat') ? '薄荷猫只在手动选择时显示。' : '';
-  $('scene-tip').textContent = tip + manual + '已启用的本机壁纸优先于淡背景。';
-  $('cover-hint').textContent = tip + manual;
+  $('scene-tip').textContent = tip + '已启用的本机壁纸优先于淡背景。';
+  $('cover-hint').textContent = tip;
   paintAppearance(CURRENT_CONFIG?.ui || {});
 }
 

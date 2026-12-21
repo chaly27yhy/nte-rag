@@ -735,7 +735,7 @@ test('卡池按主角匹配，不硬编码版本；明暗切换沿用当前卡�
   assert.equal(root.dataset.scene, 'sakiri');
 });
 
-test('新图按问答和主题选取，薄荷猫只手选，切换头像不会改变封面', () => {
+test('新图按问答和主题选取，薄荷猫参与自动切换，切换头像不会改变封面', () => {
   const {element, run} = page();
   const root = element('html');
   run("setPortraits(['nitsa','yiluoyi','blackbird','nanally','akane','mintcat']); refreshScene('延期',[])");
@@ -744,6 +744,8 @@ test('新图按问答和主题选取，薄荷猫只手选，切换头像不会�
   assert.equal(root.dataset.scene, 'nanally');
   run("refreshScene('补偿')");
   assert.equal(root.dataset.scene, 'akane');
+  run("refreshScene('活动', [])");
+  assert.equal(root.dataset.scene, 'mintcat');
   run("refreshScene('卡池',['黑羽','明音凛'])");
   assert.equal(root.dataset.scene, 'akane');
   run("document.documentElement.dataset.theme='dark'; refreshScene()");
@@ -754,16 +756,18 @@ test('新图按问答和主题选取，薄荷猫只手选，切换头像不会�
   assert.equal(element('portrait-credit').textContent, '同人封面 · 薄荷猫');
   run("paintAppearance({scene:'auto'}); refreshScene('卡池',['薄荷猫','妮夏'])");
   assert.equal(root.dataset.scene, 'nitsa');
+  run("document.documentElement.dataset.theme='light'; refreshScene('卡池',['薄荷','妮夏'])");
+  assert.equal(root.dataset.scene, 'mintcat');
 });
 
-test('只有薄荷猫时仍能自动切换常规图，损坏时回退到有效封面', () => {
+test('只有薄荷猫时也可自动切换，损坏或无图时回退到星环线稿', () => {
   const {element,run} = page();
   const root = element('html');
   run("setPortraits(['mintcat']); refreshScene('延期',[])");
-  assert.equal(root.dataset.scene, 'vector');
-  assert.equal(element('auto-portraits').hidden, true);
+  assert.equal(root.dataset.scene, 'mintcat');
+  assert.equal(element('auto-portraits').hidden, false);
   run("paintAppearance({scene:'train'})");
-  assert.equal(root.dataset.scene, 'vector');
+  assert.equal(root.dataset.scene, 'mintcat');
   run("paintAppearance({scene:'mintcat'})");
   assert.equal(root.dataset.scene, 'mintcat');
   run("setPortraits([]); paintAppearance({scene:'mintcat'})");

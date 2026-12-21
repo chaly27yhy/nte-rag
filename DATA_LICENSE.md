@@ -39,7 +39,7 @@
 | 文件 | 用途 | 性质 / 来源 |
 | --- | --- | --- |
 | `app/web/icon.png` / `assets/icon.ico` | 应用图标与桌面 Logo（薄荷猫） | 基于作者自制 AI 参考重绘（非官方） |
-| `app/web/mintcat.png` | 读书薄荷猫（仅手动选择时显示） | 基于作者自制 AI 参考重绘（非官方） |
+| `app/web/mintcat.png` | 读书薄荷猫封面 | 基于作者自制 AI 参考重绘（非官方） |
 | `app/web/nitsa.png` | 妮夏封面 | 开发期由 ImageGen 独立生成（非作者自制，非官方） |
 | `app/web/yiluoyi.png` | 伊洛伊封面 | 开发期由 ImageGen 独立生成（非作者自制，非官方） |
 | `app/web/blackbird.png` | 黑羽封面 | 开发期由 ImageGen 独立生成（非作者自制，非官方） |
