@@ -19,7 +19,7 @@ This branch contains **2.0.0**, a local preview. The download links above still 
 - Track published announcements, revisions and deadlines on the timeline. Bookmarks stay on the device.
 - Select records for offline transfer, preview changes and restore a verified database snapshot. A reading export is for reference only. Web lookup, scheduled checks and model calls remain optional.
 
-Open **设置 → 界面与外观** (Settings → Appearance) to change the theme, palette, header icon and cover. Standard builds include a book icon and scenic illustrations. Optional local portraits can follow the featured characters and theme or stay fixed. Local images remain separate from library exports.
+Select **换封面** on the home page to pin a cover or let the app choose one based on the featured characters, question and theme. Press Esc to dismiss the picker. **设置 → 界面与外观** (Settings → Appearance) lets you choose a light, dark or system theme, switch palettes, and import a header icon and cover independently. Standard builds include a book icon and scenic illustrations. Optional portraits stay on your device and are excluded from library exports.
 
 [2.0 walkthrough in Chinese](docs/v2.md) · [Light theme](docs/screenshots/v2/day.png) · [Compare](docs/screenshots/v2/compare.png) · [Timeline](docs/screenshots/v2/timeline.png) · [Library](docs/screenshots/v2/library.png)
 

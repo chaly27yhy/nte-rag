@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark light" />
-<meta name="theme-color" content="#101326" />
+<meta name="theme-color" content="#0e1422" />
 <meta name="description" content="在本机查询《异环》资料、核对出处，也可按需连接模型和开启联网补查。" />
 <link id="favicon" rel="icon" href="/icon.png" type="image/png" />
 <title>异环 RAG 知识助手</title>
@@ -40,6 +40,7 @@
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.6" y="5" width="16.8" height="14" rx="2.2"/><circle cx="8.7" cy="9.8" r="1.6"/><path d="M4.6 16.8 9.8 12l3.3 3 2.6-2.2 3.5 3.2"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.4 13.6a3.7 3.7 0 0 0 5.2 0l2.6-2.6a3.7 3.7 0 0 0-5.2-5.2l-1.3 1.3"/><path d="M13.6 10.4a3.7 3.7 0 0 0-5.2 0l-2.6 2.6a3.7 3.7 0 0 0 5.2 5.2l1.3-1.3"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.4V12l3.2 2"/></symbol>
+  <symbol id="i-gift" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8M12 8v12M12 8H8.5a2.5 2.5 0 1 1 2.3-3.5L12 8Zm0 0h3.5a2.5 2.5 0 1 0-2.3-3.5L12 8Z"/></symbol>
   <symbol id="i-theme" viewBox="0 0 24 24"><path d="M20 14.6A8.4 8.4 0 0 1 9.4 4 8.6 8.6 0 1 0 20 14.6z"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8.2" cy="15.8" r="3.6"/><path d="M10.8 13.2 19 5M16 8l2.2 2.2M13.4 10.6l2.2 2.2"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.4" width="14" height="9.6" rx="2.2"/><path d="M8.4 10.4V8a3.6 3.6 0 0 1 7.2 0v2.4"/></symbol>
@@ -199,7 +200,9 @@
               <svg class="i" aria-hidden="true"><use href="#i-info"/></svg>
               <span id="edition-summary"></span>
               <button class="ghost" id="edition-updates" data-stream="" hidden></button>
-              <span id="portrait-credit" hidden></span>
+              <button type="button" id="choose-scene" aria-haspopup="dialog" aria-controls="cover-picker">
+                <span id="portrait-credit" hidden></span><span><svg class="i" aria-hidden="true"><use href="#i-image"/></svg>换封面</span>
+              </button>
             </div>
             <div class="starter-row"><span class="starter-title">继续探索</span>
               <div class="chips" id="starter-asks"></div>
@@ -546,13 +549,16 @@
         <div id="scene-options" role="group" aria-label="首页封面">
           <button data-scene-opt="auto">
             <svg id="auto-landscape" viewBox="0 0 400 228" aria-hidden="true"><use href="#night-harbour"/></svg>
-            <i id="auto-portraits" hidden aria-hidden="true"><span id="strip-nitsa"></span><span id="strip-yiluoyi"></span><span id="strip-jiuyuan"></span><span id="strip-nanally"></span><span id="strip-sakiri"></span></i>
+            <i id="auto-portraits" hidden aria-hidden="true"><span id="strip-nitsa"></span><span id="strip-yiluoyi"></span><span id="strip-blackbird"></span><span id="strip-nanally"></span><span id="strip-akane"></span><span id="strip-jiuyuan"></span><span id="strip-sakiri"></span></i>
             自动切换
           </button>
           <button data-scene-opt="nitsa" hidden><img id="portrait-nitsa" alt="" loading="lazy"/>妮夏</button>
           <button data-scene-opt="yiluoyi" hidden><img id="portrait-yiluoyi" alt="" loading="lazy"/>伊洛伊</button>
-          <button data-scene-opt="jiuyuan" hidden><img id="portrait-jiuyuan" alt="" loading="lazy"/>九原</button>
+          <button data-scene-opt="blackbird" hidden><img id="portrait-blackbird" alt="" loading="lazy"/>黑羽</button>
           <button data-scene-opt="nanally" hidden><img id="portrait-nanally" alt="" loading="lazy"/>娜娜莉</button>
+          <button data-scene-opt="akane" hidden><img id="portrait-akane" alt="" loading="lazy"/>明音凛</button>
+          <button data-scene-opt="mintcat" hidden><img id="portrait-mintcat" alt="" loading="lazy"/>薄荷猫</button>
+          <button data-scene-opt="jiuyuan" hidden><img id="portrait-jiuyuan" alt="" loading="lazy"/>九原</button>
           <button data-scene-opt="sakiri" hidden><img id="portrait-sakiri" alt="" loading="lazy"/>早雾</button>
           <button data-scene-opt="harbour"><img alt="" loading="lazy" src="/harbour.png"/>海湾晚霞</button>
           <button data-scene-opt="train"><img alt="" loading="lazy" src="/train.png"/>海滨列车</button>
@@ -807,6 +813,14 @@
       </div>
     </section>
   </main>
+
+  <dialog id="cover-picker" aria-labelledby="cover-title" aria-describedby="cover-hint">
+    <div class="desk-heading">
+      <h2 id="cover-title">首页封面</h2>
+      <button type="button" class="ghost" id="close-picker">关闭</button>
+    </div>
+    <p class="muted small" id="cover-hint"></p>
+  </dialog>
 
   <!-- ============ 首次使用向导 ============ -->
   <div class="modal hidden" id="wizard" role="dialog" aria-modal="true" aria-labelledby="wizard-title">

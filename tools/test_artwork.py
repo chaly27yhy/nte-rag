@@ -66,6 +66,22 @@ class ArtworkCases(TemporaryLibrary):
         self.assertNotIn(b"avatar.png", archive.content)
         self.assertNotIn(b"iVBORw0KGgo", archive.content)
 
+    def test_new_covers_are_read_only_and_separate_from_the_logo(self):
+        folder = self.folder / "artwork"
+        folder.mkdir()
+        keys = ["blackbird", "akane", "mintcat"]
+        for key in keys:
+            (folder / f"{key}.png").write_bytes(PNG)
+            self.assertEqual(self.client.get(f"{ART}/{key}").status_code, 403)
+        self.client.headers.update(self.auth)
+        self.assertEqual(self.client.get(ART).json(), {"avatar": False, "cover": False, "portraits": keys})
+        for key in keys:
+            self.assertEqual(self.client.get(f"{ART}/{key}").content, PNG)
+            self.assertEqual(self.upload(key).status_code, 404)
+            self.assertEqual(self.client.delete(f"{ART}/{key}").status_code, 404)
+            self.assertEqual((folder / f"{key}.png").read_bytes(), PNG)
+        self.assertEqual(self.client.get(ART + "/avatar").status_code, 404)
+
     def test_portraits_are_optional_private_read_only_files(self):
         folder = self.folder / "artwork"
         folder.mkdir()

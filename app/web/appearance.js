@@ -4,23 +4,28 @@
 const artwork = { avatar: '', cover: '' };
 const artLabels = { avatar: '应用头像', cover: '自选封面' };
 const landscapeKeys = ['harbour', 'train', 'station'];
-const portraitNames = { nitsa: '妮夏', yiluoyi: '伊洛伊', jiuyuan: '九原', nanally: '娜娜莉', sakiri: '早雾' };
+const portraitNames = {
+  nitsa: '妮夏', yiluoyi: '伊洛伊', blackbird: '黑羽', nanally: '娜娜莉',
+  akane: '明音凛', mintcat: '薄荷猫', jiuyuan: '九原', sakiri: '早雾'
+};
 let portraits = [];
+// 读书的薄荷猫仅在手选时使用。保留旧版只读槽位，用户已有的图片仍能显示。
+let autoPortraits = [];
 let sceneMode = 'auto';
 let currentSubject = '';
 let currentCast = [];
 
 function automaticScene(root, subject) {
   const light = root.dataset.theme === 'light';
-  if (portraits.length) {
+  if (autoPortraits.length) {
     // 卡池只匹配首两位主角，避免四星陪跑或旧批次角色盖过本期主角。
     const matching = subject === '卡池'
-      ? portraits.filter(key => currentCast.includes(portraitNames[key])) : [];
-    const day = ['yiluoyi', 'nanally', 'sakiri'], night = ['nitsa', 'jiuyuan'];
+      ? autoPortraits.filter(key => currentCast.includes(portraitNames[key])) : [];
+    const day = ['yiluoyi', 'nanally', 'akane', 'sakiri'], night = ['nitsa', 'blackbird', 'jiuyuan'];
     if (matching.length) return (light ? day : night).find(key => matching.includes(key)) || matching[0];
-    if (subject === '补偿' && portraits.includes('sakiri')) return 'sakiri';
-    const fallback = light ? 'nanally' : 'jiuyuan';
-    return portraits.includes(fallback) ? fallback : portraits[0];
+    const preferred = subject === '补偿' ? ['akane', 'sakiri'] : [];
+    const fallback = light ? ['nanally', 'yiluoyi', 'akane'] : ['blackbird', 'jiuyuan', 'nitsa'];
+    return [...preferred, ...fallback].find(key => autoPortraits.includes(key)) || autoPortraits[0];
   }
   if (root.dataset.palette === 'classic') return 'vector';
   if (subject === '延期') return 'station';
@@ -50,18 +55,19 @@ function refreshScene(subject = currentSubject, subjects = currentCast) {
 
 function setPortraits(available) {
   portraits = Object.keys(portraitNames).filter(key => available.includes(key));
-  const hasArt = portraits.length > 0;
+  autoPortraits = portraits.filter(key => key !== 'mintcat');
+  const hasArt = autoPortraits.length > 0;
   document.querySelectorAll('[data-scene-opt]').forEach(button => {
     const key = button.dataset.sceneOpt;
     if (landscapeKeys.includes(key)) button.hidden = hasArt;
     if (!Object.hasOwn(portraitNames, key)) return;
     button.hidden = !portraits.includes(key);
     const img = $('portrait-' + key);
-    const strip = $('strip-' + key);
-    strip.hidden = button.hidden || portraits.indexOf(key) >= 3;
+    const strip = key === 'mintcat' ? null : $('strip-' + key);
+    if (strip) strip.hidden = button.hidden || autoPortraits.indexOf(key) >= 3;
     if (button.hidden) {
       img.removeAttribute('src');
-      strip.style.backgroundImage = '';
+      if (strip) strip.style.backgroundImage = '';
       return;
     }
     if (img.getAttribute('src')) return;
@@ -72,14 +78,17 @@ function setPortraits(available) {
       toast(portraitNames[key] + '封面无法读取，已跳过', 'error');
     };
     img.src = url;
-    strip.style.backgroundImage = 'url("' + url + '")';
+    if (strip) strip.style.backgroundImage = 'url("' + url + '")';
   });
   $('scene-options').classList.toggle('has-portraits', hasArt);
   $('auto-portraits').hidden = !hasArt;
   $('auto-landscape').toggleAttribute('hidden', hasArt);
-  $('scene-tip').textContent = hasArt
-    ? '自动模式优先匹配本期卡池，再按主题和问答选图。也可以固定一位角色。封面为玩家同人插画，活动信息以公告为准。'
-    : '自动模式按明暗主题和公告内容选图，经典蓝默认使用星环线稿。启用本机壁纸时，壁纸优先。';
+  const tip = hasArt
+    ? '自动切换会先匹配卡池角色，再按主题和问答选图。选择一张即可固定。'
+    : '自动切换会按明暗主题和公告内容选图，经典蓝默认使用星环线稿。';
+  const manual = portraits.includes('mintcat') ? '薄荷猫只在手动选择时显示。' : '';
+  $('scene-tip').textContent = tip + manual + '已启用的本机壁纸优先于淡背景。';
+  $('cover-hint').textContent = tip + manual;
   paintAppearance(CURRENT_CONFIG?.ui || {});
 }
 
@@ -98,7 +107,7 @@ function paintAppearance(ui) {
     $('app-avatar').src = icon;
     $('favicon').href = icon;
   }
-  const choices = portraits.length ? portraits : landscapeKeys;
+  const choices = autoPortraits.length ? portraits : [...landscapeKeys, ...portraits];
   sceneMode = choices.includes(ui.scene) || (ui.scene === 'custom' && artwork.cover) ? ui.scene : 'auto';
   root.style.setProperty('--custom-scene', artwork.cover ? 'url("' + artwork.cover + '")' : 'none');
   $('scene-background').checked = ui.scene_background === true;
@@ -192,8 +201,25 @@ function bindAppearance() {
       await saveConfig({ ui: { vivid: button.dataset.palette === 'dusk' } }, '配色已保存');
     });
   });
-  document.querySelectorAll('[data-scene-opt]').forEach(button => {
-    button.addEventListener('click', () => saveConfig({ ui: { scene: button.dataset.sceneOpt } }, '封面设置已保存'));
+  // 首页与设置共用一组选择控件，保持键盘操作、坏图回退和选中状态一致。
+  const picker = $('cover-picker'), options = $('scene-options');
+  $('choose-scene').addEventListener('click', () => {
+    if (!picker.showModal) {
+      switchTab('settings');
+      $('appearance-jump').click();
+      return;
+    }
+    picker.append(options);
+    picker.showModal();
+    options.querySelector('[aria-pressed="true"]:not([hidden])')?.focus();
+  });
+  picker.addEventListener('close', () => $('scene-tip').before(options));
+  $('close-picker').addEventListener('click', () => picker.close());
+  options.addEventListener('click', event => {
+    const button = event.target.closest('[data-scene-opt]');
+    if (!button || button.hidden) return;
+    if (picker.open) picker.close();
+    saveConfig({ ui: { scene: button.dataset.sceneOpt } }, '封面设置已保存');
   });
   for (const [id, key] of [['avatar-enabled','avatar_enabled'], ['scene-background','scene_background']]) {
     $(id).addEventListener('change', async event => {

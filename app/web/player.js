@@ -100,19 +100,22 @@ function renderLaunch() {
   const tag = (item.end ? ' · ' + item.state : '');
   const note = feature.note + (item.kind === '补偿' && other
     ? ' 延期每小时追加 100 环石，最终金额待确认。' : '');
-  const badges = ['i-calendar', 'i-clock', 'i-book', 'i-info'];
+  const badges = new Map([['卡池', 'i-calendar'], ['延期', 'i-clock'], ['补偿', 'i-gift']]);
+  // 狭窄窗口优先在角色名和问题之间换行，保留成对的书名号。
+  const question = esc(featureQuestion(item)).replace(/^(.+)(卡池何时结束？)$/, '<span>$1</span><span>$2</span>');
+  const description = esc(note).replace(/「[^「」]{1,10}」/g, '<span>$&</span>');
   $('today').innerHTML = '<div class="headline-grid"><article class="sheet feature theme-' + Number(feature.order) + '">'
     + '<svg class="skyline" viewBox="0 0 400 228" aria-hidden="true"><use href="#night-harbour"/></svg>'
     + '<div class="feature-body"><div class="mini-label"><i></i>国服官网 · ' + esc(topic + tag)
-    + '</div><h2>' + esc(featureQuestion(item)) + '</h2><div class="headline">' + newsHeadline(item) + '</div>'
-    + '<p class="feature-note">' + esc(note) + '</p></div>' + newsTrack(item)
+    + '</div><h2>' + question + '</h2><div class="headline">' + newsHeadline(item) + '</div>'
+    + '<p class="feature-note">' + description + '</p></div>' + newsTrack(item)
     + '<div class="feature-foot"><details class="references"><summary>' + icon('i-book') + '查看公告依据 · '
     + new Set(primary.map(e => e.url)).size + ' 篇</summary>' + primary.map(evidence).join('') + '</details>'
     + watchButton(item.subjects[0] || item.kind, false) + '</div></article>'
     + '<aside class="sheet topics"><div class="desk-heading"><h3>版本问答</h3><span class="version-no">'
     + esc(item.version) + '</span></div><div class="news-list">'
-    + list.map((e, i) => '<button data-kind="' + esc(e.kind) + '" data-focus="' + esc(e.key) + '" aria-pressed="' + (item.key === e.key) + '">'
-      + '<span class="topic-icon">' + icon(badges[i]) + '</span><span><b>' + esc(e.feature.label) + '</b>'
+    + list.map(e => '<button data-kind="' + esc(e.kind) + '" data-focus="' + esc(e.key) + '" aria-pressed="' + (item.key === e.key) + '">'
+      + '<span class="topic-icon">' + icon(badges.get(e.kind) || 'i-info') + '</span><span><b>' + esc(e.feature.label) + '</b>'
       + '<small>' + esc(e.feature.hint) + '</small></span></button>').join('') + '</div>'
     + '<button class="ghost to-stream" data-stream="' + esc(item.version) + '">查看版本时间线' + icon('i-play')
     + '</button></aside></div>';

@@ -207,19 +207,36 @@ def check(b: Browser, port: int, out: Path, temp: Path):
     assert js("api('/api/ui/artwork').then(slots => !slots.cover && !slots.avatar)")
     assert not js("window._errors"), js("window._errors")
     report["artwork_layouts"] = len(SIZES) * 4
-    # 角色图不入库。用临时图片检验五个只读槽位、选择保存与损坏回退。
+    # 角色图不入库。用临时图片检验只读槽位、选择保存与损坏回退。
     folder = temp / "data" / "artwork"
     web = Path(__file__).resolve().parents[1] / "app" / "web"
-    roles = ("nitsa", "yiluoyi", "jiuyuan", "nanally", "sakiri")
-    for key, source in zip(roles, ("harbour", "train", "station", "train", "harbour")):
+    roles = ("nitsa", "yiluoyi", "blackbird", "nanally", "akane", "jiuyuan", "sakiri", "mintcat")
+    for i, key in enumerate(roles):
+        source = "icon" if key == "mintcat" else ("harbour", "train", "station")[i % 3]
         shutil.copyfile(web / (source + ".png"), folder / (key + ".png"))
     b.open(f"http://127.0.0.1:{port}/", settle=1.1)
-    wait_for("!!PLAYER && !!CURRENT_CONFIG && portraits.length === 5")
+    wait_for(f"!!PLAYER && !!CURRENT_CONFIG && portraits.length === {len(roles)}")
     assert js("document.documentElement.dataset.scene === 'nitsa' && !$('portrait-credit').hidden")
     js("applyTheme('light', false)")
     assert js("document.documentElement.dataset.scene === 'yiluoyi'")
     click('[data-focus="265609-1"]')
-    assert js("document.documentElement.dataset.scene === 'sakiri'")
+    assert js("document.documentElement.dataset.scene === 'akane'")
+    click('#choose-scene')
+    assert js("$('cover-picker').open && $('cover-picker').contains($('scene-options'))")
+    assert js("document.activeElement.dataset.sceneOpt === 'auto'")
+    b.call('Input.dispatchKeyEvent', dict(type='keyDown', key='Escape', code='Escape', windowsVirtualKeyCode=27))
+    b.call('Input.dispatchKeyEvent', dict(type='keyUp', key='Escape', code='Escape', windowsVirtualKeyCode=27))
+    wait_for("!$('cover-picker').open && $('appearance').contains($('scene-options'))")
+    assert js("document.documentElement.dataset.scene === 'akane'")
+    click('#choose-scene')
+    click('#cover-picker [data-scene-opt=mintcat] img')
+    wait_for("!$('cover-picker').open && CURRENT_CONFIG.ui.scene === 'mintcat'")
+    click('[data-focus="265658-0"]')
+    js("applyTheme('dark', false)")
+    assert js("document.documentElement.dataset.scene === 'mintcat' && $('portrait-credit').textContent.includes('薄荷猫')")
+    click('#choose-scene')
+    click('#cover-picker [data-scene-opt=auto]')
+    wait_for("CURRENT_CONFIG.ui.scene === 'auto' && document.documentElement.dataset.scene === 'blackbird'")
     for key in roles:
         click("#tab-settings")
         click("#appearance-jump")
@@ -239,10 +256,10 @@ def check(b: Browser, port: int, out: Path, temp: Path):
             })()"""), ("角色封面异常", key, width, height)
         b.set_viewport(1280, 840)
     b.open(f"http://127.0.0.1:{port}/", settle=1.1)
-    wait_for("!!PLAYER && CURRENT_CONFIG?.ui?.scene === 'sakiri' && document.documentElement.dataset.scene === 'sakiri'")
-    (folder / "sakiri.png").write_bytes(b"bad image")
+    wait_for("!!PLAYER && CURRENT_CONFIG?.ui?.scene === 'mintcat' && document.documentElement.dataset.scene === 'mintcat'")
+    (folder / "mintcat.png").write_bytes(b"bad image")
     b.open(f"http://127.0.0.1:{port}/", settle=1.1)
-    wait_for("!!PLAYER && portraits.length === 4 && document.documentElement.dataset.scene === 'nitsa'")
+    wait_for(f"!!PLAYER && portraits.length === {len(roles) - 1} && document.documentElement.dataset.scene === 'nitsa'")
     assert js("$('portrait-credit').textContent.includes('妮夏') && !window._errors.length")
     report["portrait_layouts"] = len(roles) * len(SIZES)
     (out / "layout.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

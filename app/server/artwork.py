@@ -10,7 +10,7 @@ from ..core import paths
 
 SLOTS = ("avatar", "cover")
 # 只识别下列本机文件。不扫描其他文件，不接受来自页面的路径或外链。
-PORTRAITS = ("nitsa", "yiluoyi", "jiuyuan", "nanally", "sakiri")
+PORTRAITS = ("nitsa", "yiluoyi", "blackbird", "nanally", "akane", "mintcat", "jiuyuan", "sakiri")
 MAX_BYTES = 4 * 1024 * 1024
 MAX_EDGE = 2048
 NO_CACHE = {"Cache-Control": "private, no-store"}
