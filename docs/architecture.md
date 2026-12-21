@@ -1,6 +1,6 @@
 # 架构与数据流（现状速查）
 
-2026-12-21，按 2.0.0 本地构建核对。用户操作与数据边界见[新版指南](v2.md)，测试条件和复现入口见[本地验收](validation-v2.md)。
+2026-12-22，按 2.0.0 本地构建（`b188e89` / `cn-20261222.1`）核对。用户操作与数据边界见[新版指南](v2.md)，测试条件和复现入口见[本地验收](validation-v2.md)。
 
 这一页回答「这个项目现在是怎么跑的」。
 「为什么这样设计、踩过哪些坑」见 [development.md](development.md)（环境、打包与踩坑记录）；
@@ -47,6 +47,8 @@ run.py                             ← 打包入口（先建立包上下文，�
        └─ 生命周期       FastAPI 启动时检查并按需导入种子库，随后启动更新调度器
 ```
 
+- **本机对话历史**由 `app/core/chat_history.py` 管理，原子写入 `data/chat_history.json`（上限 30 会话 / 60 消息 / 2 MiB，独立于 SQLite 知识库、导出包和快照），通过 `app/server/api.py` 注册鉴权接口 `/api/chat/sessions`。
+- **数据批次与复核状态**由 `app/core/editions.py` 维护，`reviewed_facts` 与 `reviewed_documents` 按正文哈希绑定，来源正文变化后自动回到待复核。
 - **会话鉴权**由 `app/server/api.py` 管理。启动时生成会话令牌，访问 `GET /` 时通过带有 `HttpOnly` 和 `SameSite=Strict` 属性的 Cookie 下发。
   首页、静态界面资源和 `GET /api/health` 无需令牌。健康检查只返回 `{"ok": true}`，供本机就绪轮询使用。
   默认情况下，`_check()` 用 `secrets.compare_digest` 核对请求头或 Cookie 中的令牌。版本和 FTS 状态由已鉴权的 `GET /api/state` 提供。
@@ -85,7 +87,7 @@ run.py                             ← 打包入口（先建立包上下文，�
 - 「上一版本」需要参照版本。先找参照版本的官方排期，再检查最近一次较早排期是否唯一且版本号相邻。跨大版本、排期冲突或缺一版时，请指定实际要查的版本。
 - 「今天更新吗」等相对日期按北京时间换算。文章发布日期取自发布信息或公告网址，计划上线日从正文中的上线安排提取。查询维护时长时，正文须给出维护区间或时长。
 - 聊天补查与自动更新共用网页标题核对规则。网页没有标题时，带版本号的搜索结果标题不能用于补全正文证据。题面指定年份时按完整日期判断。前瞻发布日期、活动时间和版本计划日期分别核对。
-- `build_evidence()` 限长（默认 12000 字符），按版本、覆盖度与题面日期调整证据顺序。
+- `build_evidence()` 限长（默认 12000 字符），按版本、覆盖度、题面日期及保守重排（意图词、专有词覆盖、同槽位「图鉴复核」优先）调整证据顺序；前端 `app/web/chat.js` 的 `renderSources()` 在引用 ≥2 个独立域名时渲染 `.cite-list.is-multi` 双列网格并标注「多源对照」徽章。
 - `render_context()` 把证据编号成 `[1] [2] …`；模型被要求**只用这些编号**作答，
   资料没覆盖就明说「现有资料未提供…」，不得编造。
 - `_citation(item)` 为每条引用补上 URL、来源类型与时间。`_offline_answer()` 调用 `offline_previews()` 展示前 5 条资料，每条正文按 400 字截取。离线评测使用同一函数[检查可见摘要](../eval/README.md#离线检索验收记录)。
@@ -108,7 +110,7 @@ run.py                             ← 打包入口（先建立包上下文，�
 
 ```
 ingest_sources()
-  └─ sources.iter_source_pages()     三种连接器：page / list / mw_allpages
+  └─ sources.iter_source_pages()     连接器：page / list / mw_allpages / wywyx / ntestation（含 ntestation_arc）
        └─ fetch.Fetcher               robots 策略 → 间隔限速 → 退避重试 → 域名冷却
             └─ 正文抽取                Content-Type 优先；JSON 原样解码，HTML 交给
                                       BeautifulSoup + trafilatura；剥 script/style/nav…

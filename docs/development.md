@@ -599,7 +599,9 @@ nte-rag/
 │  │  ├─ field_answers.py  # 无模型字段直查和比较
 │  │  ├─ player.py         # 角色与弧盘对比、时间线、收藏
 │  │  ├─ library.py        # 资料副本、更新预览、确认合并
-│  │  ├─ editions.py       # 资料批次和历史修订
+│  │  ├─ editions.py       # 资料批次、哈希绑定复核状态和历史修订
+│  │  ├─ chat_history.py   # 本机轻量对话历史（data/chat_history.json）
+│  │  ├─ ntestation.py     # 异环信息站结构化图鉴连接器（遵守 10s 间隔）
 │  │  ├─ transfer.py       # 增量包校验、导入与导出
 │  │  ├─ snapshots.py      # 快照、校验和恢复
 │  │  ├─ starter.py        # 从知识库选取开场推荐问题
@@ -613,7 +615,8 @@ nte-rag/
 ├─ seed/updates/           # 国服补充批次、摘要来源及排期索引
 ├─ assets/icon.ico         # 应用图标（由 tools/make_icon.py 从 app/web/icon.png 生成）
 ├─ tools/                  # 开发与构建工具（不进入 exe）
-├─ docs/                   # 操作排障、架构、维护手册与来源复核记录
+├─ docs/                   # 操作排障、架构、维护手册、模型抽检报告与来源复核记录
+│  ├─ llm_eval_sample_20261222.md  # 本地 qwen3:4b-instruct 25 题端到端准确率抽检
 │  └─ screenshots/         # v2/ 存放 2.0 新库截图，01–09 为旧版说明保留
 ├─ eval/                   # 评测集与体检报告（见 eval/README.md）
 ├─ NTE-RAG.spec            # PyInstaller 配置（单文件版）
