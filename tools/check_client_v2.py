@@ -184,7 +184,7 @@ def check(b: Browser, port: int, out: Path, temp: Path):
     click("#avatar-enabled")
     wait_for("CURRENT_CONFIG.ui.avatar_enabled && $('app-avatar').src === $('favicon').href")
     click('[data-scene-opt="auto"]')
-    wait_for("document.documentElement.dataset.scene === 'vector'")
+    wait_for("document.documentElement.dataset.scene === 'nitsa'")
     click('[data-palette="dusk"]')
     wait_for("document.documentElement.dataset.palette === 'dusk'")
     click('#scene-background')
@@ -225,6 +225,7 @@ def check(b: Browser, port: int, out: Path, temp: Path):
     report["artwork_layouts"] = len(SIZES) * 4
     # 角色图不入库。用临时图片检验只读槽位、选择保存与损坏回退。
     folder = temp / "data" / "artwork"
+    folder.mkdir(parents=True, exist_ok=True)
     web = Path(__file__).resolve().parents[1] / "app" / "web"
     roles = ("nitsa", "yiluoyi", "blackbird", "nanally", "akane", "jiuyuan", "sakiri", "mintcat")
     for i, key in enumerate(roles):

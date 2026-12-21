@@ -338,7 +338,7 @@ html[data-palette="dusk"][data-theme="light"][data-scene="mintcat"] { --glow-a:#
 :root[data-scene="blackbird"] { --focal-point:61%; }
 :root[data-scene="yiluoyi"] { --focal-point:72%; }
 :root[data-scene="akane"] { --focal-point:49%; }
-:root[data-scene="nanally"] { --focal-point:58%; }
+:root[data-scene="nanally"] { --focal-point:53%; }
 :root[data-scene="mintcat"] :is(.feature .feature-body,.welcome)::before {
   background-size:contain; background-position:right center;
 }

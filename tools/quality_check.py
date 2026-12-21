@@ -4097,7 +4097,7 @@ def test_fixes_round3() -> None:
                   if item.is_file() and item.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico")}
     import hashlib
     permitted_art = {
-        "icon.png": "033349f28523903a4498ce8d3943d130df70419a4cc8da7b516911a126ad4ce6",
+        "icon.png": "a5def4f24bac5a227d68c3f07c58b1572ccd23c15ae5829a5c874044f3e8184a",
         "nitsa.png": "a435d8ad98f079a681dd3b3cdf0adac202047c95dc14ddbe68b97bfebfaeeedc",
         "yiluoyi.png": "619dd1a63626248b7f76f8820c7f5bb66ce95a0e3ec30b7379387b3b4c61e436",
         "blackbird.png": "7025f132d31e1a4aa7d57cc375d16fd9f3a11834a587b7cb68901248a9a39193",
