@@ -329,6 +329,55 @@ class NoticeSelectionCases(Sandbox):
             self.assertNotIn("原定维护窗口", answer.text)
             self.assertEqual(len(answer.citations), 1)
 
+    def test_pool_shorthand_respects_subject_and_version_without_making_up_an_hour(self):
+        self.kb.upsert_document(
+            URL, "国服 2.3 版本更新公告", "source", source_type="official", chunks=[
+                "国服 2.3 版本，示例甲时装折扣至2027年2月23日，另有棋盘掷骰奖励。",
+                "国服 2.3 示例甲与示例乙的限定棋盘从1月3日版本更新后开放至2027年2月1日05:59。",
+                "国服 2.3 示例丙的卡池在2027年3月12日结束。",
+            ])
+        self.kb.upsert_document(
+            URL + "jp", "日服 2.3 版本更新公告", "intl", source_type="official",
+            chunks=["日服 2.3 示例甲的卡池将于2027年2月26日结束。"])
+        with patch.object(self.engine, "llm_ready", return_value=True), patch.object(self.engine, "llm") as client:
+            for q in ("示例甲的卡池什么时候结束？", "示例甲卡池结束时间", "示例甲卡池几点开？",
+                      "国服 2.3 版本「示例甲」的卡池何时截止？", "示例甲和示例乙的棋盘能持续到几号?",
+                      "《异环》国服示例甲卡池啥时候结束", "请问示例甲限定棋盘开放时间是什么时候？"):
+                with self.subTest(q=q):
+                    answer = self.engine.answer(q, allow_web=False)
+                    self.assertIn("版本更新后", answer.text)
+                    self.assertIn("05:59", answer.text)
+                    for forbidden in ("日服", "示例丙", "折扣", "00:00"):
+                        self.assertNotIn(forbidden, answer.text)
+                    self.assertEqual([x["url"] for x in answer.citations], [URL])
+                    events = list(self.engine.stream_answer(q, allow_web=False))
+                    self.assertEqual("".join(e["text"] for e in events if e["type"] == "token"), answer.text)
+                    self.assertEqual(events[-1]["citations"], answer.citations)
+            self.assertFalse(self.engine.answer("国服2.4示例甲卡池何时截止？", allow_web=False).citations)
+            self.config.set("answer", "cite_sources", False)
+            answer = self.engine.answer("示例甲卡池到哪天？", allow_web=False)
+            self.assertFalse(answer.citations)
+            self.assertNotIn(URL, answer.text)
+            self.assertIn("05:59", answer.text)
+            client.assert_not_called()
+
+    def test_actual_open_time_uses_only_the_notice_even_with_a_model(self):
+        self.kb.upsert_document(URL, "国服2.3版本维护公告", "notice", source_type="official",
+                                chunks=["2.3版本将延迟开服，原定维护窗口为06:00至11:00。"])
+        q = "2.3版本实际几点开服？"
+        with patch.object(self.engine, "llm_ready", return_value=True), patch.object(self.engine, "llm") as client:
+            answer = self.engine.answer(q, allow_web=False)
+            self.assertIn("未确认实际开服时刻", answer.text)
+            self.assertEqual(answer.citations[0]["url"], URL)
+            events = list(self.engine.stream_answer(q, allow_web=False))
+            self.assertEqual("".join(e["text"] for e in events if e["type"] == "token"), answer.text)
+            self.kb.upsert_document(URL + "open", "国服2.3版本公告", "final", source_type="official",
+                                    chunks=["服务器已于12:45正式开服。"])
+            confirmed = self.engine.answer(q, allow_web=False)
+            self.assertIn("12:45", confirmed.text)
+            self.assertNotIn("11:00", confirmed.text)
+            client.assert_not_called()
+
     def test_named_deadline_and_release_paragraph(self):
         self.kb.add_fact(title="旧角色的卡池时间", answer="旧角色卡池至2026年1月3日结束。",
                          source_type="official", source_url=URL + "old")

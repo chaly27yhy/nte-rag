@@ -10,7 +10,7 @@
 
 未配置模型时的降级
 ------------------
-仍然可用：直接返回本地证据摘要式答案，并在提示里说明「未启用 AI 总结」。
+直接返回资料摘录，并标明本次未使用模型。
 保证用户下载后即使还没填 Key，也能浏览与检索知识库。
 """
 
@@ -57,18 +57,44 @@ _FIELD_TERMS = (
 _FIELD_PATTERNS = tuple(re.compile(terms, re.I) for terms in _FIELD_TERMS)
 _COMPARE_NAMES_RE = re.compile(r"「[^」]*」|『[^』]*』|“[^”]*”|(?P<separator>以及|、|和|与|及|跟)")
 ComparisonScope = tuple[List[str], str, re.Pattern[str]]
-_POOL_END_QUESTION = re.compile(
-    r"(?:请问)?(?:异环)?(?:国服)?[「『“]?([\u4e00-\u9fff]{1,10})[」』”]?的(?:限定)?(?:卡池|棋盘)"
-    r"(?:什么时候|何时|哪天|几号|几点)(?:结束|截止|关闭|下架)[?？。]?"
+_POOL_TIME_QUESTION = re.compile(
+    r"(?:请问)?(?:《?异环》?)?(?:国服)?(?:[vV]?\d{1,2}\.\d{1,2}(?:版本?)?的?)?"
+    r"[「『“]?([\u4e00-\u9fffA-Za-z0-9=#、]{1,24}?)[」』”]?的?(?:限定)?(?:卡池|棋盘)(?:的)?"
+    r"(?:(?:是|在)?(?:什么时候|啥时候|何时|哪天|几号|几点|几时)(?:结束|截止|关闭|下架|开始|开池|开启|开放|开)"
+    r"|(?:能?持续|截止|开放|开)?到(?:什么时候|啥时候|何时|哪天|几号|几点|几时)"
+    r"|(?:结束|截止|开始|开放|开启|开放结束)?时间(?:是?(?:什么时候|何时|哪天|几点))?)"
+    r"(?:呢|啊|吗)?[?？。！!]?"
 )
 
 
-def _pool_deadline_subject(question: str) -> str:
-    found = _POOL_END_QUESTION.fullmatch(re.sub(r"\s+", "", question))
+def _pool_period_subject(question: str) -> str:
+    """只收窄点名、单问排期的国服问题，多人同问时要求同段含有全部对象。"""
+    found = _POOL_TIME_QUESTION.fullmatch(re.sub(r"\s+", "", question))
     if (not found or versioning.OTHER_SERVER.search(question)
-            or re.search(r"版本|现在|当前|本期|这次|上半|下半|限定|常驻|这期|最新|本次|下期|角色|这个|他们|她们", found[1])):
+            or re.search(r"版本|现在|当前|本期|这次|上半|下半|限定|常驻|这期|最新|本次|下期|角色|这个|他们|她们"
+                         r"|国服|异环|第.期|首期|上期|哪[个些]|什么|本轮|下轮|活动|^的$", found[1])):
+        return ""
+    if any(len(part) > 12 or not part for part in re.split(r"以及|和|与|、", found[1])):
         return ""
     return found[1]
+
+
+def _pool_period_match(row: Dict[str, Any], subject: str) -> bool:
+    body = row.get("answer") or row.get("text") or ""
+    title = row.get("title") or ""
+    # 同一段可能同时提及角色和时装。折扣截止时刻不代表棋盘截止。
+    if re.search(r"时装|折扣|售价", body) and not re.search(r"卡池|棋盘开放|棋盘均从|角色.{0,20}开放时间", body):
+        return False
+    names = re.split(r"以及|和|与|、", subject.casefold())
+    return bool(all(name in body.casefold() for name in names) and re.search("卡池|棋盘", body)
+                and re.search(r"(?:至|到|截止|结束|关闭|[~—])[^。]{0,25}\d|\d[^。]{0,14}(?:截止|结束|开启|开放|更新后)", body)
+                and versioning.same_region("国服", title + body))
+
+
+def _needs_excerpt(retrieval: Dict[str, Any]) -> bool:
+    """保留来源中的条件。版本更新后不能补成零时，维护计划不能代替实际开服时刻。"""
+    return bool(retrieval.get("current_version") or retrieval.get("pool_period")
+                or retrieval.get("actual_clock") or retrieval.get("delayed_only"))
 
 
 def _current_caveat(question: str) -> str:
@@ -182,12 +208,27 @@ def system_prompt(cite_sources: bool = True) -> str:
 # 默认为「标注来源」的那一版；保留这个名字是因为 docs/ 与测试都按它检索。
 SYSTEM_PROMPT = system_prompt(True)
 
-NO_EVIDENCE_ANSWER = """本地知识库与联网检索都没有找到与该问题相关的资料。
+NO_EVIDENCE_ANSWER = (
+    "本地资料和本次联网补查都没有找到能回答此问题的依据。"
+    "可补充角色全名、国服版本或公告日期，也可以到「资料维护」检查公告或添加资料。"
+)
 
-建议：
-1. 到「设置」页确认已填写模型 API Key（这样我才能为你总结资料）；
-2. 到「设置」页配置搜索源（推荐博查，国内可直连），或开启免 Key 兜底源；
-3. 在「自动更新」页手动添加关键词并点「立即更新」，先把相关资料抓进知识库。"""
+# 字符预算不是分词计数。优先保留整段证据，超出服务实际窗口时再回到资料摘录。
+_LOCAL_MESSAGE_LIMIT = 3600
+
+
+@dataclass
+class _Generation:
+    client: LLMClient
+    messages: List[Dict[str, str]]
+    context: str
+    evidence: List[Dict[str, Any]]
+
+
+def _local_failure(error: LLMError) -> str:
+    if re.search(r"context (?:length|window|size)|maximum context|too many tokens|上下文", str(error), re.I):
+        return "本机模型的上下文不足，本次改为显示资料摘录。可缩短问题或新建对话。"
+    return "本机模型未能生成正文，已显示资料摘录。可到「设置」测试模型连接。"
 
 
 @dataclass
@@ -287,7 +328,7 @@ class RagEngine:
         floor = float(self.config.get("kb", "min_relevance", 0.0) or 0.0)
         scope = VersionQuery.parse(question)
         # 版本复核可能排在多条同版活动之后。先扩展两路候选，再按题面限定范围。
-        subject = "" if scope.targets or scope.current else _pool_deadline_subject(question)
+        subject = "" if scope.current or len(scope.targets) > 1 else _pool_period_subject(question)
         pool = 64 if scope.targets or scope.current or subject else 0
         # 兼容 V1.6、ver 1.6 等写法，FTS 中的 V1.6 是一个词，与裸数字分词不同。
         query = question
@@ -299,21 +340,19 @@ class RagEngine:
         chunks = self._above_floor(raw_chunks, floor)
         dropped = len(raw_facts) + len(raw_chunks) - len(facts) - len(chunks)
         missing_versions = []
+        if subject:
+            # 先筛角色，再交给原版本逻辑。只在截断后的候选里找角色会漏掉同版其他公告。
+            facts = [row for row in facts if _pool_period_match(row, subject)]
+            chunks = [row for row in chunks if _pool_period_match(row, subject)]
         if scope.targets or scope.current:
             newest = (self.kb.latest_official_version(scope.region)
                       if scope.current and not (scope.upcoming or scope.previous) else "")
             facts, chunks, missing_versions = scope.select(facts, chunks, top_k, newest)
         elif subject:
-            # 「某人的卡池何时结束」不能让其他角色、测试招募或另一个服的倒计时抢占首位。
-            def deadline(row):
-                body = row.get("answer") or row.get("text") or ""
-                return (subject in body and re.search("卡池|棋盘", body)
-                        and re.search(r"(?:至|到|截止|结束|关闭|[~—])[^。]{0,25}\d|\d[^。]{0,14}(?:截止|结束)", body)
-                        and versioning.same_region("国服", row.get("title", "") + body))
-
-            matched = [row for row in facts + chunks if deadline(row)]
-            ranked = sorted(matched, key=lambda row: (
-                row.get("source_type") == "official", row.get("relevance", 0)
+            ranked = sorted(facts + chunks, key=lambda row: (
+                row.get("source_type") == "official",
+                versioning.notice_date(row.get("published_at") or "", row.get("url") or row.get("source_url") or ""),
+                row.get("relevance", 0),
             ), reverse=True)
             facts = [dict(row, version_order=i) for i, row in enumerate(ranked) if "answer" in row]
             chunks = [dict(row, version_order=i) for i, row in enumerate(ranked) if "answer" not in row]
@@ -355,7 +394,9 @@ class RagEngine:
             "previous_version": scope.previous,
             "version_context": question[:2000] if scope.targets or scope.current else "",
             "requested_status": scope.field == "status",
-            "delayed_only": any(row.get("delayed_only") for row in facts + chunks),
+            "actual_clock": scope.field == "actual_clock",
+            "pool_period": bool(subject),
+            "delayed_only": bool(facts or chunks) and all(row.get("delayed_only") for row in facts + chunks),
             "field_gap": field_gap,
             "caveat": _current_caveat(question),
         }
@@ -750,6 +791,10 @@ class RagEngine:
                 "请依据上述证据作答，回答里不要出现来源编号或来源链接；"
                 "证据不足时按第 3 条大方承认并给出查找建议，按第 5 条处理易变信息。"
             )
+        ask += " 入库日期只记录本机保存时间，不能据此判断版本、时效或真实性。"
+        if (re.fullmatch(r"[^，。！？,?!]{1,26}初始(?:攻击|生命|防御)[力值]?(?:是|为|有)?(?:多少|几点|几|呢)?[？?。]?", question)
+                and not scope.targets and not _comparison_scope(question)):
+            ask += " 本题只问一项初始面板。证据明确时仅用一句话给出角色、字段和数值，省略日期、额外注释与重复小结。"
         if missing_subjects:
             ask += f" 本次证据没有覆盖{'、'.join(missing_subjects)}的所问字段，请明确指出该缺口。"
         if scope.field == "actual_clock":
@@ -784,6 +829,57 @@ class RagEngine:
     # 作答
     # ------------------------------------------------------------------
 
+    def _generation(
+        self, question: str, retrieval: Dict[str, Any], evidence: List[Dict[str, Any]],
+        history: Optional[Sequence[Dict[str, str]]], cite_sources: bool, warnings: List[str],
+    ) -> Optional[_Generation]:
+        """同步和流式路径只构造一次相同的输入与引用清单。"""
+        if not evidence or _needs_excerpt(retrieval) or not self.llm_ready():
+            return None
+        client = self.llm()
+        context = self.render_context(evidence, question=question)
+        messages = self.build_messages(
+            question, evidence, history, cite_sources=cite_sources, rendered_context=context,
+            missing_subjects=retrieval.get("missing_subjects", ()),
+        )
+        if getattr(client, "local", False) is not True:
+            return _Generation(client, messages, context, evidence)
+
+        def size() -> int:
+            return sum(len(m["content"]) + 12 for m in messages)
+
+        # 问题和指代已在检索前补全。先去掉最早的整轮历史，不拆散问答。
+        while size() > _LOCAL_MESSAGE_LIMIT and len(messages) > 2:
+            del messages[1]
+            while len(messages) > 2 and messages[1]["role"] != "user":
+                del messages[1]
+            retrieval["context_reduced"] = True
+        if size() <= _LOCAL_MESSAGE_LIMIT:
+            return _Generation(client, messages, context, evidence)
+
+        # 不截断数值、条件和出处。按检索顺序保留完整前缀，并同步收窄引用候选。
+        remaining = _LOCAL_MESSAGE_LIMIT - (size() - len(context))
+        selected: List[Dict[str, Any]] = []
+        for item in evidence:
+            block = self.render_context([item], question=question)
+            remaining -= len(block) + (len("\n\n---\n\n") if selected else 0)
+            if remaining < 0:
+                break
+            selected.append(item)
+        retrieval["context_reduced"] = True
+        scope = VersionQuery.parse(question)
+        comparison = _comparison_scope(question)
+        # 对比与多版本问题的关键依据可能分散在不同条目，无法完整容纳时保留摘录。
+        if not selected or len(selected) < len(scope.targets) or comparison is not None:
+            warnings.append("资料或问题较长，本次显示资料摘录，以免遗漏条件。可按版本或角色分开提问。")
+            return None
+        context = self.render_context(selected, question=question)
+        messages = self.build_messages(
+            question, selected, [], cite_sources=cite_sources, rendered_context=context,
+            missing_subjects=retrieval.get("missing_subjects", ()),
+        )
+        return _Generation(client, messages, context, selected)
+
     def answer(
         self,
         question: str,
@@ -805,59 +901,44 @@ class RagEngine:
         retrieval = self.collect_evidence(question, top_k=top_k, allow_web=allow_web, on_status=on_status)
         evidence = self.build_evidence(retrieval)
         cite_sources = bool(self.config.get("answer", "cite_sources", True))
-        # 候选引用清单（按证据顺序）。真正给前端的只保留回答里引用到的那几条，
-        # 见 _cited_citations；这里先把完整清单留着，用于统计被丢弃的条数。
-        all_citations = [_citation(item) for item in evidence] if cite_sources else []
-        web_used = bool((retrieval.get("web") or {}).get("used"))
         warnings = _retrieval_warnings(retrieval)
-
-        if not evidence:
-            if on_evidence:
-                on_evidence(evidence, None)
-            return AnswerResult(
-                text=_no_evidence_answer(retrieval),
-                citations=[],
-                web_used=web_used,
-                degraded=not self.llm_ready(),
-                warnings=warnings,
-                retrieval=_diagnostics(retrieval),
-                latency_ms=int((time.perf_counter() - started) * 1000),
-            )
-
-        if retrieval.get("current_version") or not self.llm_ready():
-            if on_evidence:
-                on_evidence(evidence, None)
-            text = _offline_answer(evidence, cite_sources, retrieval=retrieval)
-            citations = _cited_citations(text, all_citations)
-            return AnswerResult(
-                text=text,
-                citations=citations,
-                web_used=web_used,
-                degraded=True,
-                warnings=warnings,
-                retrieval=_with_uncited(_diagnostics(retrieval), len(all_citations), len(citations)),
-                latency_ms=int((time.perf_counter() - started) * 1000),
-            )
-
-        context = self.render_context(evidence, question=question)
+        plan = self._generation(question, retrieval, evidence, history, cite_sources, warnings)
+        if plan:
+            evidence = plan.evidence
         if on_evidence:
-            on_evidence(evidence, context)
-        messages = self.build_messages(
-            question, evidence, history, cite_sources=cite_sources, rendered_context=context,
-            missing_subjects=retrieval.get("missing_subjects", ()),
-        )
-        client = self.llm()
-        reply = client.chat(messages)
-        text = (reply.text or "").strip()
+            on_evidence(evidence, plan.context if plan else None)
+        all_citations = [_citation(item) for item in evidence] if cite_sources else []
+        text = ""
+        model = ""
+        generated = False
+        if plan:
+            try:
+                reply = plan.client.chat(plan.messages)
+                text = (reply.text or "").strip()
+                if not text:
+                    raise LLMError("模型没有返回正文。")
+                model = reply.model
+                generated = True
+            except LLMError as error:
+                if getattr(plan.client, "local", False) is not True:
+                    raise
+                warnings.append(_local_failure(error))
+            finally:
+                if isinstance(plan.client, LLMClient):
+                    plan.client.close()
+        if not generated:
+            text = (_offline_answer(evidence, cite_sources, retrieval=retrieval) if evidence
+                    else _no_evidence_answer(retrieval))
         citations = _cited_citations(text, all_citations)
         return AnswerResult(
             text=text,
             citations=citations,
-            candidate_sources=[] if citations else all_citations,
-            web_used=web_used,
+            candidate_sources=all_citations if generated and not citations else [],
+            web_used=bool((retrieval.get("web") or {}).get("used")),
+            degraded=not generated if evidence else not self.llm_ready(),
             warnings=warnings,
             retrieval=_with_uncited(_diagnostics(retrieval), len(all_citations), len(citations)),
-            model=reply.model,
+            model=model,
             latency_ms=int((time.perf_counter() - started) * 1000),
         )
 
@@ -915,9 +996,12 @@ class RagEngine:
 
         evidence = self.build_evidence(retrieval)
         cite_sources = bool(self.config.get("answer", "cite_sources", True))
+        warnings = _retrieval_warnings(retrieval)
+        plan = self._generation(question, retrieval, evidence, history, cite_sources, warnings)
+        if plan:
+            evidence = plan.evidence
         citations = [_citation(item) for item in evidence] if cite_sources else []
         web_used = bool((retrieval.get("web") or {}).get("used"))
-        warnings = _retrieval_warnings(retrieval)
         # sources 事件必须在拿到回答全文之前发出去（前端要立刻显示来源），所以这里
         # 先给完整清单；等 done 时再补一份「按真正引用过的编号收窄过」的清单。
         yield {"type": "sources", "citations": citations, "web_used": web_used, "warnings": warnings,
@@ -935,42 +1019,41 @@ class RagEngine:
             }
             return
 
-        if retrieval.get("current_version") or not self.llm_ready():
+        collected: List[str] = []
+        if plan:
+            try:
+                for piece in plan.client.stream(plan.messages):
+                    if piece:
+                        collected.append(piece)
+                        yield {"type": "token", "text": piece}
+                if not collected:
+                    raise LLMError("模型没有返回正文。")
+            except LLMError as error:
+                # 已送出正文后不能把另一份回答接在半句话后面。
+                if getattr(plan.client, "local", False) is not True or collected:
+                    yield {"type": "error", "message": secrets.scrub(str(error))}
+                    return
+                warnings.append(_local_failure(error))
+            except Exception as error:  # noqa: BLE001
+                yield {"type": "error", "message": secrets.scrub(f"生成回答失败：{error}")}
+                return
+            finally:
+                if isinstance(plan.client, LLMClient):
+                    plan.client.close()
+
+        if not collected:
             text = _offline_answer(evidence, cite_sources, retrieval=retrieval)
             yield {"type": "token", "text": text}
-            cited = _cited_citations(text, citations)
-            yield {
-                "type": "done",
-                "latency_ms": int((time.perf_counter() - started) * 1000),
-                "degraded": True,
-                "citations": cited,
-                "candidate_sources": [],
-                "retrieval": _with_uncited(_diagnostics(retrieval), len(citations), len(cited)),
-            }
-            return
-
-        messages = self.build_messages(question, evidence, history, cite_sources=cite_sources,
-                                       missing_subjects=retrieval.get("missing_subjects", ()))
-        collected: List[str] = []
-        try:
-            for piece in self.llm().stream(messages):
-                if piece:
-                    collected.append(piece)
-                    yield {"type": "token", "text": piece}
-        except LLMError as error:
-            yield {"type": "error", "message": secrets.scrub(str(error))}
-            return
-        except Exception as error:  # noqa: BLE001
-            yield {"type": "error", "message": secrets.scrub(f"生成回答失败：{error}")}
-            return
-
-        cited = _cited_citations("".join(collected), citations)
+        else:
+            text = "".join(collected)
+        cited = _cited_citations(text, citations)
         yield {
             "type": "done",
             "latency_ms": int((time.perf_counter() - started) * 1000),
-            "degraded": False,
+            "degraded": not collected,
+            "warnings": warnings,
             "citations": cited,
-            "candidate_sources": [] if cited else citations,
+            "candidate_sources": citations if collected and not cited else [],
             "retrieval": _with_uncited(_diagnostics(retrieval), len(citations), len(cited)),
         }
 
@@ -1018,6 +1101,7 @@ def _diagnostics(retrieval: Dict[str, Any]) -> Dict[str, Any]:
         # 把被筛掉多少条摆出来，用户才知道该往下调还是换问法。
         "min_relevance": retrieval.get("min_relevance", 0.0),
         "dropped_low_relevance": int(retrieval.get("dropped_low_relevance") or 0),
+        "context_reduced": bool(retrieval.get("context_reduced")),
         "web_attempted": bool(web.get("attempted")),
         "web_used": bool(web.get("used")),
         "web_pages": int(web.get("pages") or 0),

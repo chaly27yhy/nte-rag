@@ -641,3 +641,16 @@ input, select, textarea, .form-grid > *, .form-stack > *, .row > *, .card-head >
 .source-grid .source-observation .desk-heading { gap:8px; }
 .source-grid .source-observation p { margin:8px 0 0; }
 @media (max-width:900px) { .source-grid { grid-template-columns:minmax(0,1fr); } }
+
+/* 设置中的连通性检查先给出可读结果，协议和响应折叠供排错。 */
+.connection-report {
+  margin-top:12px; padding:14px 16px; font-size:13px; line-height:1.65; overflow-wrap:anywhere;
+  border:1px solid var(--border); border-radius:var(--radius-md); background:var(--bg-input);
+}
+.connection-state { display:flex; align-items:center; flex-wrap:wrap; gap:4px 9px; color:var(--warn); }
+.connection-state.connected { color:var(--ok); }
+.connection-state span, .connection-report p { color:var(--text-mute); min-width:0; }
+.connection-report p { margin:6px 0; }
+.connection-report summary { cursor:pointer; color:var(--accent); width:fit-content; padding:4px 0; }
+.connection-report details { margin-top:6px; }
+.connection-report .log { max-width:100%; white-space:pre-wrap; }

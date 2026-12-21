@@ -3,11 +3,11 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from threading import Thread
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi import HTTPException
 
-from app.core import llm, providers
+from app.core import llm, providers, rag
 from app.core.autoupdate import _llm_configured
 from app.server.api import _apply_config
 from tools.test_upgrade import TemporaryLibrary
@@ -84,3 +84,136 @@ class LocalModelCases(TemporaryLibrary):
                 thread.join(2)
         self.assertEqual(calls, [("/v1/models", None), ("/v1/chat/completions", None)])
         self.assertFalse(self.config.has_secret("key_enc", "llm"))
+
+    def test_stream_distinguishes_valid_control_events_and_malformed_data(self):
+        self.select()
+        with llm.build_llm(self.config) as client:
+            response = MagicMock(status_code=200)
+            response.iter_lines.return_value = [
+                ": ping", "event: message", 'data: {"choices":[{"delta":{"role":"assistant"}}]}',
+                'data: {"choices":[{"delta":{"content":"正常"}}]}',
+                'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+                'data: {"choices":[],"usage":{"total_tokens":4}}', "data: [DONE]",
+            ]
+            with patch.object(client, "client") as http, patch.object(llm.logging, "warning") as warning:
+                http.return_value.stream.return_value.__enter__.return_value = response
+                self.assertEqual(list(client.stream([])), ["正常"])
+                warning.assert_not_called()
+                self.assertIsNone(client._parse_stream_line("data: {"))
+                self.assertIsNone(client._parse_stream_line('data: {"choices":[false]}'))
+                response.iter_lines.return_value = ['data: {"choices":[{"delta":{}}]}', "data:[DONE]"]
+                with self.assertRaisesRegex(llm.LLMError, "正文"):
+                    list(client.stream([]))
+                response.iter_lines.return_value = [
+                    'data: {"choices":[{"delta":{"content":"部分"}}]}', 'data: {"error":"internal detail"}']
+                stream = client.stream([])
+                self.assertEqual(next(stream), "部分")
+                with self.assertRaisesRegex(llm.LLMError, "流式响应中断"):
+                    next(stream)
+
+    def test_other_stream_formats_ignore_non_text_and_thoughts(self):
+        with llm.LLMClient(provider="gemini") as client:
+            event = {"candidates": [{"content": {"parts": [
+                {"thought": True, "text": "隐藏"}, {"text": "正文"}, {"non_text": {}}
+            ]}}]}
+            self.assertEqual(client._parse_stream_line("data: " + json.dumps(event)), "正文")
+            self.assertIsNone(client._parse_stream_line("[]"))
+        with llm.LLMClient(provider="anthropic") as client:
+            self.assertEqual(client._parse_stream_line('data: {"type":"message_start"}'), "")
+            line = 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"回答"}}'
+            self.assertEqual(client._parse_stream_line(line), "回答")
+            self.assertIsNone(client._parse_stream_line("data: bad"))
+
+    def test_empty_reply_does_not_pass_a_connection_test(self):
+        self.select()
+        with llm.build_llm(self.config) as client, patch.object(client, "chat") as chat:
+            chat.return_value.text = "  "
+            result = client.test_connection()
+            self.assertFalse(result["ok"])
+            self.assertIn("正文", result["error"])
+
+    def test_local_question_keeps_complete_citable_evidence_within_character_budget(self):
+        self.select()
+        q = "霜月的初始攻击是多少？"
+        facts = [dict(title=f"条目{i}", answer=(f"证据{i}" + "甲乙" * 220 + f"完整结尾{i}"),
+                      source_url=f"https://example.org/{i}") for i in range(8)]
+        retrieval = dict(question=q, facts=facts, chunks=[])
+        history = [dict(role=role, content="历史" * 900) for _ in range(3) for role in ("user", "assistant")]
+        client = MagicMock(local=True)
+        client.chat.return_value.text = "命中 [1] 和无效编号 [8]"
+        client.chat.return_value.model = "example"
+        client.stream.return_value = [client.chat.return_value.text]
+        with (patch.object(self.engine, "collect_evidence", side_effect=lambda *a, **kw: dict(retrieval)),
+              patch.object(self.engine, "llm", return_value=client)):
+            captures = []
+            answer = self.engine.answer(q, history, allow_web=False, on_evidence=lambda e, c: captures.append((e, c)))
+            self.assertTrue(answer.retrieval["context_reduced"])
+            evidence, context = captures[0]
+            self.assertTrue(0 < len(evidence) < 8)
+            self.assertTrue(all(row["text"] in context for row in evidence))
+            self.assertNotIn("证据7", context)
+            self.assertFalse(answer.degraded)
+            self.assertEqual([c["index"] for c in answer.citations], [1])
+            messages = client.chat.call_args.args[0]
+            self.assertLessEqual(sum(len(m["content"]) + 12 for m in messages), rag._LOCAL_MESSAGE_LIMIT)
+            self.assertNotIn("历史历史", str(messages))
+            self.assertIn(q, messages[-1]["content"])
+            events = list(self.engine.stream_answer(q, history, allow_web=False))
+            self.assertEqual(events[-1]["citations"], answer.citations)
+            self.assertEqual(len(next(e for e in events if e["type"] == "sources")["citations"]), len(evidence))
+            self.assertTrue(events[-1]["retrieval"]["context_reduced"])
+            client.local = False
+            complete = self.engine.answer(q, history, allow_web=False)
+            self.assertFalse(complete.retrieval["context_reduced"])
+            self.assertEqual(len(complete.citations), 2)
+            self.assertIn("历史历史", str(client.chat.call_args.args[0]))
+
+    def test_context_rejection_and_offline_service_keep_the_local_excerpt(self):
+        self.select()
+        self.kb.add_fact(title="明灯·初始生命", answer="明灯的初始生命为1199。", source_url="https://example.org/hero")
+        q = "明灯的初始生命是多少？"
+        for error, hint in (("request exceeds available context size", "上下文不足"),
+                            ("connection refused", "测试模型连接")):
+            client = MagicMock(local=True)
+            client.chat.side_effect = llm.LLMError(error)
+            client.stream.side_effect = llm.LLMError(error)
+            with patch.object(self.engine, "llm", return_value=client):
+                answer = self.engine.answer(q, allow_web=False)
+                self.assertTrue(answer.degraded)
+                self.assertIn("1199", answer.text)
+                self.assertIn(hint, " ".join(answer.warnings))
+                events = list(self.engine.stream_answer(q, allow_web=False))
+                self.assertEqual(events[-1]["type"], "done")
+                self.assertEqual(events[-1]["citations"], answer.citations)
+                self.assertEqual(events[-1]["warnings"], answer.warnings)
+                self.assertEqual(events[-2]["text"], answer.text)
+                client.local = False
+                with self.assertRaises(llm.LLMError):
+                    self.engine.answer(q, allow_web=False)
+                self.assertEqual(list(self.engine.stream_answer(q, allow_web=False))[-1]["type"], "error")
+
+    def test_never_join_two_answers_after_partial_generation(self):
+        self.select()
+        self.kb.add_fact(title="明灯·初始生命", answer="明灯的初始生命为1199。", source_url="https://example.org/hero")
+        def broken():
+            yield "开头"
+            raise llm.LLMError("stream interrupted")
+
+        client = MagicMock(local=True)
+        client.stream.return_value = broken()
+        with patch.object(self.engine, "llm", return_value=client):
+            events = list(self.engine.stream_answer("明灯的初始生命是多少？", allow_web=False))
+        self.assertEqual([e["text"] for e in events if e["type"] == "token"], ["开头"])
+        self.assertEqual(events[-1]["type"], "error")
+
+    def test_oversize_single_record_falls_back_without_splitting_a_condition(self):
+        self.select()
+        facts = [dict(title="资格", answer="仅限" + "测" * 2000 + "维护完成后领取。")]
+        client = MagicMock(local=True)
+        with (patch.object(self.engine, "collect_evidence", return_value=dict(facts=facts, chunks=[])),
+              patch.object(self.engine, "llm", return_value=client)):
+            answer = self.engine.answer("谁可以领取？", allow_web=False)
+        client.chat.assert_not_called()
+        self.assertTrue(answer.degraded)
+        self.assertTrue(answer.retrieval["context_reduced"])
+        self.assertIn("资料摘录", " ".join(answer.warnings))

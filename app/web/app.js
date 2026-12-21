@@ -450,22 +450,48 @@ function bindEvents() {
  * 「测试连接」按钮：三个测试按钮原来是三段几乎一样的复制粘贴，
  * 只要有一处改了提示或错误处理，另外两处就会不一致。统一走这里。
  */
+function connectionReport(result, caption, outdated) {
+  const ok = !!result.ok;
+  const info = [result.model || result.provider || ''];
+  if (Number.isFinite(result.latency_ms) && result.latency_ms > 0) {
+    info.push(result.latency_ms < 1000 ? result.latency_ms + ' 毫秒' : (result.latency_ms / 1000).toFixed(1) + ' 秒');
+  }
+  if (Array.isArray(result.results)) info.push(result.results.length + ' 条搜索结果');
+  const note = ok ? result.sample : (result.error || result.errors?.[0] || '请核对设置后重试。');
+  return '<div class="connection-state ' + (ok && !outdated ? 'connected' : 'attention') + '">'
+    + icon(ok && !outdated ? 'i-check' : 'i-warn') + '<b>' + esc(caption) + '</b>'
+    + '<span>' + esc(info.filter(Boolean).join(' · ')) + '</span></div>'
+    + (outdated ? '<p>这是修改前的测试结果。请重新测试当前设置。</p>' : '')
+    + (note ? '<p>' + esc(ok ? '服务回复「' + note + '」' : note) + '</p>' : '')
+    + '<details><summary>查看技术详情</summary><pre class="log small">'
+    + esc(JSON.stringify(result, null, 2)) + '</pre></details>';
+}
+
 function bindTestButton(buttonId, endpoint, payload, okText, failText) {
   const button = $(buttonId);
   if (!button) return;
   button.addEventListener('click', async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
     const box = $(buttonId + '-result');
     if (box) {
       box.classList.remove('hidden');
       box.textContent = '正在测试…';
     }
     try {
-      const result = await api(endpoint, { method: 'POST', body: payload() });
-      if (box) box.textContent = JSON.stringify(result, null, 2);
-      toast(result.ok ? okText : failText, result.ok ? 'ok' : 'error');
+      const draft = payload();
+      const result = await api(endpoint, { method: 'POST', body: draft });
+      const outdated = JSON.stringify(draft) !== JSON.stringify(payload());
+      const caption = result.ok ? okText : failText;
+      if (box) box.innerHTML = connectionReport(result, caption, outdated);
+      if (!outdated) toast(caption, result.ok ? 'ok' : 'error');
     } catch (error) {
       if (box) box.textContent = describeError(error);
       else toast(describeError(error), 'error');
+    } finally {
+      button.disabled = false;
+      button.setAttribute('aria-busy', 'false');
     }
   });
 }

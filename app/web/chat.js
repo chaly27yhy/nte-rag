@@ -200,7 +200,9 @@ async function sendQuestion() {
           meta.push('本地命中 ' + (event.retrieval.facts + event.retrieval.chunks) + ' 条');
           if (event.retrieval.web_attempted) meta.push('联网抓取 ' + event.retrieval.web_pages + ' 页');
         }
-        if (event.degraded) meta.push('未启用 AI 总结');
+        if (Array.isArray(event.warnings)) warnings = event.warnings;
+        if (event.degraded) meta.push('本次未使用 AI 总结');
+        else if (event.retrieval?.context_reduced) meta.push('已精简本机模型的输入');
         body.innerHTML = presentAnswer(answerText, event, citations, question)
           + '<div class="meta-line">' + meta.map((m) => '<span>' + esc(m) + '</span>').join('')
           + (answerText ? '<button type="button" class="ghost cite-copy" data-copy-answer="1">'

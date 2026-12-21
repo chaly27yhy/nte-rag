@@ -424,13 +424,15 @@ class LLMClient:
                             chunk_seen = True
                             emitted = True
                             yield chunk
-                        elif line and line.strip() not in ("", "data: [DONE]"):
+                        elif chunk is None:
                             malformed += 1
                 if malformed:
                     logging.warning(
                         "[%s] 流式响应里有 %d 行无法解析（协议不匹配或服务端异常），已跳过",
                         self.provider, malformed,
                     )
+                if not emitted:
+                    raise LLMError("模型没有返回可显示的正文，请检查模型、输出长度与接口协议。")
                 return
             except (httpx.HTTPError, LLMError) as error:
                 last_error = error
@@ -493,49 +495,60 @@ class LLMClient:
             "completion": usage.get("candidatesTokenCount", 0),
         }
 
-    def _parse_stream_line(self, line: str) -> str:
+    def _parse_stream_line(self, line: str) -> Optional[str]:
+        """None 表示坏数据，空字符串表示合法的无正文帧，例如角色、心跳、用量及结束标记。"""
         line = (line or "").strip()
-        if not line:
+        if not line or line.startswith((":", "event:", "id:", "retry:")):
             return ""
-        if self.provider == "openai":
-            if not line.startswith("data:"):
-                return ""
-            body = line[5:].strip()
-            if body == "[DONE]":
-                return ""
-            try:
-                data = json.loads(body)
-            except json.JSONDecodeError:
-                return ""
-            choices = data.get("choices") or []
-            if not choices:
-                return ""
-            delta = choices[0].get("delta") or {}
-            return delta.get("content") or ""
-
-        if self.provider == "anthropic":
-            if not line.startswith("data:"):
-                return ""
-            try:
-                data = json.loads(line[5:].strip())
-            except json.JSONDecodeError:
-                return ""
-            if data.get("type") == "content_block_delta":
-                return (data.get("delta") or {}).get("text") or ""
-            return ""
-
-        # gemini SSE
         if line.startswith("data:"):
             line = line[5:].strip()
+        elif self.provider != "gemini":
+            return None
+        if not line or line == "[DONE]":
+            return ""
         try:
             data = json.loads(line)
         except json.JSONDecodeError:
-            return ""
-        candidates = data.get("candidates") or []
+            return None
+        if not isinstance(data, dict):
+            return None
+        if data.get("error") or data.get("type") == "error":
+            # HTTP 200 之后也可能收到流内错误。避免把部分回答显示成完整结果。
+            raise LLMError("服务在生成过程中报告错误，请检查模型服务状态或稍后重试。")
+        if self.provider == "openai":
+            choices = data.get("choices")
+            if not choices and data.get("usage") is not None:
+                return ""
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                return None
+            delta = choices[0].get("delta")
+            if delta is None and choices[0].get("finish_reason"):
+                return ""
+            if not isinstance(delta, dict):
+                return None
+            text = delta.get("content")
+            return "" if text is None else text if isinstance(text, str) else None
+
+        if self.provider == "anthropic":
+            if data.get("type") != "content_block_delta":
+                return "" if data.get("type") else None
+            delta = data.get("delta")
+            if not isinstance(delta, dict):
+                return None
+            text = delta.get("text", "")
+            return text if isinstance(text, str) else None
+
+        candidates = data.get("candidates")
         if not candidates:
-            return ""
-        parts = (candidates[0].get("content") or {}).get("parts") or []
-        return "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+            return "" if ("usageMetadata" in data or "promptFeedback" in data) else None
+        if not isinstance(candidates, list) or not isinstance(candidates[0], dict):
+            return None
+        content = candidates[0].get("content") or {}
+        parts = content.get("parts", []) if isinstance(content, dict) else None
+        if not isinstance(parts, list):
+            return None
+        return "".join(p["text"] for p in parts if isinstance(p, dict)
+                       and not p.get("thought") and isinstance(p.get("text"), str))
 
     # ------------------------------------------------------------------
     # 可用模型列表（解决「模型名会过时」的问题：直接问服务商要）
@@ -627,6 +640,8 @@ class LLMClient:
                 max_tokens=32,
                 retries=0,
             )
+            if not (reply.text or "").strip():
+                raise LLMError("服务已响应，但没有返回正文。请检查所选模型与输出长度。")
             result.update(
                 ok=True,
                 latency_ms=reply.latency_ms,

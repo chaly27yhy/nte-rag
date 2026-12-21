@@ -572,3 +572,40 @@ test('内置本机地址允许留空密钥，切换外部地址恢复预检', as
   await run('pullModels()');
   assert.equal(calls.length,before);
 });
+
+test('连通性检查会等待当前请求，不重复提交。旧设置与异常响应可见且安全转义', async () => {
+  let calls = 0;
+  let finish;
+  const { run, element } = page({
+    api() {
+      calls++;
+      return new Promise(resolve => { finish = resolve; });
+    }
+  });
+  run("toast = () => {}; api = services.api; bindTestButton('probe','/test',()=>({model:$('model').value}),'连接成功','连接失败')");
+  const check = element('probe');
+  const first = check.listeners.click();
+  assert.equal(check.disabled, true);
+  await check.listeners.click();
+  assert.equal(calls, 1);
+  element('model').value = '其他模型';
+  finish({ ok: true, model: '<script>', latency_ms: 400, sample: '<img>' });
+  await first;
+  assert.equal(check.disabled, false);
+  const html = element('probe-result').innerHTML;
+  assert.match(html, /400 毫秒/);
+  assert.match(html, /修改前/);
+  assert.doesNotMatch(html, /<script>|<img>/);
+  run("api = async () => { throw new Error('模拟失败'); }");
+  await check.listeners.click();
+  assert.equal(check.disabled, false);
+  assert.match(element('probe-result').textContent, /模拟失败/);
+});
+
+test('模型生成前回到资料摘录时显示最终提示和本次的引用', () => {
+  const { run } = page();
+  const html = run("renderSources([{index: 1, url:'https://example.org/note', title:'样例'}], false, ['本机模型的上下文不足，已显示资料摘录。'])");
+  assert.match(html, /上下文不足/);
+  assert.match(html, /查看依据/);
+  assert.match(html, /example.org/);
+});
