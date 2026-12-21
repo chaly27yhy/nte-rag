@@ -68,10 +68,23 @@ function newsTrack(item) {
     + '</b><i></i><small>' + esc(label) + '</small></span>').join('') + '</div>';
 }
 
+// 只有题目和公告都明确为同期结束的双角色时，才在封面上并列两位主角。
+function featureQuestion(item) {
+  const { question, note } = item.feature;
+  const [a, b] = item.subjects || [];
+  if (item.kind !== '卡池' || !a || !b || a === b || a.length + b.length > 6
+      || !item.end || !question.startsWith(a) || !question.includes('结束')
+      || !/(?:卡池|棋盘|」)同时结束(?:[，。]|$)/.test(note)
+      || ![a, b].every(name => item.title?.includes(name) && note.includes(name))) return question;
+  return a + '、' + b + '卡池何时结束？';
+}
+
 function renderLaunch() {
   const list = featuredEvents();
   const item = list.find(e => e.key === focusKey) || list[0];
+  $('edition-note').hidden = !item;
   if (!item) {
+    refreshScene('', []);
     const recent = knownEvents()[0];
     $('today').innerHTML = '<div class="sheet intro"><div class="mini-label">国服 · 本地资料</div>'
       + '<h2>想查哪个角色或活动？</h2>' + (recent ? evidence(recent)
@@ -91,21 +104,22 @@ function renderLaunch() {
   $('today').innerHTML = '<div class="headline-grid"><article class="sheet feature theme-' + Number(feature.order) + '">'
     + '<svg class="skyline" viewBox="0 0 400 228" aria-hidden="true"><use href="#night-harbour"/></svg>'
     + '<div class="feature-body"><div class="mini-label"><i></i>国服官网 · ' + esc(topic + tag)
-    + '</div><h2>' + esc(feature.question) + '</h2><div class="headline">' + newsHeadline(item) + '</div>'
+    + '</div><h2>' + esc(featureQuestion(item)) + '</h2><div class="headline">' + newsHeadline(item) + '</div>'
     + '<p class="feature-note">' + esc(note) + '</p></div>' + newsTrack(item)
     + '<div class="feature-foot"><details class="references"><summary>' + icon('i-book') + '查看公告依据 · '
     + new Set(primary.map(e => e.url)).size + ' 篇</summary>' + primary.map(evidence).join('') + '</details>'
     + watchButton(item.subjects[0] || item.kind, false) + '</div></article>'
     + '<aside class="sheet topics"><div class="desk-heading"><h3>版本问答</h3><span class="version-no">'
     + esc(item.version) + '</span></div><div class="news-list">'
-    + list.map((e, i) => '<button data-focus="' + esc(e.key) + '" aria-pressed="' + (item.key === e.key) + '">'
+    + list.map((e, i) => '<button data-kind="' + esc(e.kind) + '" data-focus="' + esc(e.key) + '" aria-pressed="' + (item.key === e.key) + '">'
       + '<span class="topic-icon">' + icon(badges[i]) + '</span><span><b>' + esc(e.feature.label) + '</b>'
       + '<small>' + esc(e.feature.hint) + '</small></span></button>').join('') + '</div>'
     + '<button class="ghost to-stream" data-stream="' + esc(item.version) + '">查看版本时间线' + icon('i-play')
-    + '</button></aside></div><div class="edition-note">' + icon('i-info')
-    + (ai ? '官网内容由 AI 摘要，待人工复核' : '已在本机核对 · AI 摘要')
-    + ' · 北京时间' + (PLAYER.unread ? '<button class="ghost" data-stream="">收藏有 ' + PLAYER.unread
-      + ' 项更新</button>' : '') + '</div>';
+    + '</button></aside></div>';
+  $('edition-summary').textContent = (ai ? '官网 AI 摘要，待人工复核' : '已在本机核对 · AI 摘要') + ' · 北京时间';
+  $('edition-updates').hidden = !PLAYER.unread;
+  $('edition-updates').textContent = PLAYER.unread ? '收藏有 ' + PLAYER.unread + ' 项更新' : '';
+  refreshScene(item.kind, item.subjects || []);
 }
 
 /* 保留可复制的原文与引用编号。涉及对比或多问时不收起其余结论。 */
@@ -295,7 +309,7 @@ function renderTimeline() {
     const revised = e.related ? '<p class="related">' + (state === '已修订' ? '后续修订' : '原计划')
       + '　' + sourceAnchor(e.related.url, e.related.published + ' · ' + e.related.title) + '</p>' : '';
     const term = e.subjects[0] || e.title;
-    return divider + '<article id="event-' + index + '" class="entry sheet ' + color + '"><div class="entry-top"><span class="eyeline">'
+    return divider + '<article id="event-' + index + '" data-kind="' + esc(e.kind) + '" class="entry sheet ' + color + '"><div class="entry-top"><span class="eyeline">'
       + esc([e.version, e.kind].filter(Boolean).join(' · ')) + '</span><span class="period">' + esc(state) + '</span>'
       + watchButton(term, false) + '</div><h3>' + esc(e.title) + '</h3>'
       + (range ? '<p class="period-range">' + icon('i-clock') + esc(range) + '</p>' : '')
@@ -332,6 +346,7 @@ async function loadPlayer() {
     if (ticket === playerSequence) paintPlayer(data);
   } catch (error) {
     if (ticket !== playerSequence) return;
+    $('edition-note').hidden = true;
     const html = emptyState('i-warn', '无法读取资料', describeError(error)) + '<button data-reload-player>重试</button>';
     ['today', 'events', 'compare-sheet'].forEach(id => { $(id).innerHTML = html; });
   }

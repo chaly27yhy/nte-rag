@@ -29,12 +29,18 @@ function page(services = {}) {
         addEventListener(name, fn) { this.listeners[name] = fn; },
         replaceChildren() { this.innerHTML = ''; },
         insertAdjacentHTML(_, html) { this.innerHTML += html; },
-        setAttribute() {}
+        setAttribute(name, value) { this[name] = value; },
+        getAttribute(name) { return this[name] || null; },
+        toggleAttribute(name, state) { this[name] = state; },
+        removeAttribute(name) { delete this[name]; }
       });
     }
     return controls.get(id);
   }
   doc.getElementById = element;
+  doc.documentElement = Object.assign(element('html'), {
+    dataset: {}, style: {setProperty(name, value) { this[name] = value; }}
+  });
   const context = vm.createContext({
     document: doc, window: { addEventListener() {} }, URL, URLSearchParams, services,
     AbortController, DOMException, TextDecoder, setTimeout, clearTimeout
@@ -608,4 +614,136 @@ test('模型生成前回到资料摘录时显示最终提示和本次的引用',
   assert.match(html, /上下文不足/);
   assert.match(html, /查看依据/);
   assert.match(html, /example.org/);
+});
+
+test('应用头像和封面独立保存，清除头像会恢复默认标签页图标', () => {
+  const { run, element } = page();
+  const root = element('html');
+  run("paintAppearance({})");
+  assert.equal(root.dataset.palette, 'dusk');
+  assert.equal(element('app-avatar').src, '/icon.png');
+  run("setArtwork('avatar',true); setArtwork('cover',true)");
+  const avatar = element('app-avatar').src;
+  assert.match(avatar, /^\/api\/ui\/artwork\/avatar\?v=\d+$/);
+  assert.equal(element('favicon').href, avatar);
+  assert.equal(root.dataset.scene, 'harbour');
+  run("paintAppearance({vivid:false,avatar_enabled:false,scene:'custom'})");
+  assert.equal(root.dataset.palette, 'classic');
+  assert.equal(root.dataset.scene, 'custom');
+  assert.match(root.style['--custom-scene'], /\/artwork\/cover/);
+  assert.doesNotMatch(root.style['--custom-scene'], /avatar/);
+  assert.equal(element('favicon').href, '/icon.png');
+  run("paintAppearance({vivid:false})");
+  assert.equal(root.dataset.scene, 'vector');
+  assert.equal(element('app-avatar').src, avatar);
+  run("setArtwork('avatar',false); setArtwork('cover',false)");
+  assert.equal(element('cover-preview').hidden, true);
+  assert.equal(element('favicon').href, '/icon.png');
+  assert.equal(element('app-avatar').src, '/icon.png');
+  assert.equal(root.style['--custom-scene'], 'none');
+});
+
+test('自动选图跟随内容和明暗主题，手选图片不被切换公告覆盖', () => {
+  const { run, element } = page();
+  const root = element('html');
+  run("paintAppearance({}); refreshScene('卡池')");
+  assert.equal(root.dataset.scene, 'harbour');
+  root.dataset.theme = 'light';
+  run('refreshScene()');
+  assert.equal(root.dataset.scene, 'train');
+  run("refreshScene('延期')");
+  assert.equal(root.dataset.scene, 'station');
+  run("paintAppearance({scene:'harbour',scene_background:true}); refreshScene('补偿')");
+  assert.equal(root.dataset.scene, 'harbour');
+  assert.equal(root.classList.contains('scene-background'), true);
+  run("paintAppearance({scene:'custom'})");
+  assert.equal(root.dataset.scene, 'train');
+  run("paintAppearance({scene:'https://invalid.test/no.png'})");
+  assert.equal(root.dataset.scene, 'train');
+  assert.equal(root.classList.contains('scene-background'), false);
+});
+
+test('无效图片回退默认外观，仍能清除损坏的副本', () => {
+  const { run, element } = page();
+  run("CURRENT_CONFIG={ui:{scene:'custom'}}; setArtwork('cover',true); setArtwork('avatar',true)");
+  element('avatar-preview').onerror();
+  assert.equal(element('app-avatar').src, '/icon.png');
+  assert.equal(element('avatar-delete').hidden, false);
+  assert.equal(element('html').dataset.scene, 'custom');
+  element('cover-preview').onerror();
+  assert.equal(element('html').dataset.scene, 'harbour');
+  assert.equal(element('cover-delete').hidden, false);
+  assert.match(element('cover-status').textContent,/读取失败/);
+});
+
+test('本机角色图会跟随主题与问答，固定封面独立于头像和色板', () => {
+  const {element,run} = page();
+  const root = element('html');
+  run("setPortraits(['jiuyuan','nanally','sakiri']); setArtwork('avatar',true); refreshScene('卡池')");
+  assert.equal(root.dataset.scene, 'jiuyuan');
+  assert.equal(element('portrait-credit').textContent, '同人封面 · 九原');
+  assert.equal(root.style['--portrait-scene'], 'url("/api/ui/artwork/jiuyuan")');
+  run("document.documentElement.dataset.theme='light'; refreshScene()");
+  assert.equal(root.dataset.scene, 'nanally');
+  run("refreshScene('延期', [])");
+  assert.equal(root.dataset.scene, 'nanally');
+  run("refreshScene('补偿')");
+  assert.equal(root.dataset.scene, 'sakiri');
+  run("paintAppearance({scene:'nanally', avatar_enabled:false, vivid:false}); refreshScene('延期')");
+  assert.equal(root.dataset.scene, 'nanally');
+  assert.equal(element('app-avatar').src, '/icon.png');
+  assert.equal(element('portrait-credit').textContent, '同人封面 · 娜娜莉');
+  assert.equal(root.classList.contains('portrait'), true);
+  run("setArtwork('cover',true); paintAppearance({scene:'custom'})");
+  assert.equal(root.dataset.scene, 'custom');
+  assert.equal(element('portrait-credit').hidden, true);
+  assert.equal(root.classList.contains('portrait'), false);
+});
+
+test('丢图、单图和旧设置均可回退，拒用未列出的本地或网络路径', () => {
+  const {element, run} = page();
+  const root = element('html');
+  run("setPortraits(['nanally','../other','https://invalid.test','constructor','avatar']); paintAppearance({scene:'sakiri'})");
+  assert.equal(run('portraits.join()'), 'nanally');
+  assert.equal(root.dataset.scene, 'nanally');
+  run("refreshScene('补偿'); paintAppearance({scene:'harbour'})");
+  assert.equal(root.dataset.scene, 'nanally');
+  run("setPortraits([]); paintAppearance({scene:'sakiri'})");
+  assert.equal(root.dataset.scene, 'train');
+  assert.equal(element('portrait-credit').hidden, true);
+  assert.equal(element('auto-portraits').hidden, true);
+  run("paintAppearance({scene:'auto',vivid:false})");
+  assert.equal(root.dataset.scene, 'vector');
+});
+
+test('卡池按主角匹配，不硬编码版本；明暗切换沿用当前卡池，固定选图优先', () => {
+  const {element, run} = page();
+  const root = element('html');
+  run("setPortraits(['nitsa','yiluoyi','jiuyuan','nanally','sakiri']); refreshScene('卡池',['妮夏','伊洛伊'])");
+  assert.equal(root.dataset.scene, 'nitsa');
+  run("document.documentElement.dataset.theme='light'; refreshScene()");
+  assert.equal(root.dataset.scene, 'yiluoyi');
+  run("refreshScene('卡池',['未来角色','九原','伊洛伊'])");
+  assert.equal(root.dataset.scene, 'jiuyuan');
+  run("refreshScene('延期',[]); refreshScene()");
+  assert.equal(root.dataset.scene, 'nanally');
+  run("paintAppearance({scene:'nitsa'}); refreshScene('补偿',[])");
+  assert.equal(root.dataset.scene, 'nitsa');
+  run("paintAppearance({}); refreshScene('补偿',[])");
+  assert.equal(root.dataset.scene, 'sakiri');
+});
+
+test('只有两位主角同期结束有明确依据时才并列卡池标题', () => {
+  const { run } = page();
+  const example = {
+    subjects:['甲乙','丙丁'], title:'甲乙与丙丁', kind:'卡池', end:'2026-12-02 00:00',
+    feature:{question:'甲乙的卡池什么时候结束？', note:'甲乙与丙丁的卡池同时结束。'}
+  };
+  const render = () => run('featureQuestion(' + JSON.stringify(example) + ')');
+  assert.equal(render(), '甲乙、丙丁卡池何时结束？');
+  example.title = '甲乙';
+  assert.equal(render(), example.feature.question);
+  example.title = '甲乙与丙丁';
+  example.feature.note = '甲乙、丙丁的卡池不同时结束。';
+  assert.equal(render(), example.feature.question);
 });

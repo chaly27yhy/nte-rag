@@ -146,6 +146,105 @@ def check(b: Browser, port: int, out: Path, temp: Path):
             if any(overflow):
                 issues.append([name, width, overflow])
     report = dict(layouts=len(VIEWS)*len(SIZES), overflow=issues, errors=js("window._errors"))
+    # 用内置图标和风景走与用户选图相同的 change 事件。上面的截图始终拍摄默认外观。
+    click("#tab-settings")
+    click("#appearance-jump")
+    wait_for("document.activeElement.id === 'appearance'")
+    click('[data-palette="classic"]')
+    wait_for("document.documentElement.dataset.palette === 'classic' && !CURRENT_CONFIG.ui.vivid")
+    for slot in ("avatar", "cover"):
+        js("""(async slot => {
+          const png = await (await fetch(slot === 'avatar' ? '/icon.png' : '/harbour.png')).blob();
+          const files = new DataTransfer();
+          files.items.add(new File([png], 'test.png', {type:'image/png'}));
+          const input = $(slot+'-file');
+          input.files = files.files;
+          input.dispatchEvent(new Event('change'));
+        })(""" + json.dumps(slot) + ")")
+        wait_for(f"!!artwork.{slot} && !$('{slot}-pick').disabled && $('{slot}-preview').naturalWidth>0")
+    wait_for("document.documentElement.dataset.scene === 'custom' && $('app-avatar').src === $('favicon').href")
+    click("#avatar-enabled")
+    wait_for("!CURRENT_CONFIG.ui.avatar_enabled && $('app-avatar').getAttribute('src') === '/icon.png'")
+    b.open(f"http://127.0.0.1:{port}/", settle=1.1)
+    wait_for("!!artwork.avatar && !!artwork.cover")
+    assert js("document.documentElement.dataset.palette === 'classic' && document.documentElement.dataset.scene === 'custom'")
+    click("#tab-settings")
+    click("#avatar-enabled")
+    wait_for("CURRENT_CONFIG.ui.avatar_enabled && $('app-avatar').src === $('favicon').href")
+    click('[data-scene-opt="auto"]')
+    wait_for("document.documentElement.dataset.scene === 'vector'")
+    click('[data-palette="dusk"]')
+    wait_for("document.documentElement.dataset.palette === 'dusk'")
+    click('#scene-background')
+    wait_for("document.documentElement.classList.contains('scene-background')")
+    for scene in ("train", "station", "harbour", "custom"):
+        click(f'[data-scene-opt="{scene}"]')
+        wait_for(f"document.documentElement.dataset.scene === '{scene}'")
+        click("#tab-chat")
+        wait_for("!!document.querySelector('.feature-body')")
+        for width, height in SIZES:
+            b.set_viewport(width, height)
+            assert js("""(() => {
+              const box = document.querySelector('.feature-body');
+              const art = getComputedStyle(box,'::before').backgroundImage;
+              const logo = $('app-avatar');
+              const panel = $('panel-chat');
+              return art.includes('""" + ('/artwork/cover' if scene == 'custom' else '/' + scene + '.png') + """')
+                && !art.includes('avatar') && logo.naturalWidth && logo.src === $('favicon').href
+                && panel.scrollWidth <= panel.clientWidth && box.getBoundingClientRect().right <= innerWidth;
+            })()"""), ("封面、头像或排版异常", scene, width, height)
+        b.set_viewport(1280, 840)
+        click("#tab-settings")
+    click('#scene-background')
+    wait_for("!document.documentElement.classList.contains('scene-background')")
+    js("window.confirm=()=>false")
+    click("#avatar-delete")
+    assert js("!!artwork.avatar")
+    js("window.confirm=()=>true")
+    for slot in ("avatar", "cover"):
+        click("#" + slot + "-delete")
+        wait_for(f"!artwork.{slot} && $('{slot}-delete').hidden")
+    assert js("api('/api/ui/artwork').then(slots => !slots.cover && !slots.avatar)")
+    assert not js("window._errors"), js("window._errors")
+    report["artwork_layouts"] = len(SIZES) * 4
+    # 角色图不入库。用临时图片检验五个只读槽位、选择保存与损坏回退。
+    folder = temp / "data" / "artwork"
+    web = Path(__file__).resolve().parents[1] / "app" / "web"
+    roles = ("nitsa", "yiluoyi", "jiuyuan", "nanally", "sakiri")
+    for key, source in zip(roles, ("harbour", "train", "station", "train", "harbour")):
+        shutil.copyfile(web / (source + ".png"), folder / (key + ".png"))
+    b.open(f"http://127.0.0.1:{port}/", settle=1.1)
+    wait_for("!!PLAYER && !!CURRENT_CONFIG && portraits.length === 5")
+    assert js("document.documentElement.dataset.scene === 'nitsa' && !$('portrait-credit').hidden")
+    js("applyTheme('light', false)")
+    assert js("document.documentElement.dataset.scene === 'yiluoyi'")
+    click('[data-focus="265609-1"]')
+    assert js("document.documentElement.dataset.scene === 'sakiri'")
+    for key in roles:
+        click("#tab-settings")
+        click("#appearance-jump")
+        wait_for(f"!!$('portrait-{key}').naturalWidth")
+        assert js("document.querySelector('[data-scene-opt=harbour]').hidden && !$('auto-portraits').hidden")
+        click(f'[data-scene-opt="{key}"]')
+        wait_for(f"CURRENT_CONFIG.ui.scene === '{key}'")
+        click("#tab-chat")
+        for width, height in SIZES:
+            b.set_viewport(width, height)
+            assert js("""(() => {
+                const box = document.querySelector('.feature-body');
+                const img = getComputedStyle(box,'::before').backgroundImage;
+                const panel = $('panel-chat');
+                return img.includes('/artwork/""" + key + """') && $('portrait-credit').textContent
+                  && panel.scrollWidth <= panel.clientWidth && $('app-avatar').getAttribute('src') === '/icon.png';
+            })()"""), ("角色封面异常", key, width, height)
+        b.set_viewport(1280, 840)
+    b.open(f"http://127.0.0.1:{port}/", settle=1.1)
+    wait_for("!!PLAYER && CURRENT_CONFIG?.ui?.scene === 'sakiri' && document.documentElement.dataset.scene === 'sakiri'")
+    (folder / "sakiri.png").write_bytes(b"bad image")
+    b.open(f"http://127.0.0.1:{port}/", settle=1.1)
+    wait_for("!!PLAYER && portraits.length === 4 && document.documentElement.dataset.scene === 'nitsa'")
+    assert js("$('portrait-credit').textContent.includes('妮夏') && !window._errors.length")
+    report["portrait_layouts"] = len(roles) * len(SIZES)
     (out / "layout.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     assert not issues and not report["errors"], report
     print(report)

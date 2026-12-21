@@ -1,0 +1,119 @@
+"""头像和自选封面可替换，本机角色插画只读。图片不进知识库或导出包。"""
+
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from zlib import crc32
+
+from fastapi import HTTPException, Request, Response
+
+from ..core import paths
+
+SLOTS = ("avatar", "cover")
+# 只识别下列本机文件。不扫描其他文件，不接受来自页面的路径或外链。
+PORTRAITS = ("nitsa", "yiluoyi", "jiuyuan", "nanally", "sakiri")
+MAX_BYTES = 4 * 1024 * 1024
+MAX_EDGE = 2048
+NO_CACHE = {"Cache-Control": "private, no-store"}
+
+
+def _target(slot: str, *, reading: bool = False) -> Path:
+    if slot not in SLOTS and not (reading and slot in PORTRAITS):
+        raise HTTPException(404, "没有这个图片位置")
+    base = paths.data_dir().resolve()
+    folder = base / "artwork"
+    target = folder / f"{slot}.png"
+    if folder.resolve() != folder or target.is_symlink():
+        raise HTTPException(400, "请使用本地图片文件")
+    return target
+
+
+def _check_png(data: bytes) -> None:
+    # 前端先实际解码。服务端不解压用户图片，另外限制文件类型、尺寸和体积。
+    if not (data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+            and data.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")):
+        raise HTTPException(400, "请选择完整的 PNG 图片")
+    if any(not 1 <= int.from_bytes(data[i:i + 4], "big") <= MAX_EDGE for i in (16, 20)):
+        raise HTTPException(400, "图片宽高均需在 1 至 2048 像素之间")
+    pos, seen_pixels = 8, False
+    while pos < len(data) - 12:
+        length = int.from_bytes(data[pos:pos + 4], "big")
+        kind = data[pos + 4:pos + 8]
+        if kind in (b"acTL", b"fcTL", b"fdAT"):
+            raise HTTPException(400, "请选择静态 PNG 图片")
+        end = pos + 8 + length
+        if end + 4 > len(data) or crc32(data[pos + 4:end]) != int.from_bytes(data[end:end + 4], "big"):
+            raise HTTPException(400, "图片数据损坏，请重新选择")
+        if kind == b"IDAT" and length:
+            seen_pixels = True
+        pos = end + 4
+    if pos != len(data) - 12 or not seen_pixels:
+        raise HTTPException(400, "图片数据不完整")
+
+
+def _save(target: Path, data: bytes) -> None:
+    target.parent.mkdir(exist_ok=True)
+    tmp = NamedTemporaryFile(dir=target.parent, delete=False)
+    try:
+        with tmp:
+            tmp.write(data)
+        Path(tmp.name).replace(target)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def _present(slot: str) -> bool:
+    try:
+        return _target(slot, reading=True).is_file()
+    except (OSError, HTTPException):
+        return False
+
+
+def register_artwork(app, check):
+    @app.get("/api/ui/artwork")
+    def list_artwork(request: Request, response: Response):
+        check(request)
+        response.headers.update(NO_CACHE)
+        return {
+            **{slot: _present(slot) for slot in SLOTS},
+            "portraits": [key for key in PORTRAITS if _present(key)],
+        }
+
+    @app.get("/api/ui/artwork/{slot}")
+    def get_artwork(slot: str, request: Request):
+        check(request)
+        try:
+            with _target(slot, reading=True).open("rb") as handle:
+                data = handle.read(MAX_BYTES + 1)
+        except OSError as error:
+            raise HTTPException(404, "未找到本机图片") from error
+        if len(data) > MAX_BYTES:
+            raise HTTPException(400, "图片太大，上限 4 MB")
+        _check_png(data)
+        return Response(data, media_type="image/png", headers=NO_CACHE)
+
+    @app.post("/api/ui/artwork/{slot}")
+    async def upload_artwork(slot: str, request: Request):
+        check(request)
+        target = _target(slot)
+        if request.headers.get("content-type", "").partition(";")[0].lower().strip() != "image/png":
+            raise HTTPException(400, "只支持 PNG 图片")
+        buffer = bytearray()
+        async for chunk in request.stream():
+            if len(buffer) + len(chunk) > MAX_BYTES:
+                raise HTTPException(400, "图片太大，上限 4 MB")
+            buffer.extend(chunk)
+        _check_png(buffer)
+        try:
+            _save(target, buffer)
+        except OSError as error:
+            raise HTTPException(409, "保存图片失败，请检查数据目录与剩余空间") from error
+        return {"ok": True}
+
+    @app.delete("/api/ui/artwork/{slot}")
+    def remove_artwork(slot: str, request: Request):
+        check(request)
+        try:
+            _target(slot).unlink(missing_ok=True)
+        except OSError as error:
+            raise HTTPException(409, "暂时无法清除这张图片") from error
+        return {"ok": True}

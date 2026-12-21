@@ -4095,7 +4095,20 @@ def test_fixes_round3() -> None:
     web_dir = root / "app" / "web"
     web_images = {item.relative_to(web_dir).as_posix() for item in web_dir.rglob("*")
                   if item.is_file() and item.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico")}
-    check("界面目录内的图片仅含本项目的应用图标", web_images == {"icon.png"}, str(sorted(web_images)))
+    import hashlib
+    permitted_art = {
+        "icon.png": "fc5e8bb786ac6a2b729af8b3c54fa776a0357cb6e8696ac294fc36d0e5db6e94",
+        "harbour.png": "afd880fafbfd1d039fbfcf28c12d459d5f36483dcdf9433d53281bef31cad7a4",
+        "train.png": "f0aa7822bccf5c5f663e73436948f9c92af063808c4bac905e0739bf41fbe784",
+        "station.png": "f17b7bca9a49430c6179cfc36dd5aa9271bd8438163b291f0c0fcc553597fba1",
+    }
+    check("分发图片仅含书本图标和三张城市风景，不含用户导入的头像、封面或壁纸",
+          web_images == set(permitted_art), str(sorted(web_images)))
+    check("内置图片与已核对的本地素材匹配",
+          all((web_dir / name).is_file() and hashlib.sha256((web_dir / name).read_bytes()).hexdigest() == digest
+              for name, digest in permitted_art.items()))
+    check("素材声明区分了自备图片、生成插图与官方发布",
+          "harbour.png" in notices and "ImageGen" in notices and "本机图片" in notices)
 
     # ---- 静态钉子 ----
     check("流式调用也会对 LLMError 重试（原来只捕 httpx.HTTPError，retries 形同虚设）",

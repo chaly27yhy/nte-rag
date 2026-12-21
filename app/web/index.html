@@ -1,15 +1,16 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="dark" data-palette="dusk">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark light" />
-<meta name="theme-color" content="#0c1420" />
+<meta name="theme-color" content="#101326" />
 <meta name="description" content="在本机查询《异环》资料、核对出处，也可按需连接模型和开启联网补查。" />
-<link rel="icon" href="/icon.png" type="image/png" />
+<link id="favicon" rel="icon" href="/icon.png" type="image/png" />
 <title>异环 RAG 知识助手</title>
 <link rel="stylesheet" href="/style.css" />
 <link rel="stylesheet" href="/desk.css" />
+<link rel="stylesheet" href="/appearance.css" />
 </head>
 <body>
 
@@ -46,7 +47,7 @@
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M10.4 5.6 4.6 11.4l5.8 5.8"/><path d="M4.6 11.4h9.2a5.6 5.6 0 0 1 0 11.2h-1.4"/></symbol>
 </svg>
 
-<!-- ============ 背景氛围层（纯 CSS/SVG 生成，不加载任何图片） ============ -->
+<!-- 没有本机角色封面时，经典蓝使用这张矢量插画。 -->
 <!-- 原创矢量插画。按主题重绘天空与灯光，单独放置渐变供 WebView2 引用。 -->
 <svg class="illustrations" width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
   <defs>
@@ -153,8 +154,8 @@
 <div id="app">
   <header class="topbar">
     <div class="brand">
-      <img class="logo" src="/icon.png" width="36" height="36" alt="" />
-      <div class="brand-name"><div class="title">异环助手</div><div class="subtitle" id="version-line">NTE · RAG</div></div>
+      <img id="app-avatar" class="logo" src="/icon.png" width="36" height="36" alt="" />
+      <div class="brand-name"><div class="title">异环助手<span class="fan-label">非官方</span></div><div class="subtitle" id="version-line">NTE · RAG</div></div>
     </div>
     <nav class="tabs" id="tabs" role="tablist" aria-label="功能导航">
       <button class="tab active" data-tab="chat" id="tab-chat" role="tab" aria-selected="true" aria-controls="panel-chat" tabindex="0" aria-label="查资料" title="查资料">
@@ -194,6 +195,12 @@
         <div class="chat-log" id="chat-log" role="log" aria-live="polite" aria-label="对话记录">
           <div class="launch" id="launch">
             <div id="today" aria-live="polite"><p class="muted">正在读取国服资料…</p></div>
+            <div class="edition-note" id="edition-note" hidden>
+              <svg class="i" aria-hidden="true"><use href="#i-info"/></svg>
+              <span id="edition-summary"></span>
+              <button class="ghost" id="edition-updates" data-stream="" hidden></button>
+              <span id="portrait-credit" hidden></span>
+            </div>
             <div class="starter-row"><span class="starter-title">继续探索</span>
               <div class="chips" id="starter-asks"></div>
               <button class="ghost" id="next-asks" title="换一批推荐问题" aria-label="换一批推荐问题"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
@@ -452,7 +459,9 @@
     <!-- ============ 设置 ============ -->
     <section class="panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings">
       <div class="card">
-        <div class="card-head"><h3>模型 API（可选）</h3></div>
+        <div class="card-head"><h3>模型 API（可选）</h3>
+          <button class="ghost" id="appearance-jump"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg>界面与外观</button>
+        </div>
         <p class="muted small">
           选择服务商、填写该服务的凭据，再选择模型。常见服务会自动填入地址。<br />
           API Key 在本机由 Windows DPAPI 加密保存。测试连接、获取模型或生成回答时，会发送给所选服务进行鉴权。<br />
@@ -512,11 +521,9 @@
         <div class="connection-report hidden" role="status" aria-live="polite" id="llm-test-result"></div>
       </div>
 
-      <div class="card">
+      <div class="card" id="appearance" tabindex="-1">
         <div class="card-head"><h3>界面与外观</h3></div>
-        <p class="muted small">
-          主题立即生效并记住选择。壁纸只读取你自己电脑上的图片——壁纸仅在本机显示。
-        </p>
+        <p class="muted small">主题和配色会自动保存。自选图片仅保存在本机，不随资料包导出。</p>
         <div class="row nowrap">
           <span class="muted small">主题</span>
           <div class="seg" id="theme-seg" role="group" aria-label="主题">
@@ -524,6 +531,68 @@
             <button data-theme-opt="light">亮色</button>
             <button data-theme-opt="system">跟随系统</button>
           </div>
+        </div>
+        <div class="row">
+          <span class="muted small">配色</span>
+          <div class="seg" id="palette-seg" role="group" aria-label="配色">
+            <button type="button" data-palette="dusk"><i aria-hidden="true"></i>海特洛</button>
+            <button type="button" data-palette="classic"><i aria-hidden="true"></i>经典蓝</button>
+          </div>
+        </div>
+        <div class="artwork-head">
+          <b>首页封面</b>
+          <label class="switch inline"><input type="checkbox" id="scene-background" /> 同时用作淡背景</label>
+        </div>
+        <div id="scene-options" role="group" aria-label="首页封面">
+          <button data-scene-opt="auto">
+            <svg id="auto-landscape" viewBox="0 0 400 228" aria-hidden="true"><use href="#night-harbour"/></svg>
+            <i id="auto-portraits" hidden aria-hidden="true"><span id="strip-nitsa"></span><span id="strip-yiluoyi"></span><span id="strip-jiuyuan"></span><span id="strip-nanally"></span><span id="strip-sakiri"></span></i>
+            自动切换
+          </button>
+          <button data-scene-opt="nitsa" hidden><img id="portrait-nitsa" alt="" loading="lazy"/>妮夏</button>
+          <button data-scene-opt="yiluoyi" hidden><img id="portrait-yiluoyi" alt="" loading="lazy"/>伊洛伊</button>
+          <button data-scene-opt="jiuyuan" hidden><img id="portrait-jiuyuan" alt="" loading="lazy"/>九原</button>
+          <button data-scene-opt="nanally" hidden><img id="portrait-nanally" alt="" loading="lazy"/>娜娜莉</button>
+          <button data-scene-opt="sakiri" hidden><img id="portrait-sakiri" alt="" loading="lazy"/>早雾</button>
+          <button data-scene-opt="harbour"><img alt="" loading="lazy" src="/harbour.png"/>海湾晚霞</button>
+          <button data-scene-opt="train"><img alt="" loading="lazy" src="/train.png"/>海滨列车</button>
+          <button data-scene-opt="station"><img alt="" loading="lazy" src="/station.png"/>雨后车站</button>
+          <button data-scene-opt="custom" id="scene-custom" hidden><i aria-hidden="true"></i>自选封面</button>
+        </div>
+        <p class="muted small" id="scene-tip"></p>
+        <div class="artwork-head">
+          <b>本机图片</b>
+          <label class="switch inline"><input type="checkbox" id="avatar-enabled" /> 使用自选头像</label>
+        </div>
+        <div class="artwork-grid">
+          <div class="artwork-slot" data-slot="avatar">
+            <div class="art-thumb"><img id="avatar-preview" src="/icon.png" alt="" /></div>
+            <div><b>应用头像</b><p class="muted small" id="avatar-status">使用书本图标</p></div>
+            <div class="art-actions">
+              <input type="file" id="avatar-file" accept="image/png" class="hidden" />
+              <button id="avatar-pick" aria-label="选择应用头像">选择图片</button>
+              <button id="avatar-delete" class="ghost" aria-label="清除应用头像" hidden>清除</button>
+            </div>
+          </div>
+          <div class="artwork-slot" data-slot="cover">
+            <div class="art-thumb">
+              <svg id="cover-fallback" class="i" aria-hidden="true"><use href="#i-image"/></svg>
+              <img id="cover-preview" hidden alt="" />
+            </div>
+            <div><b>自选封面</b><p class="muted small" id="cover-status">未导入封面</p></div>
+            <div class="art-actions">
+              <input type="file" id="cover-file" accept="image/png" class="hidden" />
+              <button id="cover-pick" aria-label="选择自选封面">选择图片</button>
+              <button id="cover-delete" class="ghost" aria-label="清除自选封面" hidden>清除</button>
+            </div>
+          </div>
+        </div>
+        <p class="small muted art-note">选用静态 PNG，头像建议正方形，封面建议横图。单张最多 4 MB，宽高均不超过 2048 像素。头像用于页头和浏览器标签页。清除只移除本机副本。</p>
+        <div class="art-links small">
+          <span class="muted">在浏览器查看官方发布</span>
+          <a href="https://www.taptap.cn/moment/761279970566735568" rel="noopener noreferrer" target="_blank">系列壁纸</a>
+          <a href="https://www.taptap.cn/moment/872543647214602987" rel="noopener noreferrer" target="_blank">海特洛表情包</a>
+          <a href="https://www.taptap.cn/moment/877138634124297815" rel="noopener noreferrer" target="_blank">同人创作指引</a>
         </div>
         <div class="row nowrap">
           <button class="ghost" id="wizard-reopen">
@@ -745,7 +814,7 @@
       <section id="wizard-intro" class="hidden" aria-labelledby="wizard-intro-title">
         <div class="welcome">
           <svg class="skyline" viewBox="0 0 400 228" aria-hidden="true"><use href="#night-harbour"/></svg>
-          <div class="mini-label">NTE · RAG　2.0</div>
+          <div class="mini-label">NTE · RAG　2.0 · 非官方</div>
           <h3 id="wizard-intro-title">欢迎使用异环助手</h3>
           <p>查公告、对比角色，收藏你关心的活动。</p>
         </div>
@@ -825,6 +894,7 @@
 <script src="/common.js"></script>
 <script src="/chat.js"></script>
 <script src="/knowledge.js"></script>
+<script src="/appearance.js"></script>
 <script src="/settings.js"></script>
 <script src="/player.js"></script>
 <script src="/maintenance.js"></script>

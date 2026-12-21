@@ -507,11 +507,16 @@ def run_selftest(port: int) -> int:
             js = httpx.get(f"{base}/app.js", timeout=5)
             css = httpx.get(f"{base}/style.css", timeout=5)
             icon = httpx.get(f"{base}/icon.png", timeout=5)
-            modules = ("common.js", "chat.js", "knowledge.js", "settings.js", "player.js", "maintenance.js", "desk.css")
+            modules = ("common.js", "chat.js", "knowledge.js", "settings.js", "player.js", "maintenance.js",
+                       "appearance.js", "desk.css", "appearance.css", "harbour.png", "station.png", "train.png")
             assets = [authed.get(f"{base}/{part}", timeout=5) for part in modules]
             view = authed.get(f"{base}/api/player", timeout=10)
             checks.append(("player_catalog", view.status_code == 200 and "roles" in view.json()
                            and "events" in view.json() and "arcs" in view.json()))
+            art = authed.get(f"{base}/api/ui/artwork", timeout=10)
+            slots = art.json() if art.status_code == 200 else {}
+            checks.append(("local_artwork", {"avatar", "cover"} <= slots.keys()
+                           and isinstance(slots.get("portraits"), list)))
             checks.append(("library_status", authed.get(f"{base}/api/library", timeout=10).status_code == 200))
             config = authed.get(f"{base}/api/config", timeout=10).json()
 

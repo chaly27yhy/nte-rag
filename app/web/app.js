@@ -16,10 +16,12 @@ function resolveTheme(mode) {
 function paintTheme() {
   const resolved = resolveTheme(THEME_MODE);
   document.documentElement.dataset.theme = resolved;
+  refreshScene();
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', resolved === 'light' ? '#f2f6f7' : '#0c1420');
+  if (meta) meta.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
   document.querySelectorAll('#theme-seg [data-theme-opt]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.themeOpt === THEME_MODE);
+    btn.setAttribute('aria-pressed', String(btn.dataset.themeOpt === THEME_MODE));
   });
 }
 
@@ -323,6 +325,7 @@ function bindEvents() {
   $('blocked-save').addEventListener('click', saveBlockedDomains);
 
   /* --- 主题 --- */
+  bindAppearance();
   $('theme-toggle').addEventListener('click', () => {
     applyTheme(resolveTheme(THEME_MODE) === 'dark' ? 'light' : 'dark', true);
   });
@@ -503,10 +506,10 @@ async function init() {
   bindLibrary();
   try {
     // 先拿到状态与服务商预设，再回填设置，否则下拉框是空的。
-    // 三者内部都会自己提示失败，不会把异常抛到这里。
+    // 先读取本机可用图片，避免角色封面加载前短暂显示风景。
     await loadState();
-    await Promise.all([loadProviders(), loadPlayer()]);
-    await loadConfig();
+    await Promise.all([loadProviders(), loadArtwork()]);
+    await Promise.all([loadConfig(), loadPlayer()]);
   } catch (error) {
     toast('初始化失败：' + describeError(error), 'error');
   }

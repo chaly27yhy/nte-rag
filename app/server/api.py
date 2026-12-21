@@ -41,6 +41,7 @@ from ..core.autoupdate import UpdateManager
 from ..core.fetch import Fetcher
 from ..core.ingest import load_seed, seed_fingerprint
 from ..core.library import Library
+from .artwork import register_artwork
 from .library_api import register_library
 from ..core.llm import DEFAULT_BASE_URLS, LLMError, build_embedder, build_llm, resolve_llm_endpoint
 from ..core.rag import RagEngine
@@ -240,7 +241,7 @@ class _LocalHostGuard(BaseHTTPMiddleware):
 
 # 内容安全策略：这个应用不需要从任何外部站点加载东西——界面脚本/样式的来源只有
 # 自己，模型与搜索都是服务端出网。所以除了「本机」一律关掉。
-# script-src 里没有 'unsafe-inline'：index.html 只有一行外链 <script src="/app.js">，
+# script-src 里没有 'unsafe-inline'：index.html 仅加载项目内的脚本文件，
 # 页面里没有内联脚本，代码也都是 addEventListener 而不是 onclick= 属性。
 # style-src 的 data: 给壁纸预览用；img-src 的 blob: 给导出的本地对象 URL。
 # CSP 是纵深防御（万一某个渲染汇点漏了转义），不是替代 esc()/renderMarkdown。
@@ -322,6 +323,7 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     # ------------------------------------------------------------------
 
     register_library(app, ctx, _check)
+    register_artwork(app, _check)
 
     @app.get("/")
     def index() -> Response:
@@ -348,15 +350,25 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     def desk_css() -> Response:
         return _static("desk.css", "text/css; charset=utf-8")
 
+    @app.get("/appearance.css")
+    def appearance_css() -> Response:
+        return _static("appearance.css", "text/css; charset=utf-8")
+
     @app.get("/{section}.js")
     def section_js(section: str) -> Response:
-        if section not in ("common", "chat", "knowledge", "settings", "player", "maintenance"):
+        if section not in ("common", "chat", "knowledge", "settings", "player", "maintenance", "appearance"):
             raise HTTPException(status_code=404, detail="没有这个页面模块")
         return _static(section + ".js", "application/javascript; charset=utf-8")
 
     @app.get("/icon.png")
     def app_icon() -> Response:
         return _static("icon.png", "image/png")
+
+    @app.get("/{scene}.png")
+    def scenery(scene: str) -> Response:
+        if scene not in ("harbour", "station", "train"):
+            raise HTTPException(status_code=404, detail="没有这张内置风景图")
+        return _static(scene + ".png", "image/png")
 
     @app.get("/style.css")
     def style_css() -> Response:

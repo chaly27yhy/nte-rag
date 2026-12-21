@@ -308,6 +308,7 @@ function fillConfig(config, saved = null, submittedForms = {}) {
 
   if (full || saved.ui) {
     const ui = config.ui || {};
+    paintAppearance(ui);
     applyTheme(ui.theme || 'dark', false);
     applyWallpaper(ui);
   }
