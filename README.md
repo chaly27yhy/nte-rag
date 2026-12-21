@@ -4,7 +4,7 @@
 
 **[下载 Windows 便携版（ZIP）](https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip)** · [发行说明与单文件版](https://github.com/chaly27yhy/nte-rag/releases/latest) · [项目主页](https://chaly27yhy.github.io/nte-rag/) · [English](README.en.md)
 
-适用于 Windows 10 / 11，无需另装 Python。当前公开正式版为 [v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4)（2026-12-14）；本分支为 **2.0.0 本地预览版**，尚未发布。
+适用于 Windows 10 / 11，无需另装 Python。当前正式版为 [v2.0.0](https://github.com/chaly27yhy/nte-rag/releases/tag/v2.0.0)（2026-12-22），内置国服资料批次 `cn-20261222.2`；历史版本见 [v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4)。
 
 > **准备从 v1.2.4 升级到 2.0？** 先看 [这次怎么升级（v1.2.4 → 2.0.0）](#升级与资料迁移)。已经打开新版却找不到旧资料？见 [恢复步骤](docs/troubleshooting.md#升级后看不到原来的资料)。
 
@@ -14,6 +14,12 @@
 
 ![2.0 深色首页，显示国服首期棋盘截止时间、依据和维护修订](docs/screenshots/v2/home.png)
 
+| 角色对比 | 版本时间线 |
+| --- | --- |
+| ![角色初始属性与弧盘横向对比](docs/screenshots/v2/compare.png) | ![按发布时间排列的版本时间线与即将截止列表](docs/screenshots/v2/timeline.png) |
+| **多源对照** | **外观与封面墙** |
+| ![两个独立站点双列并排依据与多源对照徽章](docs/screenshots/v2/multisource.png) | ![三组精简外观设置与六张内置封面墙](docs/screenshots/v2/appearance.png) |
+
 全新安装内置 **42 篇资料、109 个片段、270 条有效事实、0 项待复核**（国服公告收录至 2026 年 12 月 17 日，已写入 10 项人工复核结论，并补充限定池/返场池保底与礼遇计数规则及三次限号删档测试完整年份时间表）。已有资料库升级后会保留全部本机独有记录与手写笔记。
 
 | 模块 | 2.0 能做什么 |
@@ -22,7 +28,7 @@
 | **角色与弧盘对比** | 横向对比 19 名角色初始面板与 11 个弧盘同阶效果，仅在版本、等级与单位一致时显示差值，缺项留空不编造。 |
 | **版本时间线与收藏** | 按发布日查看活动、卡池、维护与延期修订，支持「即将截止」排序和本机收藏（上限 50 项）变动提醒。 |
 | **本机对话历史** | 对话自动保存在独立的 `data/chat_history.json`（上限 30 会话 / 60 消息 / 2 MiB），首页「最近对话」与输入框旁「历史」可一键恢复、删除或清空；不随资料导出包或快照分享。 |
-| **外观与背景** | 「设置 → 界面与外观」精简为 3 组（主题与配色 / 封面与背景 / 应用图标与向导）；默认开启角色或场景淡背景，支持海特洛与经典蓝两套配色、明暗主题和封面弹窗快捷开关。 |
+| **外观与背景** | 「设置 → 界面与外观」精简为 3 组（主题与配色 / 封面与背景 / 应用图标与向导）；默认开启角色或薄荷猫淡背景，支持海特洛与经典蓝两套配色、明暗主题和封面弹窗快捷开关。 |
 | **资料维护中心** | 预演合并、人工复核、勾选导出增量包、整库 SQLite 快照与恢复、来源健康检查分开管理；10 个可用来源入口（含新增的「异环信息站」角色与弧盘图鉴）与 7 个暂停入口分列展示。 |
 
 ---
@@ -45,7 +51,7 @@
 
 ### 这次怎么升级（v1.2.4 → 2.0.0）
 
-**试用 2.0 本地预览时请务必使用独立目录，不要直接覆盖旧版。**
+**从 v1.2.4 升级到 2.0.0 时请务必解压到独立空目录，不要直接覆盖旧版。**
 
 1. **找到旧资料并备份。** 打开旧版「关于 → 运行信息」，记下「数据目录」路径；等更新任务结束并完全退出 `NTE-RAG.exe`，把整个数据目录复制到新旧程序目录以外的位置（确认含 `knowledge.db` 与 `config.json`）。
 2. **解压新版到空目录，先别启动。** 将 2.0 ZIP 完整解压到新目录（或放入新单文件 EXE），保留新版自己的 `_internal\`。
@@ -80,7 +86,7 @@
 
 ## 使用说明
 
-以下快速流程适用于 2.0（详细图文见 [2.0 使用与维护指南](docs/v2.md)）；旧版 `v1.2.4` 正式版对应截图与说明折叠在下方。
+以下快速流程适用于 2.0（详细图文见 [2.0 使用与维护指南](docs/v2.md)）；历史版本 `v1.2.4` 对应截图与说明折叠在下方。
 
 ### 第一次使用
 
@@ -112,7 +118,7 @@
 - 问「国服 1.5 版本妮夏卡池什么时候结束？」或「国服 1.7 什么时候上线？」：明确提示缺证，不会跨版本张冠李戴。
 
 <details>
-<summary>查看 v1.2.4 正式版操作与界面截图（供仍在使用线上正式版的玩家参考）</summary>
+<summary>查看历史版本 v1.2.4 操作与界面截图（供仍在使用旧版的玩家参考）</summary>
 
 ![v1.2.4 问答页](docs/screenshots/02-chat-dark.png)
 
@@ -128,7 +134,7 @@ v1.2.4 连续追问示例：[1.6 → 1.7 缺证追问](docs/screenshots/08-versi
 
 </details>
 
-[2.0 完整使用指南](docs/v2.md) · [首次引导](docs/screenshots/v2/welcome.png) · [浅色主题](docs/screenshots/v2/day.png) · [角色对比](docs/screenshots/v2/compare.png) · [时间线](docs/screenshots/v2/timeline.png) · [来源状态](docs/screenshots/v2/health.png) · [验收记录](docs/validation-v2.md) · [模型抽检](docs/llm_eval_sample_20261222.md) · [更新日志](CHANGELOG.md)
+[2.0 完整使用指南](docs/v2.md) · [首次引导](docs/screenshots/v2/welcome.png) · [浅色主题](docs/screenshots/v2/day.png) · [多源对照](docs/screenshots/v2/multisource.png) · [外观与封面墙](docs/screenshots/v2/appearance.png) · [联网更新](docs/screenshots/v2/update.png) · [薄荷猫封面](docs/screenshots/v2/mintcat.png) · [角色对比](docs/screenshots/v2/compare.png) · [时间线](docs/screenshots/v2/timeline.png) · [来源状态](docs/screenshots/v2/health.png) · [验收记录](docs/validation-v2.md) · [模型抽检](docs/llm_eval_sample_20261222.md) · [更新日志](CHANGELOG.md)
 
 ---
 

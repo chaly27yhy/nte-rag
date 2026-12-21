@@ -1,6 +1,6 @@
 # 架构与数据流（现状速查）
 
-2026-12-22，按 2.0.0 本地构建（`b188e89` / `cn-20261222.1`）核对。用户操作与数据边界见[新版指南](v2.md)，测试条件和复现入口见[本地验收](validation-v2.md)。
+2026-12-22，按 2.0.0 正式版（`cn-20261222.2`）核对。用户操作与数据边界见[新版指南](v2.md)，测试条件和复现入口见[验收记录](validation-v2.md)。
 
 这一页回答「这个项目现在是怎么跑的」。
 「为什么这样设计、踩过哪些坑」见 [development.md](development.md)（环境、打包与踩坑记录）；
@@ -293,6 +293,8 @@ trust = 0.45 × 来源等级      official 1.0 / manual 0.95 / wiki 0.75 / seed 
 | 无模型字段、聊天开关与复制 | `app/core/field_answers.py`、`app/server/api.py`、`app/web/chat.js`、`app/web/player.js` |
 | 检索与排序 | `app/core/store.py`（`search_facts` / `search_chunks`） |
 | 问答链路与提示词 | `app/core/rag.py` |
+| 本机对话历史 | `app/core/chat_history.py` |
+| 内置封面与本机插画 | `app/server/artwork.py` |
 | HTTP 接口 | `app/server/api.py`、`app/server/library_api.py` |
 | 界面、外观和资料维护 | `app/web/index.html`、`style.css`、`desk.css`、`appearance.css`、`app.js`、`appearance.js`、`maintenance.js` |
 | 数据质量机制回归 | `tools/quality_check.py` |

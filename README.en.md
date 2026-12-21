@@ -4,7 +4,7 @@ Ask about characters, equipment (弧盘), and mainland China server announcement
 
 **[Download portable Windows ZIP](https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip)** · [Release notes & single-file EXE](https://github.com/chaly27yhy/nte-rag/releases/latest) · [Project homepage (Chinese)](https://chaly27yhy.github.io/nte-rag/) · [中文主文档](README.md)
 
-Requires Windows 10 / 11 with no separate Python install. The latest public release is [v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4) (December 14, 2026). **This branch is the 2.0.0 local preview** (not yet published).
+Requires Windows 10 / 11 with no separate Python install. The latest release is [v2.0.0](https://github.com/chaly27yhy/nte-rag/releases/tag/v2.0.0) (December 22, 2026) shipping data edition `cn-20261222.2`. Previous release: [v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4).
 
 > **Upgrading from v1.2.4?** Back up your entire data directory and follow [Upgrading & Migration](#upgrading--migration) below.
 
@@ -15,6 +15,8 @@ Requires Windows 10 / 11 with no separate Python install. The latest public rele
 A fresh installation ships **42 documents, 109 passages, 270 active facts, and 0 pending review items**, covering mainland China announcements through December 17, 2026 (including 10 human-confirmed reviews, the shared-pity / independent 50-120-200 milestone reward rule, and the full-year timeline of the three closed beta tests). Upgrades preserve all local records and handwritten notes.
 
 ![The 2.0 home screen showing a dated banner deadline and links to evidence](docs/screenshots/v2/home.png)
+
+More screenshots: [Multi-source citations](docs/screenshots/v2/multisource.png) · [Appearance & covers](docs/screenshots/v2/appearance.png) · [Online updates & source badges](docs/screenshots/v2/update.png) · [Mint Cat cover](docs/screenshots/v2/mintcat.png) · [Compare](docs/screenshots/v2/compare.png) · [Timeline](docs/screenshots/v2/timeline.png)
 
 - **Side-by-side multi-source evidence**: Citations from two or more independent domains render in a two-column grid on desktop with a **多源对照** badge.
 - **Collapsible home launch strip**: Once a chat begins, the hero banner collapses into a compact summary strip that can be expanded without clearing the conversation.

@@ -19,7 +19,7 @@
 > v1.2.4 Windows 构建包含 38 篇资料，共 100 个片段。它们包括 86 段原文摘录、4 篇公告复核摘要、2 篇 AI 公告摘要（10 段）。另有 266 条结构化事实。
 > 这些文本的权利归原站点与原作者所有，本项目不主张任何权利。
 
-### 2.0.0 本地预览 · cn-20261222.2
+### 2.0.0 · cn-20261222.2
 
 在 `cn-20261221.1` 与 `cn-20261222.1`（10 项人工复核确认 + 保底/礼遇规则）基础上，`cn-20261222.2` 补充 1 条带完整年份的核实事实（国服三次限号删档测试「奇点测试」「收容测试」「共存测试」时间表），消除百科跨切片年份歧义。国服官网的 4 篇增量摘要共 9 段、981 字符，另有 2 条历史卡池事实。原文为[9 月维护](https://yh.wanmei.com/m/news/gamebroad/20260902/263842.html)、[PC 预下载](https://yh.wanmei.com/m/news/gamebroad/20261215/265582.html)、[1.6 正式更新](https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html)和[延期通知](https://yh.wanmei.com/m/news/gamebroad/20261217/265658.html)。素材权利仍属原权利方。15 条排期索引关联现有公告片段，不计作额外文章。
 
@@ -52,7 +52,7 @@
 
 ## 2. 仓库审计档案与发行包
 
-基础快照由 `tools/seed_builder.py` 于 `2026-09-22T22:49:06` 生成。v1.1.0 在此基础上补录了 58 条复核记录和 4 篇官方公告摘要，新增公告覆盖至 2026 年 11 月 18 日。v1.1.1 增加了[国服 11 月 26 日维护公告](https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html)的 AI 摘要。v1.2.4 新增[国服 1.6 前瞻回顾](https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html)的 AI 摘要。来源与校对范围见[数据源清单](https://github.com/chaly27yhy/nte-rag/blob/v1.2.4/docs/data_sources_cn.md)。
+基础快照由 `tools/seed_builder.py` 于 `2026-09-22T22:49:06` 生成。v1.1.0 在此基础上补录了 58 条复核记录和 4 篇官方公告摘要，新增公告覆盖至 2026 年 11 月 18 日。v1.1.1 增加了[国服 11 月 26 日维护公告](https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html)的 AI 摘要。v1.2.4 新增[国服 1.6 前瞻回顾](https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html)的 AI 摘要。来源与校对范围见[数据源清单](https://github.com/chaly27yhy/nte-rag/blob/main/docs/data_sources_cn.md)。
 
 以下各表按 v1.2.4 冻结的 `seed/seed_kb.json` 统计。构建 Windows 发行包时排除暂停的 BWIKI 异环专区（38 篇文档、66 段摘录和 472 条事实），以及 5 条从过时横幅或页脚抽取的事实。游民星空、3DM 的攻略保留正文，过滤过时横幅和站点页脚。便携版随包资料可在 `NTE-RAG/_internal/seed/seed_kb.json` 中核对。
 
@@ -89,7 +89,7 @@
 | `news.17173.com` | 1 | 0 | `manual`（人工录入） |
 | `static.cninfo.com.cn`（巨潮资讯网） | 1 | 0 | `official`（完美世界年报） |
 
-其中 60 条由人工录入，包含基础快照中的两条与 58 条后续复核记录。维护者提供的客户端实拍以文字记录入库，部分条目链接到游戏官站或公开图鉴作为查证入口。实拍依据及已知条件见[来源复查](https://github.com/chaly27yhy/nte-rag/blob/v1.2.4/docs/data_sources_cn.md#2026-11-19-来源复查)。
+其中 60 条由人工录入，包含基础快照中的两条与 58 条后续复核记录。维护者提供的客户端实拍以文字记录入库，部分条目链接到游戏官站或公开图鉴作为查证入口。实拍依据及已知条件见[来源复查](https://github.com/chaly27yhy/nte-rag/blob/main/docs/data_sources_cn.md#2026-11-19-来源复查)。
 
 ## 3. 使用方式
 
