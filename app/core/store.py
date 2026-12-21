@@ -125,6 +125,13 @@ CREATE TABLE IF NOT EXISTS facts (
 );
 CREATE INDEX IF NOT EXISTS idx_facts_topic ON facts(topic, status);
 CREATE INDEX IF NOT EXISTS idx_facts_status ON facts(status);
+CREATE TABLE IF NOT EXISTS fact_links (
+    fact_id INTEGER NOT NULL REFERENCES facts(id) ON DELETE CASCADE,
+    source_url TEXT NOT NULL,
+    publisher TEXT NOT NULL,
+    reading TEXT NOT NULL,
+    PRIMARY KEY(fact_id, source_url, reading)
+);
 -- idx_facts_title / idx_facts_bucket 不写在这里：它们依赖的列在**老库**里可能还不存在，
 -- CREATE INDEX 会在 _migrate() 补列之前就报 "no such column"（真实踩过）。
 -- 建索引放到 _migrate() 之后，见 _ensure_indexes()。

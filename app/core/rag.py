@@ -26,6 +26,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 from . import chunk as chunkmod
 from . import curation
+from . import provenance
 from . import secrets
 from . import versioning
 from .fetch import Fetcher, build_fetcher
@@ -56,6 +57,35 @@ _FIELD_TERMS = (
 _FIELD_PATTERNS = tuple(re.compile(terms, re.I) for terms in _FIELD_TERMS)
 _COMPARE_NAMES_RE = re.compile(r"「[^」]*」|『[^』]*』|“[^”]*”|(?P<separator>以及|、|和|与|及|跟)")
 ComparisonScope = tuple[List[str], str, re.Pattern[str]]
+_POOL_END_QUESTION = re.compile(
+    r"(?:请问)?(?:异环)?(?:国服)?[「『“]?([\u4e00-\u9fff]{1,10})[」』”]?的(?:限定)?(?:卡池|棋盘)"
+    r"(?:什么时候|何时|哪天|几号|几点)(?:结束|截止|关闭|下架)[?？。]?"
+)
+
+
+def _pool_deadline_subject(question: str) -> str:
+    found = _POOL_END_QUESTION.fullmatch(re.sub(r"\s+", "", question))
+    if (not found or versioning.OTHER_SERVER.search(question)
+            or re.search(r"版本|现在|当前|本期|这次|上半|下半|限定|常驻|这期|最新|本次|下期|角色|这个|他们|她们", found[1])):
+        return ""
+    return found[1]
+
+
+def _current_caveat(question: str) -> str:
+    """未在游戏内验证的动态信息，保留历史出处并明确可回答的范围。"""
+    if not re.search(r"当前|现在|目前|今天|最新|还(?:能|可以|有)|仍(?:能|可|有)", question):
+        return ""
+    if re.search(r"兑换码|礼包码", question):
+        return "未实时验证兑换状态，无法确认哪些码现在仍可使用。下列资料仅供核对原始发放记录。"
+    if re.search(r"多少[个名位种]*角色|角色.{0,8}(?:总数|多少|几[位名])|几[名位个]角色", question):
+        return "无法据此确认当前角色总数。图鉴收录数和测试名单仅代表各自的统计范围。"
+    return ""
+
+
+_MAX_STAT = re.compile(
+    r"(?:请问)?(?:异环)?[「『“]?([\u4e00-\u9fff]{1,10})[」』”]?的?满级(?:的)?(?:基础)?"
+    r"(攻击|生命|防御)[力值]?(?:是|为|有)?(?:多少|几点|几)[?？。]?"
+)
 
 
 def _comparison_scope(question: str) -> Optional[ComparisonScope]:
@@ -258,7 +288,8 @@ class RagEngine:
         floor = float(self.config.get("kb", "min_relevance", 0.0) or 0.0)
         scope = VersionQuery.parse(question)
         # 版本复核可能排在多条同版活动之后。先扩展两路候选，再按题面限定范围。
-        pool = 64 if scope.targets or scope.current else 0
+        subject = "" if scope.targets or scope.current else _pool_deadline_subject(question)
+        pool = 64 if scope.targets or scope.current or subject else 0
         # 兼容 V1.6、ver 1.6 等写法，FTS 中的 V1.6 是一个词，与裸数字分词不同。
         query = question
         if scope.targets or scope.current:
@@ -273,7 +304,39 @@ class RagEngine:
             newest = (self.kb.latest_official_version(scope.region)
                       if scope.current and not (scope.upcoming or scope.previous) else "")
             facts, chunks, missing_versions = scope.select(facts, chunks, top_k, newest)
+        elif subject:
+            # 「某人的卡池何时结束」不能让其他角色、测试招募或另一个服的倒计时抢占首位。
+            def deadline(row):
+                body = row.get("answer") or row.get("text") or ""
+                return (subject in body and re.search("卡池|棋盘", body)
+                        and re.search(r"(?:至|到|截止|结束|关闭|[~—])[^。]{0,25}\d|\d[^。]{0,14}(?:截止|结束)", body)
+                        and versioning.same_region("国服", row.get("title", "") + body))
+
+            matched = [row for row in facts + chunks if deadline(row)]
+            ranked = sorted(matched, key=lambda row: (
+                row.get("source_type") == "official", row.get("relevance", 0)
+            ), reverse=True)
+            facts = [dict(row, version_order=i) for i, row in enumerate(ranked) if "answer" in row]
+            chunks = [dict(row, version_order=i) for i, row in enumerate(ranked) if "answer" not in row]
+            facts, chunks = facts[:max(4, top_k // 2)], chunks[:max(6, top_k)]
+        field_gap = ""
+        stat = _MAX_STAT.fullmatch(re.sub(r"\s+", "", question))
+        if stat and not (scope.current or scope.targets or versioning.OTHER_SERVER.search(question)):
+            name, field = stat[1].removesuffix("的"), stat[2]
+
+            def same_level(row):
+                text = row.get("title", "") + " " + (row.get("answer") or row.get("text") or "")
+                return (name in text and field in text and versioning.same_region("国服", text)
+                        and re.search(r"(?:满级|最高).{0,4}" + field + "|" + field + r".{0,4}满级", text))
+
+            facts = [f for f in facts if same_level(f)]
+            chunks = [c for c in chunks if same_level(c)]
+            if not facts and not chunks:
+                field_gap = f"资料不足，无法确认{name}的满级{field}。初始属性不能替代满级数值。"
         best = 0.0
+        for fact in facts:
+            if fact.get("id") and isinstance(self.kb, KnowledgeBase):
+                fact["supporting_urls"] = provenance.links(self.kb, fact)
         for item in list(facts) + list(chunks):
             best = max(best, float(item.get("relevance") or 0.0))
         return {
@@ -293,6 +356,9 @@ class RagEngine:
             "previous_version": scope.previous,
             "version_context": question[:2000] if scope.targets or scope.current else "",
             "requested_status": scope.field == "status",
+            "delayed_only": any(row.get("delayed_only") for row in facts + chunks),
+            "field_gap": field_gap,
+            "caveat": _current_caveat(question),
         }
 
     def collect_evidence(
@@ -348,6 +414,8 @@ class RagEngine:
         if needs_reference:
             return local
         if local.get("missing_versions") or (local.get("current_version") and not local["facts"] and not local["chunks"]):
+            local["gap_query"] = question
+        elif local.get("field_gap"):
             local["gap_query"] = question
         elif missing and comparison:
             local["missing_subjects"] = missing
@@ -529,6 +597,8 @@ class RagEngine:
                     # 叙事/世界观来源：引用时要标出来源类型
                     "tags": tags,
                     "source_class": "narrative" if NARRATIVE_TAG in tags else "data",
+                    "supporting_urls": item.get("supporting_urls") or [],
+                    "extraction": item.get("extraction") or "",
                 }
             )
 
@@ -592,6 +662,18 @@ class RagEngine:
             add(fact, "fact")
         for piece in chunks:
             add(piece, "chunk")
+        # 首屏中，同名实体的泛字段有时会挤在更切题的事实前面。
+        # 版本题已在上方独立返回。保留日期和时效问题原顺序，不改变可见证据集合。
+        if (len(evidence) > 1 and question and not retrieval.get("caveat")
+                and not re.search(r"\d\s*月\s*\d|20\d{2}[./-]\d", question)):
+            head = evidence[:OFFLINE_PREVIEW_LIMIT]
+            best = max(range(len(head)), key=lambda i: head[i]["relevance"])
+            # 0.15 是离线样本的保守试验阈值，不用于计算事实可信度。
+            if (best and head[best]["status"] != "conflict"
+                    and head[best]["relevance"] >= head[0]["relevance"] + 0.15):
+                evidence.insert(0, evidence.pop(best))
+                for index, item in enumerate(evidence[:best + 1], start=1):
+                    item["index"] = index
         return evidence
 
     @staticmethod
@@ -671,6 +753,10 @@ class RagEngine:
             )
         if missing_subjects:
             ask += f" 本次证据没有覆盖{'、'.join(missing_subjects)}的所问字段，请明确指出该缺口。"
+        if scope.field == "actual_clock":
+            ask += " 只认官方确认的实际开服时刻。若只有延迟通知，说明无法确认最终时间，不得采用维护原计划或推算。"
+        if caveat := _current_caveat(question):
+            ask += " 请保留以下证据限制。" + caveat
         if scope.snapshot_day:
             ask += (f" 按截至 {scope.snapshot_day} 已公布的排期，分别说明当时适用的版本和"
                     f" {scope.targets[0]} 的上线计划。只按排期判断，不能断言已实际开服。")
@@ -892,6 +978,11 @@ class RagEngine:
 
 def _citation(item: Dict[str, Any]) -> Dict[str, Any]:
     return {
+        "basis": provenance.label(item),
+        "version": item.get("version") or "",
+        "supporting_urls": item.get("supporting_urls") or [],
+        "summary_origin": "ai" if "AI 摘要" in (item["title"] + item.get("tags", "")) else "",
+        "extraction": item.get("extraction") or "",
         "index": item["index"],
         "title": item["title"],
         "url": item["url"],
@@ -944,11 +1035,15 @@ def _diagnostics(retrieval: Dict[str, Any]) -> Dict[str, Any]:
 
 def _no_evidence_answer(retrieval: Dict[str, Any]) -> str:
     missing = retrieval.get("missing_versions")
+    if retrieval.get("field_gap"):
+        return retrieval["field_gap"]
     if retrieval.get("previous_version"):
         if retrieval.get("current_version"):
             return "无法确认你指的上一版本。请写出参照版本，例如「国服 1.6 的上一版本叫什么？」。"
         return "现有公告无法确认参照版本与上一版本的连续排期或所问内容。请指定要查的版本号，或补充两版的官方公告。"
     if not missing and not retrieval.get("current_version"):
+        if not (retrieval.get("web") or {}).get("attempted"):
+            return "本地知识库没有找到能回答此问题的资料。本次未联网补查。可换用更具体的名称或补充相关资料。"
         return NO_EVIDENCE_ANSWER
     target = " " + "、".join(missing) + " 版本的这项信息" if missing else "当前实际运行的版本及所问内容"
     if missing and retrieval.get("snapshot_date"):
@@ -966,6 +1061,8 @@ def _no_evidence_answer(retrieval: Dict[str, Any]) -> str:
 
 def _retrieval_warnings(retrieval: Dict[str, Any]) -> List[str]:
     warnings = list((retrieval.get("web") or {}).get("errors") or [])
+    if retrieval.get("caveat"):
+        warnings.append(retrieval["caveat"])
     missing = retrieval.get("missing_subjects")
     if missing:
         warnings.append(f"本次证据未覆盖{'、'.join(missing)}的所问字段。")
@@ -989,13 +1086,15 @@ def _offline_answer(evidence: Sequence[Dict[str, Any]], cite_sources: bool = Tru
     retrieval = retrieval or {}
     if retrieval.get("requested_status"):
         heading = "以下官方公告明确说明了开服或维护完成情况。实时状态请以游戏内显示为准。"
+    elif retrieval.get("delayed_only"):
+        heading = "已收录的延迟公告未确认实际开服时刻。原计划不能证明服务器何时开放。"
     elif retrieval.get("after_version"):
         heading = f"以下是官方公告中紧接 {retrieval['after_version']} 的下一版本安排。前瞻只代表计划。"
     elif retrieval.get("upcoming_version"):
         heading = "已收录的官方公告列出了以下未来计划。下一版本的实际安排请以正式更新公告为准。"
     elif retrieval.get("current_version"):
         heading = "现有公告无法确认游戏当前运行的版本。下面是已收录的公告，前瞻只代表计划。"
-    lines = [heading, ""]
+    lines = [retrieval.get("caveat") or heading, ""]
     for item in offline_previews(evidence):
         title = item.get("title") or "未命名"
         url = item.get("url") or ""

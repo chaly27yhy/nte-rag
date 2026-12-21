@@ -44,6 +44,41 @@ class Sandbox(unittest.TestCase):
         self.engine = RagEngine(self.config, self.kb, self.search, self.fetch)
 
 
+class EvidenceValueCases(Sandbox):
+    def test_same_host_never_grants_independent_bonus(self):
+        fid = self.kb.add_fact(title="样本·攻击", answer="100", source_type="official",
+                               source_url="https://yh.wanmei.com/news/1.html", confidence=0.77)
+        fact = self.kb.get_fact(fid)
+        for url in ("https://yh.wanmei.com/m/news/1.html", "https://www.yh.wanmei.com./news/2",
+                    "https://yh.wanmei.com:443/news/2", "/news/3", "https://[abc"):
+            self.assertFalse(ingest._credit_multi_source(self.kb, fact, url))
+        self.assertEqual(self.kb.get_fact(fid)["confidence"], 0.77)
+        self.assertTrue(ingest._credit_multi_source(self.kb, fact, "https://other.example/a"))
+        self.assertFalse(ingest._credit_multi_source(self.kb, fact, "https://third.example/b"))
+        self.assertEqual(self.kb.get_fact(fid)["confidence"], 0.85)
+
+    def test_compared_units_and_calendar_order(self):
+        from app.core import consistency, dedupe
+
+        for left, right, match in [
+            ("11月12日", "12月11日", False), ("06月01日", "01月06日", False),
+            ("30%", "30点", False), ("10秒", "10%", False), ("-10", "10", False),
+            ("6月11日", "06月11日", True), ("薄荷的生日为：06月01日", "06月01号", True),
+            ("30％", "30.0%", True), ("8,424 点", "8424", True)
+        ]:
+            with self.subTest(left=left, right=right):
+                rows = [{"id": i, "title": "样本·数值", "answer": text,
+                         "source_url": f"https://source{i}.example/"} for i, text in enumerate((left, right))]
+                self.assertEqual(consistency.vote(rows)[0]["verdict"], "multi" if match else "conflict")
+                self.assertEqual(dedupe.compare(left, right)["action"], "duplicate" if match else "conflict")
+        self.assertFalse(consistency.is_value_like("3 次"))
+        self.assertFalse(consistency.is_value_like("6月1日"))
+        self.assertEqual(dedupe.compare("6月1日", "1月6日")["action"], "conflict")
+        self.assertEqual(dedupe.compare("6月1日", "06月01日")["action"], "duplicate")
+        self.assertFalse(consistency.typed_value("2025年2月29日"))
+        self.assertFalse(consistency.typed_value("1月2日至3月4日"))
+
+
 class VersionBoundaries(Sandbox):
     def test_next_release_does_not_skip_an_unrecorded_version(self):
         for version, day in (("1.4", "2026-09-24"), ("1.6", "2026-12-17")):
@@ -239,10 +274,86 @@ class VersionBoundaries(Sandbox):
         self.search.search.assert_not_called()
 
 
+class NoticeSelectionCases(Sandbox):
+    def test_initial_stats_do_not_prove_maximum(self):
+        q = "薄荷的满级攻击力是多少？"
+        self.kb.add_fact(title="薄荷·初始攻击", answer="薄荷的初始攻击为75。", source_url=URL)
+        self.kb.add_fact(title="别名·满级攻击", answer="别名的满级攻击为777。", source_url=URL + "b")
+        answer = self.engine.answer(q, allow_web=False)
+        self.assertFalse(answer.citations)
+        self.assertIn("无法确认薄荷的满级攻击", answer.text)
+        self.assertIn("75", self.engine.answer("薄荷的初始攻击是多少？", allow_web=False).text)
+        self.kb.add_fact(title="薄荷·满级攻击", answer="测试样本薄荷满级攻击为555。", source_url=URL + "c")
+        result = self.engine.answer(q, allow_web=False)
+        self.assertIn("555", result.text)
+        self.assertNotIn("777", result.text)
+
+    def test_time_sensitive_warnings_and_offline_scope(self):
+        for q, term, text in [
+            ("现在可以使用哪些兑换码？", "未实时验证", "开服兑换码示例"),
+            ("目前有多少名角色？", "无法据此确认当前角色总数", "开服角色名单")
+        ]:
+            self.kb.add_fact(title=text, answer=text, source_url=URL)
+            result = self.engine.answer(q, allow_web=False)
+            self.assertIn(term, result.text)
+            self.assertTrue(any(term in w for w in result.warnings))
+            streamed = "".join(e["text"] for e in self.engine.stream_answer(q, allow_web=False)
+                               if e["type"] == "token")
+            self.assertEqual(result.text, streamed)
+        self.assertNotIn("未实时验证", self.engine.answer("开服时有哪些兑换码？", allow_web=False).text)
+        self.assertIn("未联网补查", self.engine.answer("样例乙的卡池什么时候结束？", allow_web=False).text)
+
+    def test_actual_clock_requires_explicit_official_confirmation(self):
+        q = "国服 2.3 版本实际几点开服？"
+
+        def add(key, title, body, kind="official"):
+            self.kb.upsert_document(URL + key, title, key, source_type=kind, chunks=[body])
+
+        add("plan", "国服2.3版本更新公告", "2.3版本计划于2027年1月3日更新，原定维护时间为06:00至11:00。")
+        add("other", "国际服2.3版本公告", "国际服服务器已于10:00正式开服。")
+        add("early", "国服2.3版本前瞻", "服务器已于09:00正式开服。")
+        add("rumor", "国服2.3版本公告", "服务器已于10:00正式开服。", "community")
+        add("wrong", "国服2.2版本公告", "服务器已于12:00正式开服。")
+        add("negated", "国服2.3版本公告", "无法确认实际开服时间为12:00，活动将于12:30上线。")
+        self.assertFalse(self.engine.answer(q, allow_web=False).citations)
+        add("delay", "国服2.3版本维护公告", "2.3版本将延迟开服，原定维护窗口为06:00至11:00。")
+        result = self.engine.answer(q, allow_web=False)
+        self.assertIn("未确认实际开服时刻", result.text)
+        self.assertEqual(len(result.citations), 1)
+        self.assertFalse(self.engine.answer("国服2.3版本实际开服了吗？", allow_web=False).citations)
+        add("open", "国服2.3版本公告", "服务器已于12:45正式开服。")
+        for use_fts in (True, False):
+            self.kb.fts_enabled = use_fts
+            answer = self.engine.answer(q, allow_web=False)
+            self.assertIn("12:45", answer.text)
+            self.assertNotIn("原定维护窗口", answer.text)
+            self.assertEqual(len(answer.citations), 1)
+
+    def test_named_deadline_and_release_paragraph(self):
+        self.kb.add_fact(title="旧角色的卡池时间", answer="旧角色卡池至2026年1月3日结束。",
+                         source_type="official", source_url=URL + "old")
+        self.kb.upsert_document(URL, "国服2.3版本「测试题名」更新公告", "new", source_type="official",
+                                chunks=["国服2.3的活动从2027年1月3日版本更新后持续至2月12日。",
+                                        "国服2.3版本「测试题名」计划于2027年1月3日版本更新后开启。",
+                                        "国服2.3首期角色卡池，示例甲的棋盘开放至2027年2月1日05:59。"])
+        self.kb.upsert_document(URL + "intl", "国际服2.3版本卡池", "intl", source_type="official",
+                                chunks=["国际服示例甲的卡池将于2027年3月4日结束。"])
+        for use_fts in (True, False):
+            self.kb.fts_enabled = use_fts
+            result = self.engine.answer("示例甲的卡池什么时候结束？", allow_web=False)
+            self.assertIn("05:59", result.text)
+            self.assertNotIn("旧角色", result.text)
+            self.assertNotIn("国际服", result.text)
+            self.assertFalse(self.engine.answer("示例乙的卡池什么时候结束？", allow_web=False).citations)
+            rows = self.engine.build_evidence(self.engine.retrieve("国服2.3版本什么时候更新？"))
+            self.assertIn("测试题名", rows[0]["text"])
+
+
 class VersionCases(Sandbox):
     def setUp(self):
         super().setUp()
-        self.release = write_release_seed(SEED, self.folder / "release.json")
+        # 此组专门验证 11 月维护快照升级至 12 月 9 日前瞻时的行为。
+        self.release = write_release_seed(SEED, self.folder / "release.json", base_only=True)
         old = json.loads(self.release.read_text(encoding="utf-8"))
         old["documents"] = [doc for doc in old["documents"] if doc["url"] != PREVIEW]
         previous = self.folder / "old.json"
@@ -742,6 +853,36 @@ class VersionCases(Sandbox):
             self.assertNotIn("答谢", result.text)
 
 
+class ListDiscoveryCases(unittest.TestCase):
+    def test_failed_and_empty_first_pages_reach_the_report(self):
+        from app.core.sources import iter_source_pages
+
+        cfg = dict(kind="list", url="https://a.example/index.html", name="样例列表", max_pages=5)
+        for fail in (False, True):
+            fetcher = Mock()
+            if fail:
+                fetcher.get_html.side_effect = RuntimeError("服务不可用")
+            else:
+                fetcher.get_html.return_value = "<p>没有文章链接</p>"
+            skipped = []
+            self.assertEqual(list(iter_source_pages(cfg, fetcher, on_drop=skipped.append)), [])
+            fetcher.get_html.assert_called_once()
+            self.assertEqual(len(skipped), 1)
+            self.assertIn("失败" if fail else "首页", skipped[0])
+
+    def test_last_empty_page_can_end_a_valid_list_without_warning(self):
+        from app.core.sources import _enumerate_list
+
+        cfg = dict(url="https://a.example/index.html", name="样例列表", max_pages=3,
+                   page_pattern="index{p}.html")
+        fetcher, skipped = Mock(), []
+        fetcher.get_html.side_effect = ['<a href="story.html">游戏最新更新公告</a>', "<p>没有更多</p>"]
+        pages = _enumerate_list(cfg, fetcher, lambda _: None, on_drop=skipped.append)
+        self.assertEqual([p["url"] for p in pages], ["https://a.example/story.html"])
+        self.assertFalse(skipped)
+        self.assertEqual(fetcher.get_html.call_count, 2)
+
+
 class CandidateCases(unittest.TestCase):
     def test_database_candidates_use_a_snapshot_and_back_up_only_the_output(self):
         with patch.object(sys, "path", [str(Path(__file__).resolve().parent), *sys.path]):
@@ -797,6 +938,34 @@ class CandidateCases(unittest.TestCase):
             self.assertEqual(os.environ["NTE_RAG_DATA_DIR"], str(root))
 
 
+class PreviewOrderingCases(Sandbox):
+    def test_rank_topic_above_generic_entry_preserving_citations(self):
+        def fact(i, score):
+            return dict(title=f"道具·字段{i}", answer=f"条件{i}", source_url=f"https://sample.example/{i}",
+                        relevance=score, source_type="community")
+
+        rows = [fact(i, score) for i, score in enumerate((0.20, 0.24, 0.70, 0.50, 0.41, 0.99))]
+        sample = dict(question="如何获取这种道具？", facts=rows)
+        evidence = self.engine.build_evidence(sample)
+        self.assertEqual([r["index"] for r in evidence], list(range(1, 7)))
+        self.assertEqual([r["url"].split("/")[-1] for r in evidence], list("201345"))
+        self.assertIn("[1]", self.engine.render_context(evidence))
+        self.assertFalse(any("index" in r for r in rows))
+
+    def test_date_version_small_difference_and_conflict_keep_original_order(self):
+        rows = [dict(title="原始", answer="条目甲", relevance=0.50),
+                dict(title="次项", answer="条目乙", relevance=0.62)]
+        for sample in (
+            dict(question="条件是什么？", facts=rows),
+            dict(question="条件是什么？", facts=[rows[0], dict(rows[1], relevance=0.9, status="conflict")]),
+            dict(question="12月21日的条件是什么？", facts=[rows[0], dict(rows[1], relevance=0.9)]),
+            dict(question="现在可以用吗？", caveat="待核对", facts=[rows[0], dict(rows[1], relevance=0.9)]),
+            dict(question="2.1版本有哪些调整？", facts=[dict(rows[0], version_order=0),
+                                                   dict(rows[1], version_order=1, relevance=0.9)])
+        ):
+            self.assertEqual(self.engine.build_evidence(sample)[0]["title"], "原始")
+
+
 class DateCases(unittest.TestCase):
     def test_event_clock_does_not_become_an_article_timestamp(self):
         html = '<html><body><p>计划于<time datetime="2026-12-17">12月17日</time>上线。</p></body></html>'
@@ -834,6 +1003,55 @@ class DateCases(unittest.TestCase):
         self.assertIn("2027-01-05", versioning.schedule_note(
             "活动", "12月27日至1月5日", date(2027, 1, 6), "2026-12-25"))
         self.assertIn("前瞻", versioning.schedule_note("1.6版本前瞻", text, date(2026, 12, 18)))
+
+
+class StreamResponseCases(unittest.TestCase):
+    def test_decoded_html_and_json_respect_throttle_and_limit(self):
+        import gzip
+        import threading
+        import zlib
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from app.core.fetch import BlockedError, Fetcher
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                _, encoding, kind = self.path.split("/")
+                content = {"json": '{"ok":"异环"}', "html": "<p>异环</p>"}[kind].encode()
+                if encoding == "gzip":
+                    content = gzip.compress(content)
+                elif encoding == "deflate":
+                    content = zlib.compress(content)
+                self.send_response(200)
+                mime = "application/json" if kind == "json" else "text/html"
+                self.send_header("Content-Type", mime + "; charset=utf-8")
+                if encoding != "plain":
+                    self.send_header("Content-Encoding", encoding)
+                self.send_header("Content-Length", str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
+
+            def log_message(self, *args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            base = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with Fetcher(min_interval=0, timeout=5, respect_robots=False) as fetch:
+                    fetch.retries = 0
+                    with patch.object(fetch, "_throttle", wraps=fetch._throttle) as calls:
+                        for enc in ("plain", "gzip", "deflate"):
+                            with self.subTest(encoding=enc):
+                                self.assertEqual(fetch.get_html(f"{base}/{enc}/html"), "<p>异环</p>")
+                                self.assertEqual(fetch.get_json(f"{base}/{enc}/json"), {"ok": "异环"})
+                        self.assertEqual(calls.call_count, 6)
+                    fetch.max_bytes = 4
+                    with self.assertRaises(BlockedError):
+                        fetch.get_html(f"{base}/gzip/html")
+            finally:
+                server.shutdown()
+                thread.join(2)
 
 
 class UpdateCases(Sandbox):

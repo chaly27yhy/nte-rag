@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence
 from urllib.parse import quote, urljoin
 
-from . import secrets, wiki_api, wywyx
+from . import provenance, secrets, wiki_api, wywyx
 from .fetch import Fetcher, extract_content, extract_links
 
 # ----------------------------------------------------------------------
@@ -259,7 +259,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "link_pattern": r"/handbook/\d{6}/\d+\.shtml",
         "max_pages": 1,
         "max_items": 15,
-        "note": "攻略正文数千字，质量稳定",
+        "note": "路线及攻略参考。排除纯视频标题与推荐列表，不作数值确认。",
     },
     {
         "id": "3dm_guides",
@@ -272,7 +272,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "link_pattern": r"shouyou\.3dmgame\.com/gl/\d+\.html",
         "max_pages": 1,
         "max_items": 12,
-        "note": "列表页内嵌全文，正文可直接抽取",
+        "note": "历史攻略。近期列表未返回可识别的文章链接，恢复前不自动刷新。",
     },
     # 已移除「九游·异环攻略」：
     # 实测其内容存在疑似 AI 生成的事实污染（例如把《异环》与《绝区零》的角色混为一谈），
@@ -477,14 +477,23 @@ def iter_source_pages(
             return
 
         if kind == "list":
-            detail_links = _enumerate_list(source, fetcher, progress)
+            detail_links = _enumerate_list(source, fetcher, progress, on_drop=on_drop)
             progress(f"{source['name']}：发现 {len(detail_links)} 个页面")
+            metrics = source.get("_metrics", {})
+            metrics["links"] = len(detail_links)
+            seen = source.get("_seen", set())
             for index, link in enumerate(detail_links[:max_items]):
+                key = provenance.article_key(link["url"])
+                if key and key in seen:
+                    metrics["reused"] = metrics.get("reused", 0) + 1
+                    continue
                 progress(f"{source['name']}：抓取第 {index + 1}/{min(len(detail_links), max_items)} 篇")
                 item = _fetch_page(
                     source, link["url"], fetcher, fallback_title=link.get("title", ""), on_drop=on_drop
                 )
                 if item:
+                    if key:
+                        seen.add(key)
                     yield item
             return
 
@@ -726,6 +735,14 @@ def _fetch_page(
         reason = result.error or (f"HTTP {result.status}" if result.status else "没有响应")
         _report_drop(on_drop, f"{url}：{reason}")
         return None
+    if source.get("id") in ("official_broad", "official_news"):
+        key = provenance.article_key(result.final_url or url)
+        if not key.startswith("yh.wanmei.com/") or key != provenance.article_key(url):
+            _report_drop(on_drop, "官网链接跳转到其他页面，已跳过")
+            return None
+    if source.get("id") == "gamersky_handbook" and re.search(r"视频|实况录像|直播回放", result.title or fallback_title):
+        _report_drop(on_drop, "视频攻略仅保留作导航，不提取正文")
+        return None
     if len(result.text) < 120:
         _report_drop(on_drop, f"{url}：正文过短（{len(result.text)} 字），已跳过")
         return None
@@ -741,12 +758,16 @@ def _fetch_page(
     )
 
 
-def _enumerate_list(source: Dict[str, Any], fetcher: Fetcher, progress: Any) -> List[Dict[str, str]]:
+def _enumerate_list(
+    source: Dict[str, Any], fetcher: Fetcher, progress: Any, on_drop: Optional[Any] = None,
+) -> List[Dict[str, str]]:
     """列表页（含翻页）→ 详情页链接，按 URL 去重。"""
     base_url = source["url"]
     pattern = source.get("link_pattern", "")
     max_pages = int(source.get("max_pages", 1))
     page_pattern = source.get("page_pattern", "")
+    if not page_pattern:
+        max_pages = 1
     collected: Dict[str, Dict[str, str]] = {}
 
     for page_index in range(1, max_pages + 1):
@@ -762,12 +783,21 @@ def _enumerate_list(source: Dict[str, Any], fetcher: Fetcher, progress: Any) -> 
         try:
             html = fetcher.get_html(url)
         except Exception as error:  # noqa: BLE001
-            progress(f"{source['name']}：列表页失败 {secrets.scrub(str(error))[:80]}")
+            message = f"{source['name']} 第 {page_index} 页列表读取失败，{secrets.scrub(str(error))[:80]}"
+            progress(message)
+            _report_drop(on_drop, message)
             continue
         links = extract_links(html, url, pattern=pattern)
+        if source.get("id") in ("official_broad", "official_news"):
+            links = [link for link in links if re.fullmatch(
+                r"https://yh\.wanmei\.com/(?:m/)?news/[a-z]+/\d{8}/\d+\.html(?:[?#].*)?", link["url"])]
         for link in links:
             collected.setdefault(link["url"], link)
         if not links:
+            if page_index == 1:
+                message = f"{source['name']} 的列表首页没有可匹配的详情链接，请核对页面内容和链接规则。"
+                progress(message)
+                _report_drop(on_drop, message)
             break
     return list(collected.values())
 

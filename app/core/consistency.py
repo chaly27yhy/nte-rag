@@ -36,10 +36,12 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from datetime import date
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
-from . import versioning
+from . import provenance, versioning
 from .sources import CONSTRUCTION_DOMAINS, CONSTRUCTION_NOTE, NARRATIVE_TAG
 
 # 「值型」答案的长度上限：超过这个长度就认为是叙述性文字，不参与数值投票
@@ -72,7 +74,7 @@ _NON_WORD_RE = re.compile(r"[\W_]+")
 
 
 def domain_of(url: Any) -> str:
-    """URL 的注册域名（去掉 www. 与端口），用于判断来源是否独立。"""
+    """用于比较的主机名，忽略 www.、端口及末尾的根域点。"""
     text = str(url or "").strip()
     if not text:
         return ""
@@ -82,7 +84,7 @@ def domain_of(url: Any) -> str:
         # 畸形 URL（如 `http://[abc`）不能让整轮跨源裁决崩掉，按「无域名」降级。
         # 与 quality.host_of / search.site_of 保持同一口径。
         return ""
-    host = host.lower()
+    host = host.lower().rstrip(".")
     if host.startswith("www."):
         host = host[4:]
     return host
@@ -120,6 +122,32 @@ _MERGED_DOMAIN_RE = re.compile(r"并入[:：]\s*([A-Za-z0-9._\-]+)")
 def value_body(text: Any) -> str:
     """去掉「<实体> 的<字段>为：」模板前缀后的「值本体」。"""
     return _TEMPLATE_PREFIX_RE.sub("", str(text or "").strip(), count=1).strip()
+
+
+_CALENDAR_VALUE = re.compile(r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]")
+_SCALAR_VALUE = re.compile(
+    r"([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(%|点|秒|分钟|小时|天|次|级|环石|米)?"
+)
+
+
+def typed_value(text: Any) -> str:
+    """只识别完整日期或单一量值，保留月日顺序和单位。其余文本留给原规则。"""
+    body = unicodedata.normalize("NFKC", value_body(text)).rstrip("。")
+    body = re.sub(r"\s+", "", body)
+    found = _CALENDAR_VALUE.fullmatch(body)
+    if found:
+        year, month, day = found.groups()
+        try:
+            day_value = date(int(year or 2000), int(month), int(day))
+        except ValueError:
+            return ""
+        return "date:" + (day_value.isoformat() if year else day_value.isoformat()[5:])
+    scalar = _SCALAR_VALUE.fullmatch(body)
+    if not scalar:
+        return ""
+    number, unit = scalar.groups()
+    # 角色面板的「8,424 点」和「8424」是同一个值。
+    return "value:" + numbers(number)[0] + ("" if unit in (None, "点") else unit)
 
 
 def merged_domains(tags: Any) -> List[str]:
@@ -176,11 +204,12 @@ def _candidate(row: Mapping[str, Any]) -> Dict[str, Any]:
         "id": row.get("id"),
         "title": row.get("title"),
         "answer": row.get("answer"),
-        "signature": signature(row.get("answer")),
+        "signature": typed_value(row.get("answer")) or signature(row.get("answer")),
         "numbers": numbers(row.get("answer")),
         "confidence": float(row.get("confidence") or 0.0),
         "effective_from": str(row.get("effective_from") or "")[:10],
         "version": str(row.get("version") or ""),
+        "conditions": provenance.conditions(row),
         "domain": domain,
         # 一行可能背着多个来源域名：「并入:<域名>」是入库时同一件事的二次确认
         "domains": ([domain] if domain else []) + merged_domains(tags),
@@ -237,7 +266,7 @@ def vote(rows: Iterable[Mapping[str, Any]], min_domains: int = MIN_DOMAINS) -> L
         slot = slot_of(row)
         if not slot or not is_value_like(row.get("answer")):
             continue
-        if str(row.get("status") or "") == "superseded":
+        if str(row.get("status") or "active") not in ("active", "conflict"):
             continue
         if no_vote_reason(row):
             continue
@@ -248,7 +277,8 @@ def vote(rows: Iterable[Mapping[str, Any]], min_domains: int = MIN_DOMAINS) -> L
         bucket = groups.setdefault(slot, {"slot": slot, "by_domain": {}})
         bucket.setdefault("title", row.get("title"))
         for domain in item["domains"]:
-            current = bucket["by_domain"].get(domain)
+            publisher = provenance.publisher(domain)
+            current = bucket["by_domain"].get(publisher)
             if current is None or (
                 item["confidence"],
                 versioning.version_sort_key(item["version"]),
@@ -260,7 +290,8 @@ def vote(rows: Iterable[Mapping[str, Any]], min_domains: int = MIN_DOMAINS) -> L
             ):
                 # 同一域名在一个槽位里只投一票：留可信度最高、版本最新的那条。
                 # 版本必须先过 version_sort_key：「1.10」按字符串比会输给「1.9」。
-                bucket["by_domain"][domain] = item
+                bucket["by_domain"][publisher] = item
+                bucket.setdefault("hosts", {})[publisher] = domain
 
     results: List[Dict[str, Any]] = []
     for bucket in groups.values():
@@ -280,7 +311,7 @@ def vote(rows: Iterable[Mapping[str, Any]], min_domains: int = MIN_DOMAINS) -> L
         version_keys = {_version_key(c) for c in unique}
         if len(by_domain) < min_domains:
             verdict = VERDICT_SINGLE
-        elif len(version_keys) > 1:
+        elif len(version_keys) > 1 or len({c["conditions"] for c in unique}) > 1:
             verdict = VERDICT_VERSIONED
         elif len(signatures) == 1:
             verdict = VERDICT_MULTI
@@ -293,7 +324,7 @@ def vote(rows: Iterable[Mapping[str, Any]], min_domains: int = MIN_DOMAINS) -> L
                 "verdict": verdict,
                 "values": [c["answer"] for c in unique],
                 "numbers": [c["numbers"] for c in unique],
-                "domains": sorted(by_domain),
+                "domains": sorted(bucket["hosts"].values()),
                 "fact_ids": [c["id"] for c in unique],
                 "version_keys": sorted(f"{v or '-'}@{e or '-'}" for v, e in version_keys),
                 "facts": unique,

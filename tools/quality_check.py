@@ -1887,7 +1887,7 @@ def test_versioning() -> None:
           "meta = versioning.fact_meta(fact[\"title\"], fact[\"answer\"], url=url)" in ingest_src
           and "meta = versioning.fact_meta(title, answer, url=url)" in ingest_src
           and "meta = versioning.fact_meta(fact_title, answer, url=url)" in ingest_src
-          and ingest_src.count('date_kind=meta["date_kind"]') == 2
+          and ingest_src.count('date_kind=meta["date_kind"]') == 3
           and ingest_src.count('date_kind=candidate.get("date_kind", "")') == 3)
     rag_src = (root / "app" / "core" / "rag.py").read_text(encoding="utf-8")
     check("提示词里写明了「证据带版本标签时怎么答」",
@@ -1897,9 +1897,20 @@ def test_versioning() -> None:
     check("没有残留把入库日期写成「更新于」的证据头",
           "｜更新于" not in rag_src)
     seed_src = (root / "tools" / "seed_builder.py").read_text(encoding="utf-8")
-    check("种子导出/导入带上日期类型（否则重建后老库丢掉这个区分）",
-          '"date_kind": fact.get("date_kind", "")' in seed_src
-          and 'date_kind=str(fact.get("date_kind") or meta["date_kind"])' in ingest_src)
+    from app.core.ingest import load_seed
+    from contextlib import closing
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory() as folder, closing(KnowledgeBase(Path(folder) / "dates.db")) as test_db:
+        data = Path(folder) / "dates.json"
+        data.write_text(json.dumps({"facts": [{"title": "公告类型核对", "answer": "次日更新",
+                         "source_url": "https://example.org/1", "date_kind": "published",
+                         "effective_from": "2026-12-16", "version": "1.6"}]}), encoding="utf-8")
+        result = load_seed(test_db, None, data)
+        saved = test_db.get_fact(1) or {}
+        check("种子导出/导入带上日期类型（否则重建后老库丢掉这个区分）",
+              '"date_kind": fact.get("date_kind", "")' in seed_src and result["facts"] == 1
+              and saved.get("date_kind") == "published" and saved.get("effective_from") == "2026-12-16"
+              and saved.get("version") == "1.6")
 
 
 def test_consistency() -> None:
@@ -3703,9 +3714,10 @@ def test_audit_fixes_2026_09_23() -> None:
           not _is_grounded("甲" * 300, "前缀" + "甲" * 50 + "后缀"))
 
     # ---- superseded 的行不许再投票 ----
-    consistency_src = (root / "app" / "core" / "consistency.py").read_text(encoding="utf-8")
-    check("跨源投票排除已被取代（superseded）的行",
-          re.search(r'status[^\n]*==\s*"superseded"', consistency_src) is not None)
+    from app.core.consistency import vote
+    sample = {"id": 1, "title": "薄荷·初始攻击", "answer": "75", "source_url": "https://a.example/a"}
+    check("跨源投票仅保留有效证据，排除已取代和已撤回的行",
+          bool(vote([sample])) and not vote([dict(sample, status=s) for s in ("superseded", "revoked")]))
 
     # ---- 种子：有失败就不许写指纹（否则那些条目永不再导入）----
     ingest_src = (root / "app" / "core" / "ingest.py").read_text(encoding="utf-8")

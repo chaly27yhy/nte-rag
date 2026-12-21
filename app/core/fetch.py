@@ -701,6 +701,8 @@ class Fetcher:
     ) -> httpx.Response:
         """带退避重试的 GET，供 JSON/HTML 接口复用。"""
         last_error: Optional[Exception] = None
+        # 首次请求同样需要遵守主机间隔。后续重试由 _backoff 限速。
+        self._throttle(url)
         for attempt in range(self.retries + 1):
             if attempt:
                 self._backoff(attempt, url)
@@ -718,18 +720,24 @@ class Fetcher:
                     if streamed.status_code in COOLDOWN_STATUSES or cooldown > 0:
                         raise BlockedError(self._status_hint(streamed.status_code))
                     buffer = bytearray()
+                    deadline = time.monotonic() + self.timeout
                     for piece in streamed.iter_bytes():
                         buffer.extend(piece)
                         if len(buffer) > self.max_bytes:
                             raise BlockedError(
                                 f"接口返回内容过大（超过 {self.max_bytes // 1000} KB），已放弃解析"
                             )
-                    # 重新包装成「已读完」的 Response：流式读过之后原对象的 .content
-                    # 不再可用（httpx 会抛 StreamConsumed），而调用方习惯用
-                    # .content / .json() / .encoding / .url，所以显式构造一个。
+                        if time.monotonic() > deadline:
+                            raise httpx.ReadTimeout("接口响应体读取超出整体时限")
+                    # iter_bytes() 已解压。重建时沿用原编码头会让 HTTPX 再解压一次。
+                    # 保留字符集等元数据，传输方式和字节数应以已解码的正文为准。
+                    decoded_headers = {
+                        name: value for name, value in streamed.headers.items()
+                        if name.lower() not in {"content-encoding", "content-length", "transfer-encoding"}
+                    }
                     response = httpx.Response(
                         status_code=streamed.status_code,
-                        headers=streamed.headers,
+                        headers=decoded_headers,
                         content=bytes(buffer),
                         request=streamed.request,
                     )

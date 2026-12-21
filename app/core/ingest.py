@@ -15,6 +15,7 @@ import json
 import logging
 import re
 from collections import deque
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -22,8 +23,10 @@ from . import chunk as chunkmod
 from . import consistency
 from . import curation
 from . import dedupe
+from . import editions
 from . import env as env_mod
 from . import quality
+from . import provenance
 from . import secrets
 from . import tables
 from . import trust
@@ -63,7 +66,8 @@ def _page_key(url: str) -> str:
     return text.lower()
 
 
-def _credit_multi_source(kb: KnowledgeBase, existing: Dict[str, Any], url: str) -> bool:
+def _credit_multi_source(kb: KnowledgeBase, existing: Dict[str, Any], url: str,
+                         candidate: Optional[dict] = None) -> bool:
     """另一个独立来源写了同一件事 → 提高该条目的可信度。
 
     模型自评的 confidence 没有区分度（实测 90% 都在 0.9 以上），
@@ -79,6 +83,14 @@ def _credit_multi_source(kb: KnowledgeBase, existing: Dict[str, Any], url: str) 
         existing = fresh
     old_url = str(existing.get("source_url") or "")
     if not old_url or _page_key(old_url) == _page_key(url):
+        return False
+    # 站内转载、移动端路径、锚点和别名不能增加独立来源数。
+    if not all(value.strip().lower().startswith(("http://", "https://")) for value in (old_url, url)):
+        return False
+    before, after = consistency.domain_of(old_url), consistency.domain_of(url)
+    if not before or not after or before == after:
+        return False
+    if not provenance.corroboration(kb, existing, url, candidate):
         return False
     tags = str(existing.get("tags") or "")
     if MULTI_SOURCE_TAG in tags:
@@ -308,7 +320,7 @@ def store_table_facts(
                 fact["answer"],
                 candidate_url=url,
             )
-            if _credit_multi_source(kb, hit["fact"], url):
+            if _credit_multi_source(kb, hit["fact"], url, fact):
                 result["confirmed"] += 1
             continue
         tags = fact["tags"]
@@ -377,7 +389,7 @@ def store_api_facts(
         if hit and hit["action"] == "duplicate":
             result["duplicate"] += 1
             dedupe.merge_into(kb, hit["fact"], answer, candidate_url=url)
-            if _credit_multi_source(kb, hit["fact"], url):
+            if _credit_multi_source(kb, hit["fact"], url, fact):
                 result["confirmed"] += 1
             continue
         tags = str(fact.get("tags") or "")
@@ -631,6 +643,11 @@ def extract_facts(
         pre = candidate.get("dedupe") or {}
         if no_vote:
             pre = {}
+        if pre and not provenance.comparable(pre["fact"], candidate):
+            pre, action, target_id = {}, "new", None
+        target = kb.get_fact(target_id) if target_id else None
+        if target and (editions.protected(target) or not provenance.comparable(target, candidate)):
+            action, target_id = "new", None
         if pre.get("action") == "duplicate" and action in ("", "new", "duplicate"):
             stats["duplicate"] += 1
             dedupe.merge_into(
@@ -640,7 +657,7 @@ def extract_facts(
                 candidate_url=url,
                 candidate_confidence=candidate["confidence"],
             )
-            if _credit_multi_source(kb, pre["fact"], url):
+            if _credit_multi_source(kb, pre["fact"], url, candidate):
                 stats["confirmed"] += 1
             continue
         if pre.get("action") == "conflict" and action in ("", "new"):
@@ -655,14 +672,14 @@ def extract_facts(
             # 但它毕竟是一次独立表述，仍给已入库的高等级条目加一次「多源确认」。
             stats["filtered_authority"] += 1
             for item in candidate.get("similar") or []:
-                if _credit_multi_source(kb, item, url):
+                if _credit_multi_source(kb, item, url, candidate):
                     stats["confirmed"] += 1
                     break
             continue
         if action == "duplicate" and target_id:
             stats["duplicate"] += 1
             existing = kb.get_fact(target_id)
-            if _credit_multi_source(kb, existing or {}, url):
+            if _credit_multi_source(kb, existing or {}, url, candidate):
                 stats["confirmed"] += 1
             continue
         if action == "supersede" and target_id:
@@ -895,6 +912,7 @@ def _extract_page_facts(
                 report["duplicates"] += table.get("duplicate", 0)
                 report["conflicts"] += table.get("conflict", 0)
             if llm_pending:
+                report["model_pages"] = report.get("model_pages", 0) + 1
                 facts = extract_facts(
                     llm, kb, title=title, text=text, quality_label=quality_label,
                     max_facts=max_facts * (2 if tables.table_density(text) >= 0.3 else 1),
@@ -966,12 +984,18 @@ def ingest_sources(
     if source_ids:
         catalog = [item for item in catalog if item["id"] in set(source_ids)]
 
+    seen_articles: set[str] = set()
+    report["health"] = {}
     for source in catalog:
         if source.get("paused_reason"):
             report["errors"].append(f"{source['name']}：{source['paused_reason']}")
             report["dropped"] += 1
             continue
         progress(f"开始处理数据源：{source['name']}")
+        before = {key: report.get(key, 0) for key in
+                  ("pages", "failed", "filtered", "model_pages", "extraction_failed", "skipped")}
+        metrics = {"links": 0, "reused": 0}
+        source = {**source, "_metrics": metrics, "_seen": seen_articles}
         # 只留最近的若干条：一个被 WAF 全拦的来源会在这里堆上几百条字符串，
         # 而报告里最多只展示 5 条 + 一个总数。
         dropped: deque = deque(maxlen=200)
@@ -1016,7 +1040,8 @@ def ingest_sources(
                     text=page.text,
                     source_type=page.source_type,
                     published=page.published,
-                    meta={**page.meta, "quality": page.quality},
+                    meta={**page.meta, "quality": page.quality, "connector": source.get("kind", "page"),
+                          "parser_version": EXTRACTION_VERSION},
                 )
                 report["cleaned_lines"] += int(stored.get("removed_lines") or 0)
                 # 通过来源校验后，结构化字段可以独立于正文切片入库。
@@ -1069,6 +1094,26 @@ def ingest_sources(
                 report["errors"].append(f"{source['name']}：另有 {len(dropped) - 5} 个页面同样被跳过")
             report["details"].append({"source": source["name"], "dropped": len(dropped)})
             progress(f"{source['name']}：{len(dropped)} 个页面未能抓取，已跳过（详见更新报告）")
+        metrics.update({key: report.get(key, 0) - val for key, val in before.items()})
+        metrics["dropped"] = len(dropped)
+        metrics["message"] = secrets.scrub(dropped[0])[:180] if dropped else ""
+        metrics["checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        ok = metrics["pages"] + metrics["reused"]
+        issues = len(dropped) + metrics["failed"] + metrics["filtered"] + metrics["extraction_failed"]
+        if ok:
+            state = "partial" if issues else "ok"
+        elif cooldown_stop:
+            state = "blocked"
+        elif any("没有可匹配" in s for s in dropped):
+            state = "no_links"
+        else:
+            state = "failed" if issues else "empty"
+        metrics["state"] = state
+        key = "source_health:" + source["id"]
+        previous = json.loads(kb.get_meta(key, "{}"))
+        metrics["last_success"] = metrics["checked_at"] if ok else previous.get("last_success", "")
+        kb.set_meta(key, json.dumps(metrics, ensure_ascii=False))
+        report["health"][source["id"]] = metrics
 
     # 抓完一批后做一次跨来源一致性投票：同一件事被几个独立站点说过、说法是否一致。
     # 这是入库时**可观测的客观事实**，比模型自评的可信度靠谱；冲突只标记不覆盖。
@@ -1274,6 +1319,8 @@ def update_topic(
 def seed_fingerprint(seed_path: Any) -> str:
     """种子文件的内容指纹，用来判断「随程序分发的资料换了一批」。"""
     try:
+        if len(editions.parts(Path(seed_path))) > 1:
+            return editions.digest(Path(seed_path))[:16]
         data = Path(seed_path).read_bytes()
     except Exception:
         return ""
@@ -1328,7 +1375,7 @@ def load_seed(kb: KnowledgeBase, config: Any, seed_path: Any, on_progress: Optio
         report["skipped"] = True
         return report
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = editions.read(path)
     except Exception:
         report["skipped"] = True
         return report
@@ -1416,7 +1463,7 @@ def load_seed(kb: KnowledgeBase, config: Any, seed_path: Any, on_progress: Optio
                 )
             # 版本/生效时间：种子自带的优先（生成时算好），没有就现算一次
             # （官方新闻链接形如 /20260909/…，URL 里就带着日期）。
-            meta = versioning.fact_meta(title, answer, url=str(fact.get("source_url") or ""))
+            meta = editions.metadata({**fact, "title": title, "answer": answer, "source_url": url})
             # 种子可以带 `status`：`conflict` 表示这条与另一来源的同一槽位打架，
             # 必须原样进库（不许被当成 active 混进单一结论里），否则种子构建阶段
             # 保住的冲突到了导入阶段又会被抹平。白名单之外的取值一律按 active 处理。
@@ -1432,9 +1479,9 @@ def load_seed(kb: KnowledgeBase, config: Any, seed_path: Any, on_progress: Optio
                 source_type=fact.get("source_type", "seed"),
                 confidence=confidence,
                 extraction=extraction,
-                version=str(fact.get("version") or meta["version"])[:16],
-                effective_from=str(fact.get("effective_from") or meta["effective_from"])[:10],
-                date_kind=str(fact.get("date_kind") or meta["date_kind"]),
+                version=meta["version"],
+                effective_from=meta["effective_from"],
+                date_kind=meta["date_kind"],
                 status=status,
             )
             report["facts"] += 1
@@ -1451,5 +1498,10 @@ def load_seed(kb: KnowledgeBase, config: Any, seed_path: Any, on_progress: Optio
     # 并把失败数放进 report 供 UI/诊断看到。
     if report["failed"]:
         return report
+    if payload.get("edition"):
+        report["repairs"] = editions.repair(kb, payload)
+        report["edition"] = payload["edition"]
+        kb.set_meta("data_edition", payload["edition"])
+        kb.set_meta("data_as_of", payload.get("as_of", ""))
     kb.set_meta("seed_fingerprint", seed_fingerprint(path))
     return report

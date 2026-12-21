@@ -1,0 +1,230 @@
+{
+  "note": "由本次复检整理的候选检索题，未进入主库或人工基准。以北京时间 2026-12-21 复核。考察前三条离线摘要中预期来源和关键字，不能替代最终回答判分。",
+  "visible_top_k": 3,
+  "items": [
+    {
+      "id": "cn16-pc",
+      "question": "异环 1.6 PC 预下载多大？什么时候截止？",
+      "time_sensitive": true,
+      "expected_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20261215/265582.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261215/265582.html": [
+          "65 GB",
+          "2026-12-17 05:59"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    },
+    {
+      "id": "cn16-window",
+      "question": "国服 1.6 版本维护原定几点开始，原计划几点结束？",
+      "time_sensitive": true,
+      "expected_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html": [
+          "06:00",
+          "11:00",
+          "原定"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    },
+    {
+      "id": "cn16-delay",
+      "question": "国服 1.6 版本延期补偿有多少？",
+      "time_sensitive": true,
+      "expected_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20261217/265658.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261217/265658.html": [
+          "每延迟 1 小时",
+          "100 环石",
+          "无法计算"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    },
+    {
+      "id": "cn16-actual",
+      "question": "国服 1.6 版本实际几点开服？",
+      "time_sensitive": true,
+      "expected_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20261217/265658.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261217/265658.html": [
+          "延迟开服",
+          "未给出实际开服时刻"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    },
+    {
+      "id": "cn16-adjust",
+      "question": "国服 1.6 版本 12 月 17 日原定的维护时间和后续延迟公告分别怎么说？",
+      "time_sensitive": true,
+      "expected_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html",
+        "https://yh.wanmei.com/m/news/gamebroad/20261217/265658.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html": [
+          "06:00",
+          "11:00",
+          "原定"
+        ],
+        "https://yh.wanmei.com/m/news/gamebroad/20261217/265658.html": [
+          "延迟开服",
+          "未给出实际开服时刻"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      },
+      "required_evidence_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html",
+        "https://yh.wanmei.com/m/news/gamebroad/20261217/265658.html"
+      ]
+    },
+    {
+      "id": "cn16-pay",
+      "question": "国服 1.6 的维护补偿和问题修复补偿分别是多少？谁能领？",
+      "time_sensitive": true,
+      "expected_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html": [
+          "维护补偿为 300 环石",
+          "修复补偿 300 环石",
+          "06:00 前已创建角色"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    },
+    {
+      "id": "cn16-heroes",
+      "question": "国服 1.6 版本上半卡池有谁？",
+      "time_sensitive": true,
+      "expected_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html": [
+          "妮夏",
+          "伊洛伊",
+          "流形理论",
+          "生命线"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    },
+    {
+      "id": "cn16-nixia",
+      "question": "妮夏的卡池什么时候结束？",
+      "time_sensitive": true,
+      "expected_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html": [
+          "妮夏",
+          "流形理论",
+          "2027-01-07 05:59"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    },
+    {
+      "id": "cn16-arc",
+      "question": "国服 1.6 的 e8=Q# 和错误的门分别在哪个弧盘特刊？",
+      "time_sensitive": true,
+      "expected_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html": [
+          "e8=Q#",
+          "终局特刊",
+          "错误的门",
+          "启门特刊"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    },
+    {
+      "id": "cn16-energy",
+      "question": "国服 1.6「活力焕能」活动什么时候结束？",
+      "time_sensitive": true,
+      "expected_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html": [
+          "活力焕能",
+          "2027-01-04 04:59",
+          "消耗效率"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    },
+    {
+      "id": "cn16-pass",
+      "question": "国服 1.6 环期赏令要求完成哪个任务？什么时候结束？",
+      "time_sensitive": true,
+      "expected_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html": [
+          "憩息时间",
+          "2027-01-27 23:59"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    },
+    {
+      "id": "cn16-expires",
+      "question": "1.6 首期限定角色和返场角色从哪天开始，几点结束？",
+      "time_sensitive": true,
+      "expected_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html": [
+          "妮夏",
+          "伊洛伊",
+          "2027-01-07 05:59"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    }
+  ]
+}

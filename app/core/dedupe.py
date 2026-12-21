@@ -47,6 +47,9 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Sequence
 
+from .consistency import typed_value
+from . import editions, provenance
+
 # 同标题下答案相似度达到此值即视为重复（chinese bigram Dice）
 SIMILAR_MERGE = 0.82
 # 「包含」判定时，短的至少要占到长的一半，避免「S」这类极短答案吞掉一切
@@ -115,6 +118,11 @@ def bigram_containment(left: str, right: str) -> float:
 
 def compare(existing_answer: str, candidate_answer: str) -> Dict[str, Any]:
     """判断两条同标题信息的关系，并说明该留哪一条。"""
+    left, right = typed_value(existing_answer), typed_value(candidate_answer)
+    if left and right:
+        if left != right:
+            return {"action": "conflict", "keep": "both", "reason": "日期、数值或单位不同，需核对"}
+        return {"action": "duplicate", "keep": "existing", "reason": "日期或量值相同"}
     old, new = normalize_text(existing_answer), normalize_text(candidate_answer)
     if not old and not new:
         return {"action": "duplicate", "keep": "existing", "reason": "两边都没有正文"}
@@ -241,11 +249,14 @@ def merge_into(
 
     返回最终写入的答案（便于调用方写日志/断言）。
     """
+    if editions.protected(existing):
+        return existing.get("answer") or ""
     merged = merge_answers(existing.get("answer") or "", candidate_answer)
     confidence = max(float(existing.get("confidence") or 0.0), float(candidate_confidence or 0.0))
     tags = existing.get("tags") or ""
     domain = _domain(candidate_url)
-    mark = f"并入:{domain}" if domain and f"并入:{domain}" not in tags else ""
+    independent = provenance.publisher(candidate_url) != provenance.publisher(existing.get("source_url") or "")
+    mark = f"并入:{domain}" if independent and domain and f"并入:{domain}" not in tags else ""
     if mark:
         tags = f"{tags} | {mark}".strip(" |")
     fields: Dict[str, Any] = {"answer": merged, "confidence": confidence}

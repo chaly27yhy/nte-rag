@@ -65,7 +65,13 @@ _DAY = re.compile(r"(?<!\d)(?:(?:(20\d\d)年)?(\d{1,2})月(\d{1,2})(?!\d)(?:日|
 _RELATIVE_DAYS = {"前天": -2, "昨天": -1, "今天": 0, "明天": 1, "后天": 2}
 _WHICH_VERSION = re.compile(r"(?:哪一?个?(?:游戏)?版(?:本)?|什么版本)(?:号)?(?:呢|啊)?[?。,;!、]")
 _CLOCK_QUESTION = re.compile(r"几点|几时几分|具体到.*(?:时|分)")
+_REAL_OPEN_QUERY = re.compile(r"(?:实际|最终).{0,8}(?:开服|上线)|(?:开服|上线).{0,5}(?:实际|最终)")
+_POSTPONED = re.compile(r"(?:延迟|延期|推迟)开服|开服时间(?:相应|将)?(?:延迟|延期|推迟)")
 _CLOCK_TIME = re.compile(r"(?<!\d)(?:[01]?\d|2[0-3])(?::[0-5]\d|[点时](?!间|长|装|代))")
+_OPEN_CLOCK = re.compile(
+    rf"(?:服务器|版本|全平台|国服)(?:已于|已经于|现已于)(?:北京时间)?[\d年月日./-]*{_CLOCK_TIME.pattern}(?:正式)?(?:开服|上线)"
+    rf"|(?:^|[。!;,\n])(?:国服|服务器)?实际(?:开服|上线)时间(?:为|是|:)(?:北京时间)?[\d年月日./-]*{_CLOCK_TIME.pattern}"
+)
 _EVENT_CLOCK = re.compile(
     r"(?:每日|每天|均|分别)?(?:于|从|自)?(?:北京时间|当地时间|服务器时间)?"
     rf"(?:凌晨|清晨|早上|上午|中午|午后|下午|傍晚|晚上|夜间)?{_CLOCK_TIME.pattern}(?:[0-5]?\d分|:[0-5]\d)?"
@@ -456,6 +462,9 @@ class VersionQuery:
             field = "publication"
         elif _MAINTENANCE_QUERY.search(text) and not _TOPIC.search(text):
             field = "maintenance"
+        elif (_REAL_OPEN_QUERY.search(text) and _WHEN.search(text)
+              and not (_TOPIC.search(text) or _PREVIEW.search(text))):
+            field = "actual_clock"
         elif _STATUS.search(text) and not (_TOPIC.search(text) or _WHEN.search(text)):
             field = "status"
         elif "前瞻" in text and not ("上线" in text or "版本名" in text):
@@ -547,6 +556,16 @@ class VersionQuery:
         # 「前瞻里有补偿吗」「下半卡池」必须同时具备所问字段，概览不能绕过过滤。
         if any(not pattern.search(text) for pattern in self.required):
             return "", 0
+        if self.field == "actual_clock":
+            # 原定维护窗口、活动开启时刻、前瞻都不能证明实际开服。
+            # 延迟公告只能说明变动，它的排序必须低于明确给出实际时刻的后续公告。
+            if row.get("source_type") != "official" or _PREVIEW.search(text):
+                return "", 0
+            if _OPEN_CLOCK.search(body):
+                return version, 10
+            if _POSTPONED.search(text) and "维护" in text and not re.search("未延迟|没有延迟|不会延迟", text):
+                return version, 2
+            return "", 0
         if self.precise_time and not _CLOCK_TIME.search(body):
             return "", 0
         if self.field:
@@ -568,6 +587,9 @@ class VersionQuery:
                 return "", 0
             # 同题面优先完整的上线/名称证据。正式公告优先于前瞻，预告题相反。
             score = int(launch) + int(named) + int("版本" in title)
+            # 同一公告的活动切片也带有版本标题，正文直接说明版本的段落优先。
+            if self.field in ("name", "launch", "both", "overview") and _RELEASE_NAME.search(body):
+                score += 1
             if self.field == "overview" and "text" in row:
                 score += 2
             if self.field != "preview" and not preview:
@@ -709,6 +731,10 @@ class VersionQuery:
             if hits:
                 newest = max([newest_known, *(hit[0] for hit in hits)], key=version_sort_key)
                 hits = [hit for hit in hits if hit[0] == newest]
+        if self.field == "actual_clock":
+            known = {v for v, score, _, _ in hits if score == 10}
+            hits = [(v, score, kind, dict(row, delayed_only=score == 2))
+                    for v, score, kind, row in hits if score == 10 or v not in known]
         if not self.field and any(row.get("entity_hit") for row in facts):
             names = {row["title"].partition("·")[0] for row in facts if row.get("entity_hit")}
             hits = [hit for hit in hits if hit[3].get("entity_hit") or any(

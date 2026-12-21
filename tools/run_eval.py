@@ -22,7 +22,6 @@ from __future__ import annotations
 import _console  # noqa: F401  （GBK 控制台下安全打印，见 tools/_console.py）
 
 import argparse
-import hashlib
 import json
 import re
 import statistics
@@ -239,7 +238,8 @@ def write_report(report: Dict[str, Any], tag: str) -> Path:
 
 
 def load_snapshot(kb: KnowledgeBase, config: Config, seed: Path) -> Dict[str, Any]:
-    digest = hashlib.sha256(seed.read_bytes()).hexdigest()
+    from app.core.editions import digest as edition_digest
+    digest = edition_digest(seed)
     imported = load_seed(kb, config, seed)
     if imported["skipped"] or imported["failed"] or not (imported["documents"] or imported["facts"]):
         raise ValueError(f"无法完整导入评测快照：{seed.name}，{imported}")
@@ -530,11 +530,14 @@ def main() -> int:
     parser.add_argument("--data-dir", help="模型评测专用数据目录，默认每次创建独立临时目录")
     parser.add_argument("--no-seed", action="store_true", help="模型评测不导入种子知识库")
     parser.add_argument("--seed", help="指定种子快照，默认使用 seed/seed_kb.json")
+    parser.add_argument("--base-only", action="store_true", help="回放归档快照，不叠加后续公告")
     args = parser.parse_args()
     if args.limit < 0:
         parser.error("--limit 必须大于等于 0")
     if args.seed and args.no_seed:
         parser.error("--seed 与 --no-seed 不能同时使用")
+    if args.base_only and (args.seed or not args.retrieval_only):
+        parser.error("--base-only 仅用于内置离线检索基准")
     if args.retrieval_only and (args.web or args.no_seed or args.data_dir):
         parser.error("--retrieval-only 使用独立种子库，不能与 --web、--no-seed 或 --data-dir 同时使用")
     if args.retrieval_only and args.include_pending and not args.set:
@@ -546,6 +549,12 @@ def main() -> int:
             sets = [root / args.set] if args.set else [root / name for name in BASELINE_SETS]
             seed = root / args.seed if args.seed else paths.seed_kb_path()
             expected_size = BASELINE_SIZE if not args.set and not args.limit else None
+            if args.base_only:
+                with TemporaryDirectory() as folder:
+                    frozen = Path(folder) / "v1.2.4.json"
+                    frozen.write_bytes(seed.read_bytes())
+                    return run_retrieval(sets, frozen, args.limit, args.tag, expected_size,
+                                         include_pending=args.include_pending)
             return run_retrieval(sets, seed, args.limit, args.tag, expected_size,
                                  include_pending=args.include_pending)
         return run_model(args, root)
