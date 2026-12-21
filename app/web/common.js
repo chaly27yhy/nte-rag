@@ -296,15 +296,23 @@ function sourceTag(type) {
   return '<span class="tag ' + cls + '">' + esc(labels[type] || type || '未知') + '</span>';
 }
 
-// 来源级徽标：施工中站点与叙事/世界观来源都要在列表里一眼看见
+// 来源级徽标：施工中、反爬限读、第二结构化图鉴与叙事/世界观来源都要在列表里一眼看见
 function sourceBadges(source) {
   const note = String((source && source.note) || '');
   const cls = String((source && source.source_class) || '');
+  const kind = String((source && source.kind) || '');
+  const id = String((source && source.id) || '');
   let html = '';
   if (source && source.paused_reason) {
     html += '<span class="tag warn">暂停使用</span>';
   } else if (note.indexOf('施工中') >= 0) {
     html += '<span class="tag warn" title="' + esc(note) + '">施工中·可靠性待确认</span>';
+  }
+  if (kind === 'ntestation' || kind === 'ntestation_arc' || note.indexOf('第二结构化图鉴') >= 0) {
+    html += '<span class="tag wiki" title="' + esc(note || '遵循 robots.txt 10 秒抓取间隔') + '">第二图鉴源 · 10s 限速</span>';
+  }
+  if (id === '3dm_guides' || note.indexOf('反爬') >= 0) {
+    html += '<span class="tag warn" title="' + esc(note || '站点启用前端反爬校验，仅保留历史攻略') + '">反爬限读 · 仅历史</span>';
   }
   if (cls === 'narrative' || note.indexOf('叙事/世界观') >= 0) {
     html += '<span class="tag narrative">叙事/世界观·不参与字段投票</span>';
@@ -313,6 +321,25 @@ function sourceBadges(source) {
     html += '<span class="tag warn">不参与字段投票</span>';
   }
   return html;
+}
+
+function siteLabel(url) {
+  const raw = String(url || '');
+  if (!raw) return '';
+  let host = '';
+  try {
+    host = new URL(raw).hostname.replace(/^www\./, '').toLowerCase();
+  } catch (error) {
+    return '';
+  }
+  if (host === 'ntestation.com' || host.endsWith('.ntestation.com')) return '异环信息站';
+  if (host === 'wywyx.com' || host.endsWith('.wywyx.com')) return '玩一玩';
+  if (host === 'yh.wanmei.com' || host.endsWith('.yh.wanmei.com')) return '国服官网';
+  if (host === 'moegirl.org.cn' || host.endsWith('.moegirl.org.cn')) return '萌娘百科';
+  if (host === 'gamersky.com' || host.endsWith('.gamersky.com')) return '游民星空';
+  if (host === '3dmgame.com' || host.endsWith('.3dmgame.com')) return '3DM';
+  if (host === 'gamewith.net' || host === 'gamewith.ai' || host.endsWith('.gamewith.net') || host.endsWith('.gamewith.ai')) return 'GameWith';
+  return '';
 }
 
 function fmtTime(value) {

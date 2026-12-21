@@ -258,7 +258,8 @@ function shortUrl(url) {
   try {
     const parsed = new URL(text);
     const parts = parsed.pathname.split('/').filter(Boolean);
-    const tail = parts.length ? '/' + parts[parts.length - 1] : '';
+    let tail = parts.length ? '/' + parts[parts.length - 1] : '';
+    try { tail = decodeURIComponent(tail); } catch (e) { /* 保留原样 */ }
     return parsed.hostname.replace(/^www\./, '') + tail.slice(0, 40);
   } catch (error) {
     return text.slice(0, 60);
@@ -298,9 +299,11 @@ function renderSources(citations, webUsed, warnings, candidateOnly = false, incl
   groups.forEach((group) => {
     const item = group[0];
     const primary = safeHref(item.url);
+    const site = siteLabel(primary);
     const links = Array.from(new Set(group.flatMap((r) => r.supporting_urls || [])));
     const title = item.title || '未命名';
-    const meta = [item.basis, item.published_at ? '发布于 ' + item.published_at : '',
+    const meta = [item.basis, (site && String(item.basis || '').indexOf(site) < 0) ? site : '',
+      item.published_at ? '发布于 ' + item.published_at : '',
       item.version ? '版本 ' + item.version : '', item.summary_origin === 'ai' ? 'AI 摘要' : '',
       item.schedule_note].filter(Boolean);
     html += '<div class="cite-card" data-cite-indices=",' + group.map((r) => esc(r.index)).join(',') + ',">'
@@ -310,8 +313,11 @@ function renderSources(citations, webUsed, warnings, candidateOnly = false, incl
       '<div class="cite-meta">' + esc(meta.join(' · ')) + '</div>' +
       (includeExcerpts ? group.filter(r => r.preview).map(r => '<p class="cite-excerpt">'
         + esc(r.preview) + '</p>').join('') : '') +
-      (primary ? linkOrText(primary, icon('i-link') + esc(shortUrl(primary)), primary) : '') +
-      links.map((link) => linkOrText(link, '交叉依据 · ' + esc(shortUrl(link)))).join(' ') +
+      (primary ? linkOrText(primary, icon('i-link') + esc(site ? site + ' · ' + shortUrl(primary) : shortUrl(primary)), primary) : '') +
+      links.map((link) => {
+        const ls = siteLabel(link);
+        return linkOrText(link, '交叉依据 · ' + esc(ls ? ls + ' · ' + shortUrl(link) : shortUrl(link)));
+      }).join(' ') +
       (group.length > 1 ? '<div class="muted small">' + Array.from(new Set(group.slice(1).map(r => r.title)))
         .filter(value => value !== title).map(esc).join(' · ') + '</div>' : '') +
       '</div></div>';

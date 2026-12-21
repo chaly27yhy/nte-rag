@@ -4607,7 +4607,7 @@ def test_about_page_sync() -> None:
           and "国服 1.5 公告收录至 2026 年 11 月 25 日" in html
           and "11 月 26 日停服维护安排和 12 月 9 日发布的国服 1.6 前瞻均为附官网链接的 AI 摘要" in html
           and "前瞻只说明计划" in html and "若缺少该版本的对应资料" in html
-          and "12 月 17 日延迟开服公告" in html and "新增摘要仍待人工复核" in html
+          and "12 月 17 日延迟开服公告" in html and "已完成人工确认" in html
           and "当前可用数量见「资料维护」页" in html)
     check("关于页有「授权与许可」卡片（代码 MIT / 资料与依赖各自的许可文件）",
           "授权与许可" in html and "MIT" in html

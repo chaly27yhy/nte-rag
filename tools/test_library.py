@@ -153,7 +153,7 @@ class PreviewCases(TemporaryLibrary):
         self.lib.review(idx, "isolate")
         self.load()
         self.assertEqual(self.kb.get_fact(idx)["status"], "revoked")
-        self.assertEqual(self.kb.stats()["facts"], 268)
+        self.assertEqual(self.kb.stats()["facts"], 269)
 
     def test_duplicate_official_article_has_alternate_link(self):
         self.load()
@@ -248,7 +248,7 @@ class TransferCases(TemporaryLibrary):
         old = lib.status()["changes"]
         lib.bootstrap(self.release)
         self.assertEqual(lib.status()["changes"], old)
-        self.assertEqual(self.target.stats()["facts"], 269)
+        self.assertEqual(self.target.stats()["facts"], 270)
 
 
 class PlayerCases(TemporaryLibrary):
@@ -306,7 +306,7 @@ class PlayerCases(TemporaryLibrary):
             self.assertEqual(client.post("/api/library/commit", json={"token": preview["token"]}).status_code, 200)
             self.assertEqual(client.post("/api/library/commit", json={"token": preview["token"]}).status_code, 409)
             result = client.get("/api/kb/export").json()
-            self.assertEqual(len(result["facts"]), 270)
+            self.assertEqual(len(result["facts"]), 271)
             self.assertIn("chunks", result["documents"][0])
             self.assertNotIn("db_path", result["stats"])
             self.assertNotIn("config", result)

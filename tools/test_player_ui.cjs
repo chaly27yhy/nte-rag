@@ -1032,7 +1032,23 @@ test('多来源引用自动并排展示并标注多源对照', () => {
   const single = run("renderSources([{url:'https://a.example/1',title:'甲',index:1}],false,[])");
   assert.doesNotMatch(single, /is-multi/);
   assert.doesNotMatch(single, /多源对照/);
-  const multi = run("renderSources([{url:'https://a.example/1',title:'甲',index:1},{url:'https://b.example/2',title:'乙',index:2}],false,[])");
+  const multi = run("renderSources([{url:'https://ntestation.com/c/mint',title:'甲',index:1},{url:'https://yh.wanmei.com/news/1.html',title:'乙',index:2,supporting_urls:['https://www.wywyx.com/doc/2']}],false,[])");
   assert.match(multi, /cite-list is-multi/);
   assert.match(multi, /多源对照/);
+  assert.match(multi, /异环信息站/);
+  assert.match(multi, /国服官网/);
+  assert.match(multi, /交叉依据 · 玩一玩/);
+});
+
+test('来源徽标标明第二图鉴源限速与 3DM 反爬历史状态', () => {
+  const { run } = page();
+  const nte = run("sourceBadges({id:'ntestation_characters',kind:'ntestation',note:'第二结构化图鉴，Crawl-delay: 10'})");
+  assert.match(nte, /第二图鉴源 · 10s 限速/);
+  const dm = run("sourceBadges({id:'3dm_guides',kind:'guides',note:'启用反爬校验，仅保留历史攻略'})");
+  assert.match(dm, /反爬限读 · 仅历史/);
+  assert.equal(run("siteLabel('https://ntestation.com/arcs/1')"), '异环信息站');
+  assert.equal(run("siteLabel('https://zh.moegirl.org.cn/test')"), '萌娘百科');
+  assert.equal(run("siteLabel('https://www.gamersky.com/handbook/1')"), '游民星空');
+  assert.equal(run("siteLabel('https://shouyou.3dmgame.com/gl/1.html')"), '3DM');
+  assert.equal(run("siteLabel('https://unknown.example/page')"), '');
 });

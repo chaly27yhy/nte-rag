@@ -217,3 +217,38 @@ class LocalModelCases(TemporaryLibrary):
         self.assertTrue(answer.degraded)
         self.assertTrue(answer.retrieval["context_reduced"])
         self.assertIn("资料摘录", " ".join(answer.warnings))
+
+    def test_render_context_flags_duplicate_source_url(self):
+        evidence = [
+            dict(index=1, title="兑换比例", text="300 方斯兑换 1000 甲硬币。", source_type="community",
+                 url="https://shouyou.3dmgame.com/gl/622504.html"),
+            dict(index=2, title="攻略全文", text="其他攻略内容。", source_type="community",
+                 url="https://shouyou.3dmgame.com/gl/622504.html/"),
+        ]
+        rendered = rag.RagEngine.render_context(evidence)
+        self.assertIn("与 [1] 同出处（非独立来源）", rendered)
+        self.assertEqual(rendered.count("同出处（非独立来源）"), 1)
+
+    def test_dropped_token_detector_and_local_guard(self):
+        for bad in ("每层提高 、持续 5 秒", "每层增加 、持续 3 秒", "在 、1.5 版本", "至 2、截止"):
+            self.assertTrue(rag._has_dropped_token(bad), bad)
+        for good in ("妮夏、伊洛伊", "提高攻击、防御", "生命、攻击和防御", "达到上限，触发效果", "1.5、1.6 版本"):
+            self.assertFalse(rag._has_dropped_token(good), good)
+        self.select()
+        facts = [dict(title="银河暂留（1阶）", answer="每层提高 2% 攻击力，持续 5 秒；另一档提高 6%。",
+                      source_url="https://ntestation.com/arcs/1")]
+        client = MagicMock(local=True)
+        client.chat.return_value.text = "每层提高 、持续 5 秒 [1]。"
+        client.chat.return_value.model = "qwen3:4b-instruct"
+        client.stream.return_value = ["每层提高 、持续 5 秒 [1]。"]
+        with (patch.object(self.engine, "collect_evidence", return_value=dict(facts=facts, chunks=[])),
+              patch.object(self.engine, "llm", return_value=client)):
+            ans = self.engine.answer("银河暂留 1 阶效果是什么？", allow_web=False)
+            self.assertIn(rag._LOCAL_DROPPED_WARNING, ans.warnings)
+            self.assertIn("2%", ans.text)
+            self.assertIn("6%", ans.text)
+            events = list(self.engine.stream_answer("银河暂留 1 阶效果是什么？", allow_web=False))
+            full_text = "".join(e["text"] for e in events if e["type"] == "token")
+            self.assertIn(rag._LOCAL_DROPPED_WARNING, events[-1]["warnings"])
+            self.assertIn("2%", full_text)
+            self.assertIn("6%", full_text)

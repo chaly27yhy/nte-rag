@@ -10,9 +10,9 @@ Requires Windows 10 / 11 with no separate Python install. The latest public rele
 
 ---
 
-## What's new in 2.0.0 (`cn-20261222.1`)
+## What's new in 2.0.0 (`cn-20261222.2`)
 
-A fresh installation ships **42 documents, 109 passages, 269 active facts, and 0 pending review items**, covering mainland China announcements through December 17, 2026 (including 10 human-confirmed reviews and the shared-pity / independent 50-120-200 milestone reward rule). Upgrades preserve all local records and handwritten notes.
+A fresh installation ships **42 documents, 109 passages, 270 active facts, and 0 pending review items**, covering mainland China announcements through December 17, 2026 (including 10 human-confirmed reviews, the shared-pity / independent 50-120-200 milestone reward rule, and the full-year timeline of the three closed beta tests). Upgrades preserve all local records and handwritten notes.
 
 ![The 2.0 home screen showing a dated banner deadline and links to evidence](docs/screenshots/v2/home.png)
 
@@ -45,7 +45,7 @@ Version 2.0 separates the app binary, curated data editions, and personal data:
 1. Open **关于 → 运行信息** in v1.2.4 and note the data directory path. Close the app completely and back up the entire directory outside both app folders.
 2. Extract 2.0 into a **new empty folder** (keep `_internal\` next to `NTE-RAG.exe`). Do not overwrite v1.2.4.
 3. Copy your backed-up `data\` folder beside the new `NTE-RAG.exe` (portable mode). If using `%APPDATA%\NTE-RAG`, set `NTE_RAG_PORTABLE=0` to keep using it; if using `NTE_RAG_DATA_DIR`, keep pointing to that folder.
-4. Launch 2.0. Non-empty databases are snapshotted automatically before applying `cn-20261222.1`. Verify the version, data path, `cn-20261222.1`, and an old local entry inside the app.
+4. Launch 2.0. Non-empty databases are snapshotted automatically before applying `cn-20261222.2`. Verify the version, data path, `cn-20261222.2`, and an old local entry inside the app.
 
 ### Future Upgrades (Three Independent Tracks)
 
@@ -59,7 +59,7 @@ Version 2.0 separates the app binary, curated data editions, and personal data:
 
 ## Local Verification & Docs
 
-- Automated checks on `cn-20261222.1`: **935/935** quality checks, **175/175** Python unit tests, **51/51** frontend UI tests, **75/82** Top-1 (`82/82` Top-5) on the main retrieval benchmark, and clean Windows single-file/ZIP builds.
+- Automated checks on `cn-20261222.2`: **935/935** quality checks, **178/178** Python unit tests, **52/52** frontend UI tests, and **77/82** Top-1 (**81/82** Top-3, **82/82** Top-5) on the main retrieval benchmark (see [docs/validation-v2.md](docs/validation-v2.md)).
 - A 25-question end-to-end sample audit with local `qwen3:4b-instruct` (19 accurate including 5/5 refusals, 4 partial/minor, 2 errors) is documented in [docs/llm_eval_sample_20261222.md](docs/llm_eval_sample_20261222.md).
 - Chinese manuals: [2.0 Guide](docs/v2.md) · [Validation](docs/validation-v2.md) · [Troubleshooting](docs/troubleshooting.md) · [Sources](docs/data_sources_cn.md) · [Data License](DATA_LICENSE.md) · [Architecture](docs/architecture.md) · [Development](docs/development.md) · [Changelog](CHANGELOG.md).
 

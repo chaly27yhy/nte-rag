@@ -45,19 +45,19 @@ class UpgradeCases(TemporaryLibrary):
         self.assertEqual(self.kb.latest_notice_date(), "2026-12-09")
         note = self.kb.add_fact(title="自有备注", answer="保留测试", source_type="manual")
         current = self.load()
-        self.assertEqual(current["facts"], 3)
+        self.assertEqual(current["facts"], 4)
         self.assertEqual(self.kb.latest_notice_date(), "2026-12-17")
         self.assertEqual(self.kb.get_fact(note)["answer"], "保留测试")
         self.assertEqual(self.load()["facts"], 0)
-        self.assertEqual(self.kb.stats()["facts"], 270)
-        self.assertEqual(self.kb.get_meta("data_edition"), "cn-20261222.1")
+        self.assertEqual(self.kb.stats()["facts"], 271)
+        self.assertEqual(self.kb.get_meta("data_edition"), "cn-20261222.2")
         self.assertEqual(self.kb._conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
 
     def test_archived_and_packaged_views_match(self):
         self.load()
         with closing(KnowledgeBase(self.folder / "source.db")) as live:
             ingest.load_seed(live, self.config, SEED)
-            for k, count in [("documents", 42), ("chunks", 109), ("facts", 269)]:
+            for k, count in [("documents", 42), ("chunks", 109), ("facts", 270)]:
                 self.assertEqual(live.stats()[k], count)
                 self.assertEqual(live.stats()[k], self.kb.stats()[k])
         self.assertNotIn("wiki.biligame.com/yh/", self.release.read_text(encoding="utf8"))
@@ -71,6 +71,17 @@ class UpgradeCases(TemporaryLibrary):
         self.kb.upsert_document(DELAY, "国服 1.6 版本维护延长公告", "mutated-hash", source_type="official",
                                 meta={"summary_origin": "ai"}, chunks=["来源正文已变更"])
         self.assertEqual([d["url"] for d in library.document_queue(self.kb)], [DELAY])
+
+    def test_adjust_intent_and_test_timeline_rank_top_one(self):
+        self.load()
+        patch_res = self.engine.collect_evidence("残虹时装「堇色流火」这次更新做了什么调整？", allow_web=False)
+        patch_ev = self.engine.build_evidence(patch_res)
+        self.assertIn("263926.html", patch_ev[0]["url"])
+        lore_res = self.engine.collect_evidence("《异环》在公测前进行过哪些测试？共存测试是什么时候进行的？", allow_web=False)
+        lore_ev = self.engine.build_evidence(lore_res)
+        self.assertEqual(lore_ev[0]["title"], "异环三次限号删档测试名称与时间")
+        self.assertIn("2025 年 12 月 23 日", lore_ev[0]["text"])
+        self.assertIn("2026 年 2 月 4 日", lore_ev[0]["text"])
 
     def test_snapshot_fingerprint_does_not_block_whole_site(self):
         url, bad_hash = decisions.BAD_SNAPSHOT
