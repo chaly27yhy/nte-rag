@@ -4098,10 +4098,10 @@ def test_fixes_round3() -> None:
     import hashlib
     permitted_art = {
         "icon.png": "033349f28523903a4498ce8d3943d130df70419a4cc8da7b516911a126ad4ce6",
-        "nitsa.png": "0cdd718b3fdecea44c61385992521b1a485e6fea6055db87f026587acd0335f8",
+        "nitsa.png": "a435d8ad98f079a681dd3b3cdf0adac202047c95dc14ddbe68b97bfebfaeeedc",
         "yiluoyi.png": "619dd1a63626248b7f76f8820c7f5bb66ce95a0e3ec30b7379387b3b4c61e436",
         "blackbird.png": "7025f132d31e1a4aa7d57cc375d16fd9f3a11834a587b7cb68901248a9a39193",
-        "nanally.png": "f4bf6b4bb7cb9e37e82afe1b52cf55a3712953bee94da642eafffc1935c995e4",
+        "nanally.png": "0603a6b7439e3e28ae054ddc07877d558c4599332b95f466ced544fc8076352d",
         "akane.png": "fd310e5cca46a3ef9737fc7071839d373babd7aa38a5911440aa009eac0157e0",
         "mintcat.png": "0ebfe0120b08ff4532ccdcc79214901aea6e6681c89d76b037af035996d4b97a",
     }
