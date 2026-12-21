@@ -4102,8 +4102,8 @@ def test_fixes_round3() -> None:
         "yiluoyi.png": "619dd1a63626248b7f76f8820c7f5bb66ce95a0e3ec30b7379387b3b4c61e436",
         "blackbird.png": "7025f132d31e1a4aa7d57cc375d16fd9f3a11834a587b7cb68901248a9a39193",
         "nanally.png": "0603a6b7439e3e28ae054ddc07877d558c4599332b95f466ced544fc8076352d",
-        "akane.png": "fd310e5cca46a3ef9737fc7071839d373babd7aa38a5911440aa009eac0157e0",
-        "mintcat.png": "0ebfe0120b08ff4532ccdcc79214901aea6e6681c89d76b037af035996d4b97a",
+        "akane.png": "860b437640af2d962363de68b30d37cefb952fc17e99eebeeb330c71d5a2861f",
+        "mintcat.png": "e4b8371494edc71a40d8a523607957b8bce185bb93bd953d1256f4e6806e5e4b",
     }
     check("分发图片仅含内置薄荷猫图标与 6 张同人封面，不含风景图或用户导入图片",
           web_images == set(permitted_art), str(sorted(web_images)))
