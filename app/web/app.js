@@ -409,8 +409,27 @@ function bindEvents() {
     });
   });
 
-  /* --- 问答增强：停止生成 / 复制回答 / 示例问题 --- */
+  /* --- 问答增强：停止生成 / 复制回答 / 示例问题 / 本机对话历史 --- */
   $('stop-btn').addEventListener('click', () => { if (CHAT_ABORT) CHAT_ABORT.abort(); });
+  if ($('chat-history-btn')) $('chat-history-btn').addEventListener('click', openHistoryDialog);
+  if ($('history-close')) $('history-close').addEventListener('click', () => $('history-dialog').close());
+  if ($('history-clear')) $('history-clear').addEventListener('click', clearChatSessions);
+  if ($('recent-chats')) {
+    $('recent-chats').addEventListener('click', (event) => {
+      const openBtn = event.target.closest && event.target.closest('[data-open-history]');
+      if (openBtn) { openHistoryDialog(); return; }
+      const item = event.target.closest && event.target.closest('[data-restore-session]');
+      if (item) restoreChatSession(item.dataset.restoreSession);
+    });
+  }
+  if ($('history-list')) {
+    $('history-list').addEventListener('click', (event) => {
+      const del = event.target.closest && event.target.closest('[data-delete-session]');
+      if (del) { deleteChatSession(del.dataset.deleteSession); return; }
+      const item = event.target.closest && event.target.closest('[data-restore-session]');
+      if (item) restoreChatSession(item.dataset.restoreSession);
+    });
+  }
   $('allow-model').addEventListener('change', () => {
     renderStatusPills();
     toast($('allow-model').checked ? '已允许模型整理，不带入关闭期间的对话' : '本页已关闭模型整理，原配置保留', 'ok');
@@ -566,7 +585,7 @@ async function init() {
     // 先读取本机可用图片，避免角色封面加载前短暂显示风景。
     await loadState();
     await Promise.all([loadProviders(), loadArtwork()]);
-    await Promise.all([loadConfig(), loadPlayer()]);
+    await Promise.all([loadConfig(), loadPlayer(), loadChatSessions()]);
   } catch (error) {
     toast('初始化失败：' + describeError(error), 'error');
   }

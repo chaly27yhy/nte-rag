@@ -178,7 +178,8 @@ test('修改向导模型名时清除测试结果，旧请求结束后不会冒�
 
 function chatPage() {
   const requests = [];
-  const services = { body: {}, async respond(_, options) {
+  const services = { body: {}, async respond(url, options) {
+    if (url !== '/api/chat/stream') return { ok: true, async text() { return '{}'; } };
     requests.push(JSON.parse(options.body));
     const events = services.events.slice();
     return { ok: true, body: { getReader: () => ({ async read() {
@@ -980,4 +981,48 @@ test('离线未核对仅显示中性提示类，仍保留可能过期文案', ()
   assert.match(run("noticeMessage(APP_STATE.notice_freshness)"), /is-offline-note/);
   run("APP_STATE.official_sync.enabled=true;renderStatusPills()");
   assert.ok(!element('notice-freshness').classList.contains('is-offline-note'));
+});
+
+test('本机对话历史支持自动列表、恢复与新建不丢历史', async () => {
+  const saved = { id: 's-1234-abcd', title: '薄荷的生日', updated_at: '2026-12-22T00:30:00+08:00',
+    messages: [
+      { role: 'user', content: '薄荷的生日是哪天？', noModel: true },
+      { role: 'assistant', content: '薄荷的生日是 **6月1日**。', degraded: true, retrieval: { direct_answer: true }, noModel: true }
+    ]
+  };
+  const { run, element } = page({
+    async api(url) {
+      if (url === '/api/chat/sessions') return { items: [{ id: saved.id, title: saved.title, updated_at: saved.updated_at, count: 2 }] };
+      if (url === '/api/chat/sessions/' + saved.id) return saved;
+      return {};
+    }
+  });
+  run("api = services.api; autoGrowQuestion = () => {}; appendBubble = () => ({dataset:{}, classList:{add(){}}, querySelector:()=>({innerHTML:''})}); $('chat-log').querySelectorAll = () => [];");
+  await run('loadChatSessions()');
+  assert.equal(element('recent-chats').hidden, false);
+  assert.match(element('recent-chats').innerHTML, /薄荷的生日/);
+  assert.equal(element('chat-history-btn').hidden, false);
+  await run("restoreChatSession('s-1234-abcd')");
+  assert.equal(run('CHAT_HISTORY.length'), 2);
+  assert.equal(element('launch').hidden, true);
+  assert.equal(element('launch-bar').hidden, false);
+  run('resetChatSession()');
+  assert.equal(run('CHAT_HISTORY.length'), 0);
+  assert.equal(run('CHAT_SESSIONS.length'), 1);
+  assert.equal(element('launch').hidden, false);
+  assert.equal(element('launch-bar').hidden, true);
+});
+
+test('封面弹窗底部快捷开关与外观设置保持同步', async () => {
+  let savedUi = null;
+  const { run, element } = page({
+    async saveConfig(patch) { savedUi = patch; return true; }
+  });
+  run("saveConfig = services.saveConfig; bindAppearance(); paintAppearance({scene:'harbour',scene_background:false});");
+  assert.equal(element('scene-background').checked, false);
+  assert.equal(element('picker-scene-bg').checked, false);
+  element('picker-scene-bg').checked = true;
+  await element('picker-scene-bg').listeners.change({ target: element('picker-scene-bg') });
+  assert.deepEqual(JSON.parse(JSON.stringify(savedUi)), { ui: { scene_background: true } });
+  assert.equal(element('scene-background').checked, true);
 });

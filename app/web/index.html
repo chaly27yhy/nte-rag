@@ -227,6 +227,7 @@
               <div class="chips" id="starter-asks"></div>
               <button class="ghost" id="next-asks" title="换一批推荐问题" aria-label="换一批推荐问题"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
             </div>
+            <div class="recent-chats" id="recent-chats" hidden></div>
             <p id="first-run-hint" class="muted small"></p>
           </div>
           <div class="chat-thread" id="chat-thread"></div>
@@ -240,7 +241,10 @@
               <span class="phase hidden" id="chat-phase"><span class="dot"></span><span id="chat-phase-text">正在检索…</span></span>
             </div>
             <div class="row">
-              <button class="ghost" id="new-chat" type="button" aria-label="新对话" title="返回首页，清空当前对话" hidden>
+              <button class="ghost" id="chat-history-btn" type="button" aria-haspopup="dialog" aria-controls="history-dialog" title="查看本机最近对话" hidden>
+                <svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span>历史</span>
+              </button>
+              <button class="ghost" id="new-chat" type="button" aria-label="新对话" title="开启新对话（当前对话保留在历史中）" hidden>
                 <svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>新对话
               </button>
               <button id="stop-btn" class="hidden">
@@ -565,61 +569,54 @@
 
       <div class="card" id="appearance" tabindex="-1">
         <div class="card-head"><h3>界面与外观</h3></div>
-        <p class="muted small">主题和配色会自动保存。自选图片仅保存在本机，不随资料包导出。</p>
-        <div class="row nowrap">
-          <span class="muted small">主题</span>
-          <div class="seg" id="theme-seg" role="group" aria-label="主题">
-            <button data-theme-opt="dark">暗色</button>
-            <button data-theme-opt="light">亮色</button>
-            <button data-theme-opt="system">跟随系统</button>
-          </div>
-        </div>
-        <div class="row">
-          <span class="muted small">配色</span>
-          <div class="seg" id="palette-seg" role="group" aria-label="配色">
-            <button type="button" data-palette="dusk"><i aria-hidden="true"></i>海特洛</button>
-            <button type="button" data-palette="classic"><i aria-hidden="true"></i>经典蓝</button>
-          </div>
-        </div>
-        <div class="artwork-head">
-          <b>首页封面</b>
-          <label class="switch inline"><input type="checkbox" id="scene-background" /> 同时用作淡背景</label>
-        </div>
-        <div id="scene-options" role="group" aria-label="首页封面">
-          <button data-scene-opt="auto">
-            <svg id="auto-landscape" viewBox="0 0 400 228" aria-hidden="true"><use href="#night-harbour"/></svg>
-            <i id="auto-portraits" hidden aria-hidden="true"><span id="strip-nitsa"></span><span id="strip-yiluoyi"></span><span id="strip-blackbird"></span><span id="strip-nanally"></span><span id="strip-akane"></span><span id="strip-jiuyuan"></span><span id="strip-sakiri"></span></i>
-            自动切换
-          </button>
-          <button data-scene-opt="nitsa" hidden><img id="portrait-nitsa" alt="" loading="lazy"/>妮夏</button>
-          <button data-scene-opt="yiluoyi" hidden><img id="portrait-yiluoyi" alt="" loading="lazy"/>伊洛伊</button>
-          <button data-scene-opt="blackbird" hidden><img id="portrait-blackbird" alt="" loading="lazy"/>黑羽</button>
-          <button data-scene-opt="nanally" hidden><img id="portrait-nanally" alt="" loading="lazy"/>娜娜莉</button>
-          <button data-scene-opt="akane" hidden><img id="portrait-akane" alt="" loading="lazy"/>明音凛</button>
-          <button data-scene-opt="mintcat" hidden><img id="portrait-mintcat" alt="" loading="lazy"/>薄荷猫</button>
-          <button data-scene-opt="jiuyuan" hidden><img id="portrait-jiuyuan" alt="" loading="lazy"/>九原</button>
-          <button data-scene-opt="sakiri" hidden><img id="portrait-sakiri" alt="" loading="lazy"/>早雾</button>
-          <button data-scene-opt="harbour"><img alt="" loading="lazy" src="/harbour.png"/>海湾晚霞</button>
-          <button data-scene-opt="train"><img alt="" loading="lazy" src="/train.png"/>海滨列车</button>
-          <button data-scene-opt="station"><img alt="" loading="lazy" src="/station.png"/>雨后车站</button>
-          <button data-scene-opt="custom" id="scene-custom" hidden><i aria-hidden="true"></i>自选封面</button>
-        </div>
-        <p class="muted small" id="scene-tip"></p>
-        <div class="artwork-head">
-          <b>本机图片</b>
-          <label class="switch inline"><input type="checkbox" id="avatar-enabled" /> 使用自选头像</label>
-        </div>
-        <div class="artwork-grid">
-          <div class="artwork-slot" data-slot="avatar">
-            <div class="art-thumb"><img id="avatar-preview" src="/icon.png" alt="" /></div>
-            <div><b>应用头像</b><p class="muted small" id="avatar-status">使用书本图标</p></div>
-            <div class="art-actions">
-              <input type="file" id="avatar-file" accept="image/png" class="hidden" />
-              <button id="avatar-pick" aria-label="选择应用头像">选择图片</button>
-              <button id="avatar-delete" class="ghost" aria-label="清除应用头像" hidden>清除</button>
+        <p class="muted small">主题和配色会自动保存。所有本机图片仅保存在你的电脑上，不随资料包导出。</p>
+
+        <div class="appearance-group">
+          <div class="appearance-row-pair">
+            <div class="row nowrap">
+              <span class="muted small">主题</span>
+              <div class="seg" id="theme-seg" role="group" aria-label="主题">
+                <button data-theme-opt="dark">暗色</button>
+                <button data-theme-opt="light">亮色</button>
+                <button data-theme-opt="system">跟随系统</button>
+              </div>
+            </div>
+            <div class="row">
+              <span class="muted small">配色</span>
+              <div class="seg" id="palette-seg" role="group" aria-label="配色">
+                <button type="button" data-palette="dusk"><i aria-hidden="true"></i>海特洛</button>
+                <button type="button" data-palette="classic"><i aria-hidden="true"></i>经典蓝</button>
+              </div>
             </div>
           </div>
-          <div class="artwork-slot" data-slot="cover">
+        </div>
+
+        <div class="appearance-group">
+          <div class="artwork-head">
+            <b>封面与背景</b>
+            <label class="switch inline"><input type="checkbox" id="scene-background" /> 同时用作全站淡背景</label>
+          </div>
+          <div id="scene-options" role="group" aria-label="首页封面">
+            <button data-scene-opt="auto">
+              <svg id="auto-landscape" viewBox="0 0 400 228" aria-hidden="true"><use href="#night-harbour"/></svg>
+              <i id="auto-portraits" hidden aria-hidden="true"><span id="strip-nitsa"></span><span id="strip-yiluoyi"></span><span id="strip-blackbird"></span><span id="strip-nanally"></span><span id="strip-akane"></span><span id="strip-jiuyuan"></span><span id="strip-sakiri"></span></i>
+              自动切换
+            </button>
+            <button data-scene-opt="nitsa" hidden><img id="portrait-nitsa" alt="" loading="lazy"/>妮夏</button>
+            <button data-scene-opt="yiluoyi" hidden><img id="portrait-yiluoyi" alt="" loading="lazy"/>伊洛伊</button>
+            <button data-scene-opt="blackbird" hidden><img id="portrait-blackbird" alt="" loading="lazy"/>黑羽</button>
+            <button data-scene-opt="nanally" hidden><img id="portrait-nanally" alt="" loading="lazy"/>娜娜莉</button>
+            <button data-scene-opt="akane" hidden><img id="portrait-akane" alt="" loading="lazy"/>明音凛</button>
+            <button data-scene-opt="mintcat" hidden><img id="portrait-mintcat" alt="" loading="lazy"/>薄荷猫</button>
+            <button data-scene-opt="jiuyuan" hidden><img id="portrait-jiuyuan" alt="" loading="lazy"/>九原</button>
+            <button data-scene-opt="sakiri" hidden><img id="portrait-sakiri" alt="" loading="lazy"/>早雾</button>
+            <button data-scene-opt="harbour"><img alt="" loading="lazy" src="/harbour.png"/>海湾晚霞</button>
+            <button data-scene-opt="train"><img alt="" loading="lazy" src="/train.png"/>海滨列车</button>
+            <button data-scene-opt="station"><img alt="" loading="lazy" src="/station.png"/>雨后车站</button>
+            <button data-scene-opt="custom" id="scene-custom" hidden><i aria-hidden="true"></i>自选封面</button>
+          </div>
+          <p class="muted small" id="scene-tip"></p>
+          <div class="artwork-slot compact-slot" data-slot="cover">
             <div class="art-thumb">
               <svg id="cover-fallback" class="i" aria-hidden="true"><use href="#i-image"/></svg>
               <img id="cover-preview" hidden alt="" />
@@ -631,54 +628,70 @@
               <button id="cover-delete" class="ghost" aria-label="清除自选封面" hidden>清除</button>
             </div>
           </div>
+          <details class="advanced">
+            <summary>独立整页壁纸（覆盖默认淡背景，支持 JPG / PNG / WebP / GIF）</summary>
+            <p class="muted small">
+              选择一张本地图片作为界面背景，仅在<b>你自己的电脑上</b>显示（上限 12 MB）；程序不会上传它，也不会把它打进分发包。
+            </p>
+            <div class="row">
+              <button id="wp-pick">
+                <svg class="i" aria-hidden="true"><use href="#i-image" /></svg>选择图片
+              </button>
+              <input type="file" id="wp-file" accept="image/jpeg,image/png,image/webp,image/gif,image/bmp" class="hidden" />
+              <button id="wp-clear" class="danger">
+                <svg class="i" aria-hidden="true"><use href="#i-trash" /></svg>清除壁纸
+              </button>
+              <label class="switch inline"><input type="checkbox" id="wp-enabled" /> 启用壁纸</label>
+              <span class="muted small" id="wp-state">未设置</span>
+            </div>
+            <div class="slider-row">
+              <label for="wp-dim">背景压暗</label>
+              <input type="range" id="wp-dim" min="0" max="0.9" step="0.05" value="0.6" />
+              <span class="mono small" id="wp-dim-value">60%</span>
+            </div>
+            <div class="slider-row">
+              <span>背景适配</span>
+              <div class="seg" id="wp-fit">
+                <button type="button" data-fit="contain" class="active">完整显示（推荐）</button>
+                <button type="button" data-fit="cover">铺满裁切</button>
+              </div>
+            </div>
+            <p class="muted small">
+              「完整显示」会把整张图放进窗口，比例不匹配的空白处用同图模糊铺底补满，不会裁掉画面；
+              「铺满裁切」则填满窗口、但会裁掉超出部分（竖图与超宽图尤其明显）。
+            </p>
+            <div class="wp-preview" id="wp-preview"></div>
+          </details>
         </div>
-        <p class="small muted art-note">选用静态 PNG，头像建议正方形，封面建议横图。单张最多 4 MB，宽高均不超过 2048 像素。头像用于页头和浏览器标签页。清除只移除本机副本。</p>
-        <div class="art-links small">
-          <span class="muted">在浏览器查看官方发布</span>
-          <a href="https://www.taptap.cn/moment/761279970566735568" rel="noopener noreferrer" target="_blank">系列壁纸</a>
-          <a href="https://www.taptap.cn/moment/872543647214602987" rel="noopener noreferrer" target="_blank">海特洛表情包</a>
-          <a href="https://www.taptap.cn/moment/877138634124297815" rel="noopener noreferrer" target="_blank">同人创作指引</a>
-        </div>
-        <div class="row nowrap">
-          <button class="ghost" id="wizard-reopen">
-            <svg class="i" aria-hidden="true"><use href="#i-plug" /></svg>重新打开配置向导
-          </button>
-          <span class="muted small">忘了怎么配？向导会带你选服务商 → 填 Key → 拉模型 → 测连通。</span>
-        </div>
-        <details class="advanced">
-          <summary>壁纸（高级，默认关闭）</summary>
-          <p class="muted small">
-            选择一张本地图片作为界面背景，仅在<b>你自己的电脑上</b>显示；程序不会上传它，也不会把它打进分发包。
-          </p>
-          <div class="row">
-            <button id="wp-pick">
-              <svg class="i" aria-hidden="true"><use href="#i-image" /></svg>选择图片
-            </button>
-            <input type="file" id="wp-file" accept="image/jpeg,image/png,image/webp,image/gif,image/bmp" class="hidden" />
-            <button id="wp-clear" class="danger">
-              <svg class="i" aria-hidden="true"><use href="#i-trash" /></svg>清除壁纸
-            </button>
-            <label class="switch inline"><input type="checkbox" id="wp-enabled" /> 启用壁纸</label>
-            <span class="muted small" id="wp-state">未设置</span>
+
+        <div class="appearance-group">
+          <div class="artwork-head">
+            <b>应用图标与向导</b>
+            <label class="switch inline"><input type="checkbox" id="avatar-enabled" /> 使用自选头像</label>
           </div>
-          <div class="slider-row">
-            <label for="wp-dim">背景压暗</label>
-            <input type="range" id="wp-dim" min="0" max="0.9" step="0.05" value="0.6" />
-            <span class="mono small" id="wp-dim-value">60%</span>
-          </div>
-          <div class="slider-row">
-            <span>背景适配</span>
-            <div class="seg" id="wp-fit">
-              <button type="button" data-fit="contain" class="active">完整显示（推荐）</button>
-              <button type="button" data-fit="cover">铺满裁切</button>
+          <div class="artwork-slot compact-slot" data-slot="avatar">
+            <div class="art-thumb"><img id="avatar-preview" src="/icon.png" alt="" /></div>
+            <div><b>应用头像</b><p class="muted small" id="avatar-status">使用书本图标</p></div>
+            <div class="art-actions">
+              <input type="file" id="avatar-file" accept="image/png" class="hidden" />
+              <button id="avatar-pick" aria-label="选择应用头像">选择图片</button>
+              <button id="avatar-delete" class="ghost" aria-label="清除应用头像" hidden>清除</button>
             </div>
           </div>
-          <p class="muted small">
-            「完整显示」会把整张图放进窗口，比例不匹配的空白处用同图模糊铺底补满，不会裁掉画面；
-            「铺满裁切」则填满窗口、但会裁掉超出部分（竖图与超宽图尤其明显）。
-          </p>
-          <div class="wp-preview" id="wp-preview"></div>
-        </details>
+          <p class="small muted art-note">自选头像和封面须为静态 PNG，头像建议正方形，封面建议横图。单张最多 4 MB，宽高均不超过 2048 像素。清除只移除本机副本。</p>
+          <div class="art-links small">
+            <span class="muted">在浏览器查看官方发布</span>
+            <a href="https://www.taptap.cn/moment/761279970566735568" rel="noopener noreferrer" target="_blank">系列壁纸</a>
+            <a href="https://www.taptap.cn/moment/872543647214602987" rel="noopener noreferrer" target="_blank">海特洛表情包</a>
+            <a href="https://www.taptap.cn/moment/877138634124297815" rel="noopener noreferrer" target="_blank">同人创作指引</a>
+          </div>
+          <div class="row nowrap">
+            <button class="ghost" id="wizard-reopen">
+              <svg class="i" aria-hidden="true"><use href="#i-plug" /></svg>重新打开配置向导
+            </button>
+            <span class="muted small">忘了怎么配？向导会带你选服务商 → 填 Key → 拉模型 → 测连通。</span>
+          </div>
+        </div>
       </div>
 
       <div class="card">
@@ -825,6 +838,7 @@
         <ul class="bullets">
           <li><b>只在你自己的电脑上运行</b>：服务只监听 <code>127.0.0.1</code>，不对局域网或外网开放；每次启动换随机端口与一次性临时令牌。</li>
           <li>快照包含本机收藏、更新主题与更新日志，请留在本机。查阅版 JSON 包含条目和文章内容，不导出服务配置、收藏或更新日志。</li>
+          <li>本机对话历史保存在本地 <code>chat_history.json</code>，仅用于本机回看，不随资料导出包或数据库快照分享。</li>
           <li><b>API Key 的保存位置在本机</b>：用 Windows 自带的加密接口（DPAPI）保存，只有当前 Windows 账户能解开；界面回显一律打码（如 <code>sk-1****abcd</code>），日志里的密钥也会自动打码。</li>
           <li><b>Key 用于所选服务的鉴权</b>：测试连接、拉取模型、调用云端模型或使用带 Key 的搜索时，请求从本机直接发往对应服务。</li>
           <li><b>没有统计与上报</b>：不收集使用数据、不做设备指纹，也没有崩溃上报。</li>
@@ -859,6 +873,22 @@
       <button type="button" class="ghost" id="close-picker">关闭</button>
     </div>
     <p class="muted small" id="cover-hint"></p>
+    <div class="picker-foot" id="cover-picker-foot">
+      <label class="switch inline"><input type="checkbox" id="picker-scene-bg" /> 全站淡背景</label>
+      <button type="button" class="ghost" id="picker-more-appearance">壁纸与更多外观设置 →</button>
+    </div>
+  </dialog>
+
+  <dialog id="history-dialog" aria-labelledby="history-title">
+    <div class="desk-heading">
+      <h2 id="history-title">本机对话历史</h2>
+      <div class="row">
+        <button type="button" class="ghost danger" id="history-clear">清空全部</button>
+        <button type="button" class="ghost" id="history-close">关闭</button>
+      </div>
+    </div>
+    <p class="muted small">仅保存在你的电脑上（最多 30 条），不随资料导出包或数据库快照分享。</p>
+    <div id="history-list" class="history-session-list"></div>
   </dialog>
 
   <!-- ============ 首次使用向导 ============ -->

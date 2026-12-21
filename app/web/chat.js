@@ -6,6 +6,191 @@
 
 /** 聊天记录里保留的最大气泡数：超过就从头丢掉。 */
 const MAX_BUBBLES = 200;
+let CHAT_SESSION_ID = '';
+let CHAT_RECORDS = [];
+let CHAT_SESSIONS = [];
+let chatSaveSeq = 0;
+
+function renderAssistantBubble(bubble, rec) {
+  const body = bubble.querySelector('.bubble-body');
+  const citations = Array.isArray(rec.citations) ? rec.citations : [];
+  const candidates = Array.isArray(rec.candidate_sources) ? rec.candidate_sources : [];
+  const review = rec.notice_freshness || rec.retrieval?.notice_freshness || null;
+  const answerText = rec.content || '';
+  const meta = Array.isArray(rec.meta) ? rec.meta : [];
+  const warnings = Array.isArray(rec.warnings) ? rec.warnings : [];
+  const includeExcerpts = !!(rec.retrieval?.direct_answer || rec.retrieval?.notice_list);
+  body.innerHTML = noticeMessage(review)
+    + (rec.stopped
+      ? renderMarkdown(answerText) + '<p class="muted small">已停止生成；上面是已经写出的部分。</p>'
+      : presentAnswer(answerText, { degraded: !!rec.degraded, retrieval: rec.retrieval || {} }, citations, rec.question || ''))
+    + (!rec.stopped ? '<div class="meta-line">' + meta.map((m) => '<span>' + esc(m) + '</span>').join('')
+      + (answerText ? '<button type="button" class="ghost cite-copy" data-copy-answer="1">'
+        + icon('i-copy') + '复制回答</button>' : '')
+      + '</div>'
+      + renderSources(citations.length ? citations : candidates, !!rec.web_used, warnings,
+        !citations.length && candidates.length > 0, includeExcerpts) : '');
+  bubble.dataset.raw = rec.raw !== undefined ? rec.raw
+    : (review?.stale ? review.message + '\n\n' : '') + answerText;
+}
+
+function renderChatSessionList() {
+  const recentBox = $('recent-chats');
+  const histBtn = $('chat-history-btn');
+  if (histBtn) histBtn.hidden = !CHAT_SESSIONS.length;
+  if (recentBox) {
+    if (!CHAT_SESSIONS.length) {
+      recentBox.hidden = true;
+      recentBox.innerHTML = '';
+    } else {
+      recentBox.hidden = false;
+      recentBox.innerHTML = '<span class="recent-title">最近对话</span><div class="chips">'
+        + CHAT_SESSIONS.slice(0, 3).map((item) =>
+          '<button type="button" class="chip" data-restore-session="' + esc(item.id) + '" title="'
+          + esc(item.title) + '">' + esc(item.title) + '</button>').join('')
+        + '</div><button type="button" class="ghost small" data-open-history="1">全部 '
+        + CHAT_SESSIONS.length + '</button>';
+    }
+  }
+  const list = $('history-list');
+  if (list) {
+    if (!CHAT_SESSIONS.length) {
+      list.innerHTML = emptyState('i-clock', '还没有对话记录', '提问后会自动保存在本机，不随资料导出包或快照分享。');
+    } else {
+      list.innerHTML = CHAT_SESSIONS.map((item) =>
+        '<div class="history-session-row">'
+        + '<button type="button" class="history-session-open" data-restore-session="' + esc(item.id) + '">'
+        + '<strong>' + esc(item.title) + '</strong>'
+        + '<small class="muted">' + esc(fmtTime(item.updated_at)) + ' · ' + Number(item.count || 0) + ' 条消息</small>'
+        + '</button>'
+        + '<button type="button" class="ghost danger" data-delete-session="' + esc(item.id)
+        + '" aria-label="删除对话 ' + esc(item.title) + '">删除</button>'
+        + '</div>').join('');
+    }
+  }
+  const clearBtn = $('history-clear');
+  if (clearBtn) clearBtn.disabled = !CHAT_SESSIONS.length;
+}
+
+async function loadChatSessions() {
+  try {
+    const data = await api('/api/chat/sessions');
+    CHAT_SESSIONS = Array.isArray(data?.items) ? data.items : [];
+    renderChatSessionList();
+  } catch (error) { /* 历史读取失败不阻塞主问答 */ }
+}
+
+async function saveCurrentSession() {
+  if (!CHAT_RECORDS.length) return;
+  const seq = ++chatSaveSeq;
+  const payload = { messages: CHAT_RECORDS.slice(-60) };
+  if (CHAT_SESSION_ID) payload.id = CHAT_SESSION_ID;
+  try {
+    const res = await api('/api/chat/sessions', { method: 'POST', body: payload });
+    if (res?.session?.id && !CHAT_SESSION_ID) CHAT_SESSION_ID = res.session.id;
+    if (seq === chatSaveSeq && res?.session) {
+      CHAT_SESSIONS = [res.session, ...CHAT_SESSIONS.filter((item) => item.id !== res.session.id)].slice(0, 30);
+      renderChatSessionList();
+    }
+  } catch (error) { /* 静默保留内存会话 */ }
+}
+
+function resetChatSession() {
+  CHAT_SESSION_ID = '';
+  CHAT_RECORDS = [];
+  CHAT_HISTORY = [];
+  chatSaveSeq++;
+  const log = $('chat-log');
+  if (log) {
+    log.querySelectorAll('.bubble').forEach((el) => el.remove());
+    log.scrollTop = 0;
+  }
+  const launch = $('launch');
+  if (launch) launch.hidden = false;
+  if ($('launch-bar')) $('launch-bar').hidden = true;
+  if ($('launch-toggle')) {
+    $('launch-toggle').textContent = '展开首页看板';
+    $('launch-toggle').setAttribute('aria-expanded', 'false');
+  }
+  if ($('new-chat')) $('new-chat').hidden = true;
+  const q = $('question');
+  if (q) {
+    q.value = '';
+    if (typeof autoGrowQuestion === 'function') autoGrowQuestion();
+    q.focus();
+  }
+  if (typeof renderStarterAsks === 'function') renderStarterAsks();
+  if (typeof loadPlayer === 'function') loadPlayer();
+}
+
+async function restoreChatSession(id) {
+  if (CHAT_ABORT) { toast('请先停止或等待本次回答完成'); return; }
+  try {
+    const session = await api('/api/chat/sessions/' + encodeURIComponent(id));
+    if (!session || !Array.isArray(session.messages)) return;
+    CHAT_SESSION_ID = session.id;
+    CHAT_RECORDS = session.messages.slice(-60);
+    CHAT_HISTORY = CHAT_RECORDS
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .map(({ role, content, version_context, noModel }) => {
+        const turn = { role, content: content || '（已停止生成）', noModel: !!noModel };
+        if (version_context) turn.version_context = version_context;
+        return turn;
+      }).slice(-12);
+    const log = $('chat-log');
+    log.querySelectorAll('.bubble').forEach((el) => el.remove());
+    CHAT_RECORDS.forEach((rec) => {
+      if (rec.role === 'user') {
+        appendBubble('user', '<p>' + esc(rec.content) + '</p>');
+      } else {
+        const bubble = appendBubble('assistant', '');
+        renderAssistantBubble(bubble, rec);
+      }
+    });
+    collapseLaunchForChat();
+    const dialog = $('history-dialog');
+    if (dialog?.open) dialog.close();
+    log.scrollTop = log.scrollHeight;
+  } catch (error) {
+    toast('读取对话失败：' + describeError(error), 'error');
+    loadChatSessions();
+  }
+}
+
+async function deleteChatSession(id) {
+  if (!confirm('删除这条本机对话记录？')) return;
+  try {
+    await api('/api/chat/sessions/' + encodeURIComponent(id), { method: 'DELETE' });
+    if (CHAT_SESSION_ID === id) CHAT_SESSION_ID = '';
+    CHAT_SESSIONS = CHAT_SESSIONS.filter((item) => item.id !== id);
+    renderChatSessionList();
+    toast('已删除对话记录', 'ok');
+  } catch (error) {
+    toast('删除失败：' + describeError(error), 'error');
+  }
+}
+
+async function clearChatSessions() {
+  if (!CHAT_SESSIONS.length || !confirm('清空全部本机对话历史？此操作不可撤销。')) return;
+  try {
+    await api('/api/chat/sessions', { method: 'DELETE' });
+    CHAT_SESSION_ID = '';
+    CHAT_SESSIONS = [];
+    renderChatSessionList();
+    toast('已清空本机对话历史', 'ok');
+  } catch (error) {
+    toast('清空失败：' + describeError(error), 'error');
+  }
+}
+
+function openHistoryDialog() {
+  renderChatSessionList();
+  const dialog = $('history-dialog');
+  if (dialog?.showModal) {
+    if (!dialog.open) dialog.showModal();
+  }
+  loadChatSessions();
+}
 
 function appendBubble(role, html, extraClass) {
   const box = document.createElement('div');
@@ -236,22 +421,33 @@ async function sendQuestion() {
         warnings = warnings.filter(w => w !== review?.message && !answerText.startsWith(w));
         if (event.degraded) meta.push('本次未使用 AI 总结');
         else if (event.retrieval?.context_reduced) meta.push('已精简本机模型的输入');
-        body.innerHTML = noticeMessage(review) + presentAnswer(answerText, event, citations, question)
-          + '<div class="meta-line">' + meta.map((m) => '<span>' + esc(m) + '</span>').join('')
-          + (answerText ? '<button type="button" class="ghost cite-copy" data-copy-answer="1">'
-            + icon('i-copy') + '复制回答</button>' : '')
-          + '</div>'
-          + renderSources(citations.length ? citations : candidates, webUsed, warnings,
-            !citations.length && candidates.length > 0, event.retrieval?.direct_answer || event.retrieval?.notice_list);
-        bubble.dataset.raw = (review?.stale ? review.message + '\n\n' : '') + answerText;
+        const assistantRec = {
+          role: 'assistant',
+          content: answerText,
+          raw: (review?.stale ? review.message + '\n\n' : '') + answerText,
+          citations,
+          candidate_sources: candidates,
+          web_used: webUsed,
+          warnings,
+          notice_freshness: review,
+          meta,
+          degraded: !!event.degraded,
+          retrieval: event.retrieval || {},
+          question,
+          noModel: !allowModel
+        };
+        renderAssistantBubble(bubble, assistantRec);
         // 长答案完成后优先展示结论，用户已经滚到之前的消息时不强制跳转。
         if ($('chat-log').scrollHeight - $('chat-log').clientHeight - $('chat-log').scrollTop < bubble.offsetHeight + 50) {
           bubble.scrollIntoView({block: 'nearest'});
         }
-        // 只有服务端确认完成，才把可见的这一轮交给下一次请求。
+        // 只有服务端确认完成，才把可见的这一轮交给下一次请求并写入本机历史。
         if (answerText) {
           CHAT_HISTORY.push(userTurn, { role: 'assistant', content: answerText, noModel: !allowModel });
           CHAT_HISTORY = CHAT_HISTORY.slice(-12);
+          CHAT_RECORDS.push(userTurn, assistantRec);
+          CHAT_RECORDS = CHAT_RECORDS.slice(-60);
+          saveCurrentSession();
         }
         terminal = true;
       } else if (event.type === 'error') {
@@ -290,13 +486,23 @@ async function sendQuestion() {
     // 再执行一次，把「请求失败」盖回成半截回答。
     const partial = answer.flush();
     if (controller.signal.aborted) {
-      body.innerHTML = noticeMessage(review) + renderMarkdown(partial)
-        + '<p class="muted small">已停止生成；上面是已经写出的部分。</p>';
+      const stoppedRec = {
+        role: 'assistant',
+        content: partial,
+        raw: (review?.stale ? review.message + '\n\n' : '') + partial,
+        notice_freshness: review,
+        stopped: true,
+        noModel: !allowModel
+      };
+      renderAssistantBubble(bubble, stoppedRec);
       // 中止时也要写入历史：否则下一轮带上的 history 与用户屏幕上看到的内容
       // 不一致，模型会以为对话里没有这一轮。
       CHAT_HISTORY.push(userTurn);
       CHAT_HISTORY.push({ role: 'assistant', content: partial || '（已停止生成）', noModel: !allowModel });
       if (CHAT_HISTORY.length > 12) CHAT_HISTORY = CHAT_HISTORY.slice(-12);
+      CHAT_RECORDS.push(userTurn, stoppedRec);
+      CHAT_RECORDS = CHAT_RECORDS.slice(-60);
+      saveCurrentSession();
     } else {
       bubble.classList.add('error');
       body.innerHTML = humanizeError(error);

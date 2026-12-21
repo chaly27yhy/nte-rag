@@ -35,7 +35,7 @@ from starlette.types import ASGIApp
 from .. import APP_TITLE, __version__
 from ..config import DEFAULT_CONFIG, Config
 from ..core import env as env_mod
-from ..core import curation
+from ..core import chat_history, curation
 from ..core import freshness, paths, providers, secrets
 from ..core.autoupdate import UpdateManager
 from ..core.fetch import Fetcher
@@ -613,6 +613,47 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
+
+    # ------------------------------------------------------------------
+    # 本机轻量对话历史（独立 JSON 文件，不进 SQLite 资料库或导出包）
+    # ------------------------------------------------------------------
+
+    @app.get("/api/chat/sessions")
+    def list_chat_sessions(request: Request) -> Dict[str, Any]:
+        _check(request)
+        return {"items": _scrub_any(chat_history.list_sessions())}
+
+    @app.get("/api/chat/sessions/{session_id}")
+    def get_chat_session(request: Request, session_id: str) -> Dict[str, Any]:
+        _check(request)
+        session = chat_history.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="对话记录不存在")
+        return _scrub_any(session)
+
+    @app.post("/api/chat/sessions")
+    def save_chat_session(request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+        _check(request)
+        try:
+            summary = chat_history.save_session(payload)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=secrets.scrub(str(error))) from error
+        except OSError as error:
+            raise HTTPException(status_code=500, detail="保存对话历史失败，请检查数据目录权限与空间") from error
+        return {"ok": True, "session": _scrub_any(summary)}
+
+    @app.delete("/api/chat/sessions/{session_id}")
+    def delete_chat_session(request: Request, session_id: str) -> Dict[str, Any]:
+        _check(request)
+        if not chat_history.delete_session(session_id):
+            raise HTTPException(status_code=404, detail="对话记录不存在")
+        return {"ok": True}
+
+    @app.delete("/api/chat/sessions")
+    def clear_chat_sessions(request: Request) -> Dict[str, Any]:
+        _check(request)
+        chat_history.clear_sessions()
+        return {"ok": True}
 
     # ------------------------------------------------------------------
     # 知识库

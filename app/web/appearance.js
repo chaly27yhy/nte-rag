@@ -111,6 +111,7 @@ function paintAppearance(ui) {
   sceneMode = choices.includes(ui.scene) || (ui.scene === 'custom' && artwork.cover) ? ui.scene : 'auto';
   root.style.setProperty('--custom-scene', artwork.cover ? 'url("' + artwork.cover + '")' : 'none');
   $('scene-background').checked = ui.scene_background !== false;
+  if ($('picker-scene-bg')) $('picker-scene-bg').checked = $('scene-background').checked;
   root.classList.toggle('scene-background', $('scene-background').checked);
   $('scene-custom').hidden = !artwork.cover;
   document.querySelectorAll('[data-scene-opt]').forEach(button => {
@@ -209,12 +210,35 @@ function bindAppearance() {
       $('appearance-jump').click();
       return;
     }
-    picker.append(options);
+    const foot = $('cover-picker-foot');
+    if (foot) foot.before(options);
+    else picker.append(options);
+    if ($('picker-scene-bg')) $('picker-scene-bg').checked = $('scene-background').checked;
     picker.showModal();
     options.querySelector('[aria-pressed="true"]:not([hidden])')?.focus();
   });
   picker.addEventListener('close', () => $('scene-tip').before(options));
   $('close-picker').addEventListener('click', () => picker.close());
+  if ($('picker-scene-bg')) {
+    $('picker-scene-bg').addEventListener('change', async event => {
+      const control = event.target;
+      const value = control.checked;
+      control.disabled = true;
+      $('scene-background').checked = value;
+      if (!(await saveConfig({ ui: { scene_background: value } }, '图片显示设置已保存'))) {
+        control.checked = !value;
+        $('scene-background').checked = !value;
+      }
+      control.disabled = false;
+    });
+  }
+  if ($('picker-more-appearance')) {
+    $('picker-more-appearance').addEventListener('click', () => {
+      if (picker.open) picker.close();
+      switchTab('settings');
+      $('appearance-jump').click();
+    });
+  }
   options.addEventListener('click', event => {
     const button = event.target.closest('[data-scene-opt]');
     if (!button || button.hidden) return;

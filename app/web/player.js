@@ -437,6 +437,10 @@ function bindPlayer() {
   }
   $('new-chat').addEventListener('click', () => {
     if (CHAT_ABORT) { toast('请先停止或等待本次回答完成'); return; }
+    if (typeof resetChatSession === 'function') {
+      resetChatSession();
+      return;
+    }
     CHAT_HISTORY = [];
     $('chat-log').querySelectorAll('.bubble').forEach(el => el.remove());
     $('launch').hidden = false;
