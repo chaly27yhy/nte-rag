@@ -31,17 +31,20 @@
 
 ### 1.5 内置图标与角色同人封面（不适用 MIT）
 
-自 2.0.0 起，已移除旧版 3 张城市风景图（`harbour.png`、`train.png`、`station.png`），改为随包内置以下 7 张作者使用 AI 独立生成、全新构图的同人美术素材（**不包含**任何官方立绘、官方 LOGO 或游戏截图）：
+自 2.0.0 起，已移除旧版 3 张城市风景图（`harbour.png`、`train.png`、`station.png`），改为随包内置以下 7 张非官方美术素材（**不包含**任何官方立绘、官方 LOGO 或游戏截图），来源分为两类，请留意区别：
 
-| 文件 | 用途 | 性质 |
+1. **薄荷猫图标与读书薄荷猫**（`app/web/icon.png`、`assets/icon.ico`、`app/web/mintcat.png`）：基于作者本人使用 AI 绘制的薄荷猫参考造型，经 AI 绘图工具（ImageGen）为本项目重绘的非官方图标与封面。
+2. **5 张角色封面**（`app/web/nitsa.png`、`yiluoyi.png`、`blackbird.png`、`nanally.png`、`akane.png`）：**并非作者本人手绘或自制生成**，而是在 2.0 开发过程中由 AI 助手调用 ImageGen 依据公开角色档案独立新构图生成的非官方同人插画。
+
+| 文件 | 用途 | 性质 / 来源 |
 | --- | --- | --- |
-| `app/web/icon.png` / `assets/icon.ico` | 应用图标与桌面 Logo（薄荷猫） | AI 生成同人图（非官方） |
-| `app/web/mintcat.png` | 读书薄荷猫（仅手动选择时显示） | AI 生成同人图（非官方） |
-| `app/web/nitsa.png` | 妮夏封面 | AI 生成同人图（非官方） |
-| `app/web/yiluoyi.png` | 伊洛伊封面 | AI 生成同人图（非官方） |
-| `app/web/blackbird.png` | 黑羽封面 | AI 生成同人图（非官方） |
-| `app/web/nanally.png` | 娜娜莉封面 | AI 生成同人图（非官方） |
-| `app/web/akane.png` | 明音凛封面 | AI 生成同人图（非官方） |
+| `app/web/icon.png` / `assets/icon.ico` | 应用图标与桌面 Logo（薄荷猫） | 基于作者自制 AI 参考重绘（非官方） |
+| `app/web/mintcat.png` | 读书薄荷猫（仅手动选择时显示） | 基于作者自制 AI 参考重绘（非官方） |
+| `app/web/nitsa.png` | 妮夏封面 | 开发期由 ImageGen 独立生成（非作者自制，非官方） |
+| `app/web/yiluoyi.png` | 伊洛伊封面 | 开发期由 ImageGen 独立生成（非作者自制，非官方） |
+| `app/web/blackbird.png` | 黑羽封面 | 开发期由 ImageGen 独立生成（非作者自制，非官方） |
+| `app/web/nanally.png` | 娜娜莉封面 | 开发期由 ImageGen 独立生成（非作者自制，非官方） |
+| `app/web/akane.png` | 明音凛封面 | 开发期由 ImageGen 独立生成（非作者自制，非官方） |
 
 > **授权边界**：上述图片**明确不适用本仓库的 MIT 代码协议**，不得依据 MIT 用于商业分发或二次商业授权。仅随本项目作**非盈利、非官方粉丝工具界面展示**。所涉及的角色形象、名称与商标权益仍归《异环》原权利方所有；如权利方提出异议或提交 `.github/ISSUE_TEMPLATE/takedown.md` 移除申请，相应图片将立即移除。
 
