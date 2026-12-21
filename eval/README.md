@@ -111,6 +111,9 @@ CI 读取三份既有题集中已审核、可回答且有预期来源的 82 道�
 .venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/first_run_cases.json --tag first-run
 .venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set eval/real_snapshot_cases.json --tag checked-snapshot
 
+# 本地对照实验，固定旧库再跑主基准，与默认增量路径分别保存结果
+.venv\Scripts\python.exe tools\run_eval.py --retrieval-only --base-only --tag source-baseline-frozen
+
 # 当前公告、1.6 与历史卡池补充题，单独报告待审题
 foreach ($set in @('version_current','cn_16','cn_history')) {
     .venv\Scripts\python.exe tools\run_eval.py --retrieval-only --set "eval/$set.json" --include-pending --tag $set
@@ -126,15 +129,29 @@ foreach ($set in @('version_current','cn_16','cn_history')) {
 
 ### 离线检索验收记录
 
-2026-12-21，2.0 本地预览使用随包增量和独立历史快照，原六组共 129 道来源回归通过。主基准 82 道里，前 1、3、5 条可见摘要分别命中 72、80、82 道。全部返回证据命中不代表首条就能答对。
+#### 2.0 本地预览
 
-| 补充集 | 题数 | 目的 |
-| --- | ---: | --- |
-| [version_current.json](version_current.json) | 18 | 核对正式公告发布后应采用的证据，同时保留旧前瞻题的冻结回放 |
-| [cn_16.json](cn_16.json) | 12 | 预下载、开服延迟、棋盘时段与补偿条件 |
-| [cn_history.json](cn_history.json) | 4 | 9 月国服卡池纠错 |
+2026-12-21，程序提交 `d2f0ef4`。原六组的 129 道来源回归均满足各题的证据要求。下表把原六组、冻结对照、三组补充题分开。前 1、3、5 列分别统计在该范围的可见摘要里找到所需证据的题数。参见[完整验收范围](../docs/validation-v2.md)。
 
-这 34 道补充题包含衍生题和待复核题。与主基准存在内容重叠，不能作为独立盲测。离线评测不调用回答和判分模型。`--base-only` 只用于复现历史版本题，当前资料用默认增量路径单独检查。
+| 题组 | 运行时使用的资料 | 通过题数 | 前 1 条 | 前 3 条 | 前 5 条 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 主基准 | `cn-20261221.1` | 82/82 | 72 | 80 | 82 |
+| [版本公告与对比](version_cases.json) | `--base-only` 冻结旧库 | 18/18 | 17 | 18 | 18 |
+| [构造快照](accuracy_cases.json) | 题集自带的独立资料 | 6/6 | 2 | 6 | 6 |
+| [国服维护公告](cn_maintenance_20261126.json) | 随包增量 | 9/9 | 9 | 9 | 9 |
+| [首次提问](first_run_cases.json) | 随包增量 | 2/2 | 2 | 2 | 2 |
+| [历史快照](real_snapshot_cases.json) | 随包增量 | 12/12 | 9 | 12 | 12 |
+| 主基准对照 | `--base-only` 冻结旧库 | 82/82 | 72 | 80 | 82 |
+
+| 补充集（含 `--include-pending`） | 通过题数 | 其中待审 | 前 1 条 | 前 3 条 | 前 5 条 | 核对内容 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| [version_current.json](version_current.json) | 18/18 | 6 | 17 | 18 | 18 | 正式公告发布后应采用的证据 |
+| [cn_16.json](cn_16.json) | 12/12 | 12 | 11 | 12 | 12 | 预下载、开服延迟、棋盘时段与补偿条件 |
+| [cn_history.json](cn_history.json) | 4/4 | 4 | 4 | 4 | 4 | 9 月国服卡池纠错 |
+
+34 道补充题中有 22 道标为 `pending`，与其他题组有重叠。命中证据不会自动改为人工复核通过。主基准对照使用同一组题，单独列出便于区分程序与资料的影响。请勿把这些运行合并成独立题数或模型正确率。离线评测不调用回答和判分模型。
+
+#### v1.2.4 正式版
 
 2026-12-14，v1.2.4 在隔离库中通过以下六组检查。**129/129 表示检索结果满足各题的证据要求**。本轮没有调用答题或判分模型，无法据此推算生成答案的准确率。
 

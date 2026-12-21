@@ -1,6 +1,6 @@
 # 架构与数据流（现状速查）
 
-2026-12-21，按 2.0.0 本地构建核对。用户操作与数据边界见[新版指南](v2.md)。
+2026-12-21，按 2.0.0 本地构建核对。用户操作与数据边界见[新版指南](v2.md)，测试条件和复现入口见[本地验收](validation-v2.md)。
 
 这一页回答「这个项目现在是怎么跑的」。
 「为什么这样设计、踩过哪些坑」见 [development.md](development.md)（环境、打包与踩坑记录）；
@@ -11,7 +11,7 @@
 ## 1. 这个项目做什么
 
 这个单用户 Windows 工具先检索本机的《异环》（Neverness to Everness，NTE）中文资料库。
-`RagEngine.collect_evidence()` 在本次允许联网且证据不足时尝试补查，通过筛选的资料可供后续问题复用。
+`RagEngine.collect_evidence()` 在本次允许联网且需要补查时搜索，通过筛选的资料可供后续问题复用。国服官网同步单独读取公告列表，不会把问题发给官网。
 桌面服务绑定 `127.0.0.1`。选用云端模型时，生成答案所需的问题、上下文和证据会发送给所选服务。
 
 ```mermaid
@@ -24,11 +24,14 @@ flowchart TD
     W -->|通过筛选| C[入库并按原问题重新检索和筛选]
     C --> E
     W -->|未取得新资料| E
-    E -->|有依据| A[模型生成答案或直接展示资料]
+    E -->|有依据| A[按问题选择直答、摘录或获准的模型整理]
     E -->|无依据| G[提示缺口，跳过生成模型]
     A --> U2[列出有效引用或候选资料]
     S[发行种子] -.首次运行或种子更新.-> K
     T[定时更新或主题队列] -.补充抓取.-> K
+    O[国服官网公告] --> D[按稿件去重并在副本核对]
+    D -->|自动同步或确认合并| K
+    K --> P[首页和时间线]
 ```
 
 ---
@@ -59,7 +62,7 @@ run.py                             ← 打包入口（先建立包上下文，�
 
 ---
 
-## 3. 三条主链路
+## 3. 问答、入库与资料更新
 
 ### 3.1 问答链路（`app/core/rag.py`）
 
@@ -69,15 +72,15 @@ run.py                             ← 打包入口（先建立包上下文，�
        │                             中文 bigram + SQLite FTS5，必要时回退到 LIKE
        │                             过滤低相关候选，再按问题限定版本范围
        ├─ 本地够用或关闭补查 ──► build_evidence() ──► 生成回答或列出资料
-       └─ 获准补查，且低分、缺版本、查询当前版本或组合题缺字段
+       └─ 获准补查，且低分、缺版本、查询当前版本、公告可能过期或组合题缺字段
             └─ RagEngine.web_fill()   search.py 搜索 → fetch.py 抓取 → store_page() 入库
                  └─ retrieve() 重新筛选 → build_evidence() 组装证据
 ```
 
 - `RagEngine.retrieve()` 对明确版本和当前版本类问题，把事实和片段两路候选的请求上限各提高到至少 64 条。通过 `_above_floor()` 后，[`VersionQuery.select()`](../app/core/version_query.py) 统一核对版本、区服、日期、期次和所问字段，优先给每个目标版本留一个位置，最后才按两路各自的上限截取。比较题缺少任一目标版本时，两路都清空，缺少的版本记入 `missing_versions`。
 - `collect_evidence()` 只在获准后补查。补查取得新页面会按原题重新检索，只有新页面的片段入选才标记 `web.used`。缺少版本依据时，同步和流式回答都会直接说明缺口，跳过生成模型。[查看离线示例](../README.md#按版本查公告和卡池)
-- 聊天界面继续只传最近 6 条消息。追问补全后，界面将 `version_context` 随玩家原问题保存在当前会话中。原始版本号滑出窗口后，仍可从首条玩家追问恢复版本、区服和卡池期次。出现新专名时重新判断话题。版本题不把先前模型回答或引用带入新的模型上下文。
-- 「当前版本」「下一版本」等相对时间问题只采用官方来源，命中后直接展示资料。最高已收录版本无法证明游戏当前运行状态。「已开服了吗」需要官方明确的开放或维护完毕记录。「当期卡池」和「本期 UP 池」须有唯一的起止日期，且满足 `开始日 < 今天 < 结束日`。指定历史版本、期次时仍可查过期公告。
+- [`chatContext()`](../app/web/chat.js) 只取最近 6 条消息。允许模型时，丢弃直至最后一条 `noModel` 消息为止的历史。追问补全后，界面将 `version_context` 随玩家原问题保存在当前会话中。原始版本号滑出窗口后，仍可从首条玩家追问恢复版本、区服和卡池期次。出现新专名时重新判断话题。版本题不把先前模型回答或引用带入新的模型上下文。
+- 「当前版本」「下一版本」等相对时间问题只采用官方来源，命中后直接展示资料。最高已收录版本无法证明游戏当前运行状态。「已开服了吗」需要官方明确的开放或维护完毕记录。结构化排期见下文。旧库只有原文日期时，`VersionQuery` 要求当期卡池有唯一的起止日期，且满足 `开始日 < 今天 < 结束日`。指定历史版本、期次时仍可查过期公告。
 - 「下一版本」先从已发布的官方排期中选择晚于北京时间今天且离今天最近的上线日，再核对该版是否涵盖所问字段。同日指向多个版本时保留缺口。在明确版本后追问「那下一版呢？」时，只考虑比上一问版本号更高的计划。
 - 「上一版本」需要参照版本。先找参照版本的官方排期，再检查最近一次较早排期是否唯一且版本号相邻。跨大版本、排期冲突或缺一版时，请指定实际要查的版本。
 - 「今天更新吗」等相对日期按北京时间换算。文章发布日期取自发布信息或公告网址，计划上线日从正文中的上线安排提取。查询维护时长时，正文须给出维护区间或时长。
@@ -88,7 +91,18 @@ run.py                             ← 打包入口（先建立包上下文，�
 - `_citation(item)` 为每条引用补上 URL、来源类型与时间。`_offline_answer()` 调用 `offline_previews()` 展示前 5 条资料，每条正文按 400 字截取。离线评测使用同一函数[检查可见摘要](../eval/README.md#离线检索验收记录)。
 - `_cited_citations()` 保留回答中实际出现且能匹配证据的编号。开启引用时，若模型回答没有有效编号，
   `answer()` 和 `stream_answer()` 将检索结果放入 `candidate_sources`，界面单列为候选资料。
-- 聊天页按已保存的 `answer.auto_web` 初始化，发送后恢复默认值。`app/server/api.py` 的 `chat_web_policy()` 要求本次与默认均允许补查，`_remember_gap()` 才能把明确的 `gap_query` 或长度至少 4 个字符且 `best_score < 0.2` 的问题加入更新队列。默认关闭时暂停处理已排队的聊天问题。
+
+#### 本地直答和请求开关
+
+同步接口 `POST /api/chat` 和流式接口 `POST /api/chat/stream` 共用 [`ChatRequest` 与 `chat_engine()`](../app/server/api.py)。前端的 `sendQuestion()` 在未接模型或当前页面取消勾选时显式发送 `allow_model=false`。接口为兼容旧调用默认允许使用已配置的模型，调用方要禁用模型须传布尔值 `false`。此时仅为本次请求创建禁用模型的 `RagEngine`，不会修改共享配置。
+
+| 决策 | 代码与结果 |
+| --- | --- |
+| 字段直查与比较 | [`field_answers.parse()`、`select()` 与 `summary()`](../app/core/field_answers.py) 核对角色、字段、模板和有效事实。初始属性须为明确整数且版本、生效日一致才计算差值。未标版本时还要求同站、同抽取方式。 |
+| 当前活动与棋盘 | [`notice_cards.answer()`](../app/core/notice_cards.py) 从 `player.timeline()` 里选出 `开始时刻 ≤ 现在 < 结束时刻` 的排期，以北京时间排序，优先列最早截止的 5 项。更新后开放的条件以及返场缺少单独时段的限制保留在回答里。 |
+| 本次联网 | `chat_web_policy()` 优先读取 `allow_web`，省略时回退到 `answer.auto_web`。聊天页发出后恢复默认值。`allow_model=false` 仍可按本次授权搜索。单题搜索无法推进官网核对时间。 |
+| 聊天缺口入队 | 仅当本次和默认均允许补查，且 `allow_model=true` 时才调用 `_remember_gap()`。有明确的 `gap_query`，或问题去空白后至少 4 个字符且 `best_score < 0.2`，才加入主题队列。手动添加主题走独立入口。 |
+| 返回时效信息 | [`_retrieval_warnings()` 与 `_diagnostics()`](../app/core/rag.py) 为相关国服时效题提供 `warnings` 和 `retrieval.notice_freshness`。流式 `sources` 带有 `notice_freshness`，`done` 带有最终警告与检索信息。无证据也保留提示。前端用 `player.js` 的 `noticeMessage()` 展示，复制时保留。 |
 
 ### 3.2 入库链路（`app/core/ingest.py`）
 
@@ -118,10 +132,10 @@ ingest_sources()
 **表格如何进入知识库**　`app/core/fetch.py` 的 `_restore_flat_tables()` 只还原正文中能唯一匹配、有表头且各行等宽的简单表格。遇到嵌套、合并单元格、空单元格或边界不清时保留原文。
 `app/core/tables.py` 用 `find_table_at()` 识别表格边界，再由 `split_table()` 分块。每次调用 `extract_table_facts()` 默认最多处理 8 张表，每表 60 行。
 
-### 3.3 更新链路（`app/core/autoupdate.py` + `ingest.update_topic()`）
+### 3.3 主题搜索（`app/core/autoupdate.py` + `ingest.update_topic()`）
 
 ```
-触发源：开机自动 / 定时 / 界面手动 / 主题队列（topic_queue 表）
+触发源  程序启动时检查 / 定时 / 界面手动 / 主题队列（topic_queue 表）
   └─ 取 topic_queue 中的关键词（dequeue_topics）
        └─ 走「搜索 → 抓取 → 入库」同一条链路（ingest.update_topic）
             └─ update_logs 表记录当次更新：抓取数、质量过滤数、失败跳过数、新增条目数
@@ -167,6 +181,23 @@ ingest_sources()
 3. `transfer.py` 只接收有界的纯数据包，勾选导出时校验内容摘要。外部导入统一按待核社区记录处理。旧库停用与替代由 `decisions.py` 和 `editions.py` 按内容匹配，避免将本地行号写成通用规则。
 4. `snapshots.py` 建立独立的数据库和 JSON 描述文件。恢复需校验文件摘要、数据结构、表计数、完整性和外键。恢复保留现有收藏及已读状态，旧批次的 `hold_seed` 在下次启动时阻止同一内置版本再次覆盖。
 5. `player.py` 在可用资料上计算对比、事件排期与收藏变化。事件用来源链接、正文摘要和段落号核对证据。`app/server/library_api.py` 提供受本机会话校验的玩家与资料接口。`app/web/common.js` 统一请求和公共展示，`chat.js`、`player.js`、`knowledge.js`、`maintenance.js` 分别处理对话、对比与时间线、资料浏览和变更。
+
+### 3.5 国服官网同步与时效
+
+1. [`_probe_official()`](../app/core/autoupdate.py) 调用 [`Library.periodic()`](../app/core/library.py)。`official_sync` 开启时按 `official_hours` 判断到期，默认 6 小时，失败或部分成功后约 30 分钟重试。仅预览用 `official_watch` 和 `interval_hours`，默认 24 小时。两者独立于主题搜索的 `enabled`。退出程序后调度停止。
+2. [`POST /api/library/official-sync`](../app/server/library_api.py) 通过 `Library.start_official()` 在后台启动一次同步。已有待确认的预览时阻止写入。仅预览通过 `/api/library/preview` 的 `official` 模式生成副本，随后通过 `/api/library/commit` 或 `/api/library/cancel` 处理。
+3. [`official_sync.scan()`](../app/core/official_sync.py) 读取 `official_broad` 前两页与 `official_news` 首页，合并同稿，每轮读取最多 8 篇详情，其中最多 3 篇为复查。`merge()` 在副本中处理新增、修订和已有摘要的补充。变更写回前保存快照。没有调用搜索或模型的步骤。
+4. [`freshness.record_preview()`](../app/core/freshness.py) 区分工作副本与主库。核对完整、没有变更时可直接记录成功。有变更时，主库先记 `pending`，确认合并才取得副本的成功时间。`last_official_probe` 只用于调度。取消预览、部分失败和单题补查都不能把缺漏标为已补全。
+
+`GET /api/state` 由 [`AppContext.state()`](../app/server/api.py) 返回。`official_sync` 表示运行和配置状态，`notice_date` 是本机最新有效国服公告的发布日期。展示核对提示应读取 `notice_freshness`。
+
+| 字段 | 含义 |
+| --- | --- |
+| `last_success` | `freshness.status()` 合并 `official_sync_result` 和 `notice_review_result` 中的最近成功时间，转为北京时间 `YYYY-MM-DD HH:MM`。没有有效记录时为空字符串。 |
+| `stale`、`reason` | 取最近一次检查结果。未核对、失败、部分完成、未合并、距上次成功已满 24 小时都要提醒。缺少日期、公告在未来或超过 30 天、检查记录超前本机时钟逾 60 秒也触发提醒。 |
+| `label`、`message`、`hours`、`last_preview` | 页面标签为「已核对」或「可能过期」。完整文案与时限来自同一计算。最新检查来自预览时另带其状态。 |
+
+要调整检查范围、来源判定或提示，先对照[来源维护说明](data_sources_cn.md#内置资料与日常同步)，再跑[同步与时效专项](validation-v2.md#复现步骤)。
 
 ## 4. 可信度与一致性
 
@@ -256,10 +287,12 @@ trust = 0.45 × 来源等级      official 1.0 / manual 0.95 / wiki 0.75 / seed 
 | 可信度公式 | `app/core/trust.py` |
 | 跨源投票 | `app/core/consistency.py` |
 | 日期与版本元数据、版本题筛选 | `app/core/versioning.py`、`app/core/version_query.py` |
+| 国服官网同步、核对时间与排期 | `app/core/official_sync.py`、`app/core/library.py`、`app/core/freshness.py`、`app/core/notice_cards.py` |
+| 无模型字段、聊天开关与复制 | `app/core/field_answers.py`、`app/server/api.py`、`app/web/chat.js`、`app/web/player.js` |
 | 检索与排序 | `app/core/store.py`（`search_facts` / `search_chunks`） |
 | 问答链路与提示词 | `app/core/rag.py` |
-| HTTP 接口 | `app/server/api.py` |
-| 界面 | `app/web/index.html` / `style.css` / `app.js` |
+| HTTP 接口 | `app/server/api.py`、`app/server/library_api.py` |
+| 界面、外观和资料维护 | `app/web/index.html`、`style.css`、`desk.css`、`appearance.css`、`app.js`、`appearance.js`、`maintenance.js` |
 | 数据质量机制回归 | `tools/quality_check.py` |
 | 版本资源与发布件 | `tools/make_version_info.py` / `tools/build_exe.ps1` |
 

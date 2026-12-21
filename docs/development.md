@@ -17,17 +17,22 @@ README 只保留**用户使用**部分（快速开始、使用说明、常见问
 
 ## 2.0 本地验收
 
-在仓库根目录使用锁定环境。`tools/check_client_v2.py` 会以空配置启动本机服务，通过独立的 Edge 无头配置验证离线向导、问答、角色与弧盘对比、时间线、增量导出和 192 个布局组合。选用新的空目录，检查 `layout.json` 和截图后再更新公开展示素材。
+本地预览的测试对象、结果和隔离步骤见[2.0 验收记录](validation-v2.md)。下方[本地发行核验](#本地发行核验)保留 v1.2.4 当时的数据。不要用旧版发行数字判断新版的新装库。
+
+在仓库根目录使用锁定环境。[`tools/check_client_v2.py`](../tools/check_client_v2.py) 会以空配置启动本机服务，通过独立的 Edge 无头配置验证离线向导、问答、角色与弧盘对比、时间线和增量导出。`layout.json` 中 `layouts` 是 192 组基础布局，另有 `artwork_layouts` 64 组自选外观和 `portrait_layouts` 128 组人物封面，共 384 组。每次使用新的输出目录。
 
 ```powershell
 .venv\Scripts\python.exe -m unittest discover -s tools -p "test_*.py"
 node --test tools/test_player_ui.cjs
 .venv\Scripts\python.exe tools\quality_check.py
-.venv\Scripts\python.exe -m tools.check_client_v2 --out .shots\preview-2
+$out = Join-Path '.shots' ('preview-2-' + [guid]::NewGuid().ToString('N'))
+.venv\Scripts\python.exe -m tools.check_client_v2 --out $out
 .venv\Scripts\python.exe tools\secret_scan.py
 ```
 
-Windows 单文件与目录版由同一批次构建。运行 `tools/release_checks.py verify <批次路径> --port 0` 时会校验清单、解压 ZIP 并分别验证两个成品。请只把干净新库的截图放到 `docs/screenshots/v2`。完整用户数据、运行时配置、模型凭据及资料快照都不参与构建。上面的命令不发布任何内容。
+Windows 单文件与目录版由同一批次构建。运行 `.venv\Scripts\python.exe tools\release_checks.py verify <批次路径> --port 0` 时把占位符替换成实际批次目录。命令会校验清单、解压 ZIP 并分别验证两个成品。请只把干净新库的截图放到 `docs/screenshots/v2`。完整用户数据、运行时配置、模型凭据及资料快照都不参与构建。上面的命令不发布任何内容。
+
+改动公告或问答时，可先运行 `.venv\Scripts\python.exe -m unittest tools.test_freshness tools.test_official_sync`。重点核对无模型、无结果、预览取消、检查不完整和重新启用模型后的历史边界。检查实现时从[问答与资料更新](architecture.md#3-问答入库与资料更新)进入。
 
 ## 评测
 
@@ -48,7 +53,7 @@ Windows 单文件与目录版由同一批次构建。运行 `tools/release_check
 .venv\Scripts\python.exe tools\kb_gap_report.py
 ```
 
-CI 还单独核对准确性题、国服维护公告、首次提问示例、[版本题](../eval/version_cases.json)和[历史快照题](../eval/real_snapshot_cases.json)。六组命令、完整模型评测及判分规则见[评测说明](../eval/README.md#3-怎么跑)。本地生成的 `eval/report-*.json` 无需提交。
+CI 还单独核对准确性题、国服维护公告、首次提问示例、[冻结版本题](../eval/version_cases.json)和[历史快照题](../eval/real_snapshot_cases.json)。2.0 另跑当前公告、国服 1.6 及历史卡池三个补充集。各组命令、完整模型评测及判分规则见[评测说明](../eval/README.md#3-怎么跑)。本地生成的 `eval/report-*.json` 无需提交。
 
 补录版本公告时，保留旧版资料缺失的场景。运行 `python -m unittest tools.test_maintenance`，核对离线缺证、错误网页、联网失败、正确网页入库和升级复用。前瞻与正式更新按不同出处记录。检查可见摘要时，除命中链接外，还要核对预期版本、名称或日期确实在摘要中。
 
@@ -116,6 +121,8 @@ python tools\pip_runner.py install --target .venv\Lib\site-packages -r requireme
 > 也可以直接用 `.venv\Scripts\python.exe -m app.main <参数>`，效果相同。
 
 ### 界面主题与壁纸
+
+2.0 的配色、头像与封面见 [`app/web/appearance.js`](../app/web/appearance.js) 和 [`appearance.css`](../app/web/appearance.css)。修改后同时检查欢迎页、首页、窄屏和无图回退。标准包与自选图的范围见[外观说明](v2.md#调整配色和本机插画)。
 
 `app/web/app.js` 的 `applyTheme()` 将深色、浅色和跟随系统三个选项写入 `ui.theme`。本机服务的端口会变，
 将主题保存在程序配置里，重启后仍能沿用。界面图标来自 `app/web/index.html` 内联的 SVG sprite。
@@ -210,6 +217,8 @@ if ($LASTEXITCODE -ne 0) { throw '当前种子评测失败' }
 | 核对 Windows 版本资源 | `make_version_info.py --check` 只校验。不加该参数时会生成资源文件。 |
 
 ### 更新发行截图
+
+2.0 的仓库截图先用[新版界面验收脚本](#20-本地验收)生成。核对示例问答、来源和数据批次后再挑选截图。保留 v1.2.4 的原图和说明，避免让旧版下载用户寻找新版入口。下面的流程用于已打包版本的单独复核。
 
 完整解压要核验的 ZIP。正式版用公开附件，候选版用同批次验收的 ZIP。在新解压的 `NTE-RAG` 目录另开 PowerShell，启动独立的数据目录，避免在截图里带入个人设置或聊天内容。
 
@@ -583,19 +592,29 @@ nte-rag/
 │  │  ├─ store.py          # SQLite + FTS5：documents / chunks / facts / 日志 / 主题队列
 │  │  ├─ ingest.py         # 入库流水线：抽条目、判定重复/更新/冲突、按主题更新
 │  │  ├─ sources.py        # 内置数据源目录 + 三种连接器（page/list/mw_allpages）
-│  │  ├─ autoupdate.py     # 更新调度器：定时、启动、手动、进度上报
+│  │  ├─ autoupdate.py     # 主题更新、官网检查调度和进度上报
+│  │  ├─ official_sync.py  # 国服公告列表、同稿去重、修订与排期补充
+│  │  ├─ freshness.py      # 官网完整核对时间、时效提示和预览状态
+│  │  ├─ notice_cards.py   # 提取公告排期，关联修订并回答时间问题
+│  │  ├─ field_answers.py  # 无模型字段直查和比较
+│  │  ├─ player.py         # 角色与弧盘对比、时间线、收藏
+│  │  ├─ library.py        # 资料副本、更新预览、确认合并
+│  │  ├─ editions.py       # 资料批次和历史修订
+│  │  ├─ transfer.py       # 增量包校验、导入与导出
+│  │  ├─ snapshots.py      # 快照、校验和恢复
 │  │  ├─ starter.py        # 从知识库选取开场推荐问题
 │  │  ├─ versioning.py     # 版本号、公告日期与活动时段
 │  │  ├─ version_query.py  # 版本、区服、卡池期次和历史排期的匹配
 │  │  └─ rag.py            # 问答链路：检索 → 联网补齐 → 带引用作答
-│  ├─ server/api.py        # FastAPI 接口（含一次性令牌鉴权）
+│  ├─ server/api.py        # 服务状态、配置、问答与会话校验
+│  ├─ server/library_api.py # 资料维护、官网同步和玩家视图接口
 │  └─ web/                 # 原生前端，公共层、聊天、设置、玩家视图和资料维护分文件加载
 ├─ seed/seed_kb.json       # 冻结档案，打包时合并增量并过滤
 ├─ seed/updates/           # 国服补充批次、摘要来源及排期索引
 ├─ assets/icon.ico         # 应用图标（由 tools/make_icon.py 从 app/web/icon.png 生成）
 ├─ tools/                  # 开发与构建工具（不进入 exe）
 ├─ docs/                   # 操作排障、架构、维护手册与来源复核记录
-│  └─ screenshots/         # 01–07 为脚本截图，08–09 为连续追问实测
+│  └─ screenshots/         # v2/ 存放 2.0 新库截图，01–09 为旧版说明保留
 ├─ eval/                   # 评测集与体检报告（见 eval/README.md）
 ├─ NTE-RAG.spec            # PyInstaller 配置（单文件版）
 ├─ NTE-RAG-onedir.spec     # PyInstaller 配置（便携目录版）

@@ -14,9 +14,14 @@ This branch contains **2.0.0**, a local preview. The download links above still 
 
 ![The 2.0 home screen with a dated banner answer and links to evidence](docs/screenshots/v2/home.png)
 
-- Choose **自动跟进官网** at first launch, or use **跟进官网** beside the announcement date. While the app is running it checks the official mainland China feeds every six hours by default. New notices can update answers and the timeline without a client release. Sync needs no model or API key and never sends your questions. Manual and preview modes remain available. [How it works and what it covers](docs/v2.md#让版本问答跟进官网)
-- **可能过期** flags potentially outdated notices. The publication date beside it belongs to the latest article on this device. A check counts only after the feed has been read and any changes have been applied. Time-sensitive answers and their copies carry a warning when a check is missing, incomplete or at least 24 hours old.
-- **Without a model**, you can look up character fields, compare matching starting stats and see which announced events fall within the current time window. If a model is already configured, uncheck **允许模型整理** to skip it on this page. Web lookup has a separate control.
+| Try this in 2.0 | Where to start |
+| --- | --- |
+| [Look up facts offline](docs/v2.md#没有连接模型时) | Select **先用内置资料（离线）** at first launch. Try `薄荷的生日是哪天` or `薄荷和娜娜莉谁的初始攻击力更高` to [compare two starting stats and check the sources](docs/screenshots/v2/offline.png). No model is required. |
+| [Keep the timeline up to date](docs/v2.md#让版本问答跟进官网) | Choose **自动跟进官网** at first launch or open **联网更新 → 国服官网公告**. While the app runs, it checks the official mainland China feeds every six hours by default. Sync needs no model or API key and sends no questions. Preview and manual modes are also available. |
+| [Check the date](docs/v2.md#离线时怎么看资料日期) | **公告至** shows the latest publication date on the device. **上次完整核对** shows the last completed check in Beijing time. **可能过期** warns about missing or incomplete checks, unapplied changes or a check at least 24 hours old. The warning stays with copied time-sensitive answers. |
+
+If you lose connectivity, the app keeps using the saved library. Ask `最近有哪些活动` to filter events by the clock on this device. If no saved announcement covers the current period, the app explains what it cannot confirm.
+
 - Ask about a banner in Chinese and open its source. The app distinguishes a scheduled maintenance window from the actual reopening time.
 - Compare initial stats for 19 characters or inspect Arc records at the same rank. Check missing fields and source links before drawing conclusions.
 - Track published announcements, revisions and deadlines on the timeline. Bookmarks stay on the device.
@@ -24,7 +29,7 @@ This branch contains **2.0.0**, a local preview. The download links above still 
 
 Select **换封面** on the home page to pin a cover or let the app choose one based on the featured characters, question and theme. Press Esc to dismiss the picker. **设置 → 界面与外观** (Settings → Appearance) lets you choose a light, dark or system theme, switch palettes, and import a header icon and cover independently. Standard builds include a book icon and scenic illustrations. Optional portraits stay on your device and are excluded from library exports.
 
-[2.0 walkthrough in Chinese](docs/v2.md) · [Light theme](docs/screenshots/v2/day.png) · [Compare](docs/screenshots/v2/compare.png) · [Timeline](docs/screenshots/v2/timeline.png) · [Library](docs/screenshots/v2/library.png)
+[2.0 walkthrough in Chinese](docs/v2.md) · [Light theme](docs/screenshots/v2/day.png) · [Compare](docs/screenshots/v2/compare.png) · [Timeline](docs/screenshots/v2/timeline.png) · [Library](docs/screenshots/v2/library.png) · [Local validation results](docs/validation-v2.md)
 
 ## Quick start
 
@@ -59,7 +64,7 @@ Start with the server, game version and the detail you need. These examples use 
 
 ## Upgrading NTE-RAG
 
-**自动更新** refreshes the knowledge base. To update the app itself, follow these steps for either the ZIP or the single-file EXE.
+**自动更新** in v1.2.4 and **联网更新** in 2.0 refresh the library. The download links below are for public releases. If you are testing the local preview, use a separate folder and a copy of your data. See the [2.0 migration steps](docs/v2.md#从旧版迁移).
 
 1. **Find your data.** In the old version, open **关于** (About). Under **运行信息** (Runtime information), note the full **数据目录** (Data directory) path. Paste it into the File Explorer address bar to open it.
 2. **Quit the app and back up the entire data folder** outside both app folders. It holds your library (`knowledge.db`) and saved settings (`config.json`). A JSON export leaves out your settings.
@@ -103,7 +108,8 @@ If you see only bundled entries, compare the new data path in **关于** with th
 ## Data and privacy
 
 - Retrieval runs on your machine. A configured cloud model receives the question, relevant conversation context and selected evidence. A search provider receives the lookup query when web lookup runs.
-- To switch an existing cloud configuration to offline use, select a local model or clear the model name in Settings and save. Turn off default web lookup, clear the chat checkbox and disable scheduled updates. API keys saved in Settings are encrypted with Windows DPAPI for the current Windows account.
+- **2.0 preview** lets you uncheck **允许模型整理** for chat on the current page. Reloading restores the saved configuration. Turning it back on excludes the intervening local conversation from the model context. For [offline use](docs/v2.md#已有配置怎样完全离线), also switch official sync to **手动**, disable **定时搜索主题** and turn off both default and per-question web lookup.
+- **v1.2.4** users with a cloud configuration can select a local model or clear the model name in Settings and save. Turn off default web lookup, clear the chat checkbox and disable scheduled updates. API keys saved in Settings are encrypted with Windows DPAPI for the current Windows account.
 - The v1.2.4 Windows release contains **38 documents, 100 text passages and 266 structured facts**. It includes linked AI summaries of the November 26 maintenance schedule and the [December 9 mainland China v1.6 preview](https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html). BWIKI’s NTE section is paused and its records are excluded from the Windows bundle. See the [source inventory](docs/data_sources_cn.md) and [data credits and removal process](DATA_LICENSE.md).
 
 ## Downloads and troubleshooting
