@@ -10,7 +10,7 @@ Ask about characters, equipment (弧盘) and mainland China server announcements
 
 ## Local preview of 2.0
 
-This branch contains **2.0.0**, a local preview. The download links above still point to the public release. Data edition `cn-20261221.1` covers mainland China announcements through December 17, 2026. A fresh installation contains **42 documents, 109 passages and 268 active facts**. Upgrades preserve local records, so totals will vary.
+This branch contains **2.0.0**, a local preview. The download links above still point to the public release. Data edition `cn-20261222.1` covers mainland China announcements through December 17, 2026, includes 10 verified review confirmations, and clarifies shared pity vs. independent milestone reward counts. A fresh installation contains **42 documents, 109 passages and 269 active facts**. Upgrades preserve local records, so totals will vary.
 
 ![The 2.0 home screen with a dated banner answer and links to evidence](docs/screenshots/v2/home.png)
 

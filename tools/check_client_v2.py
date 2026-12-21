@@ -91,7 +91,7 @@ def check(b: Browser, port: int, out: Path, temp: Path):
 
     click("#tab-kb")
     wait_for("!!LIB_DATA")
-    assert js("LIB_DATA.stats.facts === 268 && LIB_DATA.stats.documents === 42 && LIB_DATA.stats.chunks === 109")
+    assert js("LIB_DATA.stats.facts === 269 && LIB_DATA.stats.documents === 42 && LIB_DATA.stats.chunks === 109")
     shot("library")
     click("[data-view=health]")
     shot("health")

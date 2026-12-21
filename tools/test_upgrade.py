@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 from app.config import Config
-from app.core import consistency, decisions, editions, ingest, provenance, search
+from app.core import consistency, decisions, editions, ingest, library, provenance, search
 from app.core.fetch import FetchResult
 from app.core.rag import RagEngine
 from app.core.store import KnowledgeBase
@@ -45,22 +45,32 @@ class UpgradeCases(TemporaryLibrary):
         self.assertEqual(self.kb.latest_notice_date(), "2026-12-09")
         note = self.kb.add_fact(title="自有备注", answer="保留测试", source_type="manual")
         current = self.load()
-        self.assertEqual(current["facts"], 2)
+        self.assertEqual(current["facts"], 3)
         self.assertEqual(self.kb.latest_notice_date(), "2026-12-17")
         self.assertEqual(self.kb.get_fact(note)["answer"], "保留测试")
         self.assertEqual(self.load()["facts"], 0)
-        self.assertEqual(self.kb.stats()["facts"], 269)
-        self.assertEqual(self.kb.get_meta("data_edition"), "cn-20261221.1")
+        self.assertEqual(self.kb.stats()["facts"], 270)
+        self.assertEqual(self.kb.get_meta("data_edition"), "cn-20261222.1")
         self.assertEqual(self.kb._conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
 
     def test_archived_and_packaged_views_match(self):
         self.load()
         with closing(KnowledgeBase(self.folder / "source.db")) as live:
             ingest.load_seed(live, self.config, SEED)
-            for k, count in [("documents", 42), ("chunks", 109), ("facts", 268)]:
+            for k, count in [("documents", 42), ("chunks", 109), ("facts", 269)]:
                 self.assertEqual(live.stats()[k], count)
                 self.assertEqual(live.stats()[k], self.kb.stats()[k])
         self.assertNotIn("wiki.biligame.com/yh/", self.release.read_text(encoding="utf8"))
+
+    def test_reviewed_edition_clears_queue_and_adds_pity_rule(self):
+        self.load()
+        self.assertEqual(library.inspect(self.kb)["review"], [])
+        self.assertEqual(library.document_queue(self.kb), [])
+        hits = self.kb.search_facts("新限定池和返场池的保底和礼遇奖励互通吗")
+        self.assertEqual(hits[0]["title"], "限定池与返场池的保底与礼遇计数规则")
+        self.kb.upsert_document(DELAY, "国服 1.6 版本维护延长公告", "mutated-hash", source_type="official",
+                                meta={"summary_origin": "ai"}, chunks=["来源正文已变更"])
+        self.assertEqual([d["url"] for d in library.document_queue(self.kb)], [DELAY])
 
     def test_snapshot_fingerprint_does_not_block_whole_site(self):
         url, bad_hash = decisions.BAD_SNAPSHOT

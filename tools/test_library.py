@@ -147,11 +147,13 @@ class PreviewCases(TemporaryLibrary):
 
     def test_explicit_revocation_survives_builtin_reload(self):
         self.load()
-        idx = self.lib.status()["review"][0]["id"]
+        idx = self.kb._conn.execute(
+            "SELECT id FROM usable_facts WHERE status='active' AND title='残虹卡池时间与同期返场角色'"
+        ).fetchone()[0]
         self.lib.review(idx, "isolate")
         self.load()
         self.assertEqual(self.kb.get_fact(idx)["status"], "revoked")
-        self.assertEqual(self.kb.stats()["facts"], 267)
+        self.assertEqual(self.kb.stats()["facts"], 268)
 
     def test_duplicate_official_article_has_alternate_link(self):
         self.load()
@@ -246,7 +248,7 @@ class TransferCases(TemporaryLibrary):
         old = lib.status()["changes"]
         lib.bootstrap(self.release)
         self.assertEqual(lib.status()["changes"], old)
-        self.assertEqual(self.target.stats()["facts"], 268)
+        self.assertEqual(self.target.stats()["facts"], 269)
 
 
 class PlayerCases(TemporaryLibrary):
@@ -304,7 +306,7 @@ class PlayerCases(TemporaryLibrary):
             self.assertEqual(client.post("/api/library/commit", json={"token": preview["token"]}).status_code, 200)
             self.assertEqual(client.post("/api/library/commit", json={"token": preview["token"]}).status_code, 409)
             result = client.get("/api/kb/export").json()
-            self.assertEqual(len(result["facts"]), 269)
+            self.assertEqual(len(result["facts"]), 270)
             self.assertIn("chunks", result["documents"][0])
             self.assertNotIn("db_path", result["stats"])
             self.assertNotIn("config", result)

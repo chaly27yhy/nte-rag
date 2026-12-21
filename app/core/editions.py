@@ -49,6 +49,8 @@ def read(path: Path, *, base_only: bool = False) -> dict:
         data["documents"].extend(update["documents"])
         data["facts"].extend(update["facts"])
         data.setdefault("events", []).extend(update.get("events", []))
+        data.setdefault("reviewed_facts", []).extend(update.get("reviewed_facts", []))
+        data.setdefault("reviewed_documents", []).extend(update.get("reviewed_documents", []))
         data.update(edition=update["edition"], as_of=update["as_of"])
     return data
 
@@ -78,7 +80,10 @@ def metadata(fact: dict) -> dict[str, str]:
 
 def repair(kb: Any, payload: dict) -> dict:
     """按已核实的完整三元组补空字段和停用旧记录，保留原文与手工修改。"""
-    report: dict[str, list] = {"filled": [], "held": [], "isolated": [], "folded": [], "snapshots": []}
+    report: dict[str, list] = {
+        "filled": [], "held": [], "isolated": [], "folded": [], "snapshots": [],
+        "reviewed_facts": [], "reviewed_docs": [],
+    }
     with kb._lock, kb._conn as db:
         db.execute("BEGIN IMMEDIATE")
         active = {}
@@ -86,6 +91,26 @@ def repair(kb: Any, payload: dict) -> dict:
             item = dict(row)
             if not protected(item):
                 active[identity(item)] = item
+        for key in payload.get("reviewed_facts") or []:
+            row = active.get(key)
+            if row and ("待复核" in row["tags"] or (key in decisions.HOLD_DATE and "本地已核对" not in row["tags"])):
+                new_tags = row["tags"].replace("待复核", "本地已核对")
+                if "本地已核对" not in new_tags:
+                    new_tags = (new_tags + " | 本地已核对").strip(" |")
+                db.execute("UPDATE facts SET tags=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", (new_tags, row["id"]))
+                row["tags"] = new_tags
+                report["reviewed_facts"].append(row["id"])
+        for item in payload.get("reviewed_documents") or []:
+            url = str(item.get("url") or "")
+            doc_hash = str(item.get("content_hash") or "")
+            if url and doc_hash and db.execute(
+                "SELECT 1 FROM documents WHERE url=? AND content_hash=? AND status='active'", (url, doc_hash)
+            ).fetchone():
+                meta_key = document_decision(url, doc_hash)
+                if not db.execute("SELECT 1 FROM meta WHERE key=?", (meta_key,)).fetchone():
+                    db.execute("INSERT OR IGNORE INTO meta(key,value) VALUES(?,?)",
+                               (meta_key, "edition:" + str(payload.get("edition") or "")))
+                    report["reviewed_docs"].append(url)
         for fact in payload["facts"]:
             if protected(fact) or not all(fact.get(k) for k in ("title", "answer", "source_url")):
                 continue

@@ -120,19 +120,29 @@ class LibraryControls(TemporaryLibrary):
 
     def test_document_review_and_isolation_survive_repeated_seed(self):
         self.load()
+        # cn-20261222.1 已写入既有 6 篇官网摘要的人工复核记录。
+        self.assertEqual(self.lib.status()["document_review"], [])
+        self.assertTrue(next(e for e in player.timeline(self.kb) if "妮夏" in e["subjects"])["reviewed"])
+        # 新增待复核 AI 摘要时，keep / isolate 结论与防篡改校验均须在重复加载种子后保留。
+        first_url = "https://yh.wanmei.com/m/news/gamebroad/20261228/999001.html"
+        second_url = "https://yh.wanmei.com/m/news/gamebroad/20261228/999002.html"
+        self.kb.upsert_document(first_url, "待核对公告甲", "hash-a", source_type="official",
+                                meta={"summary_origin": "ai"}, chunks=["待核对正文甲"])
+        self.kb.upsert_document(second_url, "待核对公告乙", "hash-b", source_type="official",
+                                meta={"summary_origin": "ai"}, chunks=["待核对正文乙"])
         pending = self.lib.status()["document_review"]
-        self.assertGreaterEqual(len(pending), 4)
-        item = next(d for d in pending if "265609.html" in d["url"])
+        self.assertEqual(len(pending), 2)
+        item = next(d for d in pending if d["url"] == first_url)
         with self.assertRaises(ValueError):
             self.lib.review_doc(item["id"], "keep", "stale")
         self.lib.review_doc(item["id"], "keep", item["digest"])
-        self.assertTrue(next(e for e in player.timeline(self.kb) if "妮夏" in e["subjects"])["reviewed"])
         self.load()
-        self.assertNotIn(item, self.lib.status()["document_review"])
-        later = next(d for d in pending if "265658.html" in d["url"])
+        self.assertNotIn(item["url"], [d["url"] for d in self.lib.status()["document_review"]])
+        later = next(d for d in pending if d["url"] == second_url)
         self.lib.review_doc(later["id"], "isolate", later["digest"])
         self.load()
-        self.assertFalse(any(e["url"] == later["url"] for e in player.timeline(self.kb)))
+        self.assertEqual(self.kb.get_document(later["id"])["status"], "revoked")
+        self.assertNotIn(later["url"], [d["url"] for d in self.lib.status()["document_review"]])
 
     def test_corrupt_description_cannot_break_list(self):
         record = self.lib.backups.create()
