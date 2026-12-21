@@ -745,11 +745,71 @@ class RagEngine:
                 and not re.search(r"\d\s*月\s*\d|20\d{2}[./-]\d", question)):
             head = evidence[:OFFLINE_PREVIEW_LIMIT]
             best = max(range(len(head)), key=lambda i: head[i]["relevance"])
+            promote = 0
             # 0.15 是离线样本的保守试验阈值，不用于计算事实可信度。
             if (best and head[best]["status"] != "conflict"
                     and head[best]["relevance"] >= head[0]["relevance"] + 0.15):
-                evidence.insert(0, evidence.pop(best))
-                for index, item in enumerate(evidence[:best + 1], start=1):
+                promote = best
+            if not promote:
+                quoted = [chunkmod.normalize(q) for q in chunkmod.quoted_terms(question) if q.strip()]
+                intent_words = [w for w in ("调整", "改动", "修复", "优化") if w in question]
+                if intent_words:
+                    head0_prev = chunkmod.normalize(f"{head[0]['title']} {head[0]['text']}")
+                    head0_has_intent = any(w in head0_prev for w in intent_words)
+                    if not head0_has_intent or head[0]["kind"] == "chunk":
+                        intent_cands = [
+                            j for j in range(1, len(head))
+                            if head[j]["status"] != "conflict"
+                            and (not head0_has_intent or head[j]["kind"] == "fact")
+                            and any(w in chunkmod.normalize(f"{head[j]['title']} {head[j]['text']}") for w in intent_words)
+                            and all(q in chunkmod.normalize(f"{head[j]['title']} {head[j]['text']}") for q in quoted)
+                        ]
+                        if intent_cands:
+                            promote = max(intent_cands, key=lambda j: (head[j]["kind"] == "fact", head[j]["relevance"]))
+            if not promote and head[0]["kind"] == "fact":
+                stops = (
+                    "异环", "什么", "时候", "哪些", "多少", "一共", "分别", "名字", "怎么", "哪里",
+                    "角色", "游戏", "版本", "国服", "请问", "介绍", "可以", "更新", "做了", "维持",
+                    "加入", "获得", "进行", "玩家", "本次", "这次", "里面", "叫什么",
+                )
+                q_tokens = [
+                    chunkmod.normalize(t) for t in chunkmod.tokenize_query(question)
+                    if len(t) >= 2 and t not in stops and not t.isdigit()
+                ]
+                q_tokens = list(dict.fromkeys(q_tokens))
+                if q_tokens:
+                    def _hits(item: Dict[str, Any]) -> int:
+                        blob = chunkmod.normalize(f"{item['title']} {item['text']}")
+                        return sum(1 for tok in q_tokens if tok in blob)
+
+                    h0 = _hits(head[0])
+                    if h0 < len(q_tokens):
+                        cands = [
+                            j for j in range(1, len(head))
+                            if head[j]["status"] != "conflict"
+                            and head[j]["relevance"] >= head[0]["relevance"] - 0.12
+                            and _hits(head[j]) > h0
+                            and (
+                                h0 == 0
+                                or _hits(head[j]) == len(q_tokens)
+                                or head[j]["relevance"] >= head[0]["relevance"] + 0.06
+                            )
+                        ]
+                        if cands:
+                            promote = max(cands, key=lambda j: (_hits(head[j]), head[j]["relevance"]))
+            if not promote and head[0]["kind"] == "fact" and "图鉴复核" not in head[0]["title"]:
+                base = head[0]["title"].split("（", 1)[0].strip()
+                if base:
+                    for j in range(1, len(head)):
+                        if (head[j]["kind"] == "fact" and head[j]["status"] != "conflict"
+                                and head[j]["title"].split("（", 1)[0].strip() == base
+                                and "图鉴复核" in head[j]["title"]
+                                and head[j]["relevance"] >= head[0]["relevance"] - 0.10):
+                            promote = j
+                            break
+            if promote:
+                evidence.insert(0, evidence.pop(promote))
+                for index, item in enumerate(evidence[:promote + 1], start=1):
                     item["index"] = index
         return evidence
 

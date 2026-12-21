@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence
 from urllib.parse import quote, urljoin
 
-from . import provenance, secrets, wiki_api, wywyx
+from . import ntestation, provenance, secrets, wiki_api, wywyx
 from .fetch import Fetcher, extract_content, extract_links
 
 # ----------------------------------------------------------------------
@@ -271,7 +271,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "link_pattern": r"shouyou\.3dmgame\.com/gl/\d+\.html",
         "max_pages": 1,
         "max_items": 12,
-        "note": "历史攻略。近期列表未返回可识别的文章链接，恢复前不自动刷新。",
+        "note": "历史攻略。列表页已启用前端 Cookie 反爬脚本，按合规策略不绕过，仅保留历史收录。",
     },
     # 已移除「九游·异环攻略」：
     # 实测其内容存在疑似 AI 生成的事实污染（例如把《异环》与《绝区零》的角色混为一谈），
@@ -305,6 +305,52 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "enabled": True,
         "max_items": 40,
         "note": "收录角色生日和初始面板。仅比较同一属性、等级与单位，单站记录标记为单一来源。",
+    },
+    {
+        "id": "ntestation_characters",
+        "name": "异环信息站·角色图鉴",
+        "kind": "ntestation",
+        "url": "https://www.ntestation.com/%E8%A7%92%E8%89%B2",
+        "seed_urls": [
+            "https://www.ntestation.com/%E8%96%84%E8%8D%B7",      # 薄荷
+            "https://www.ntestation.com/%E5%A8%9C%E5%A8%9C%E8%8E%89",  # 娜娜莉
+            "https://www.ntestation.com/%E6%97%A9%E9%9B%BE",      # 早雾
+            "https://www.ntestation.com/%E5%93%88%E7%B4%A2%E5%B0%94",  # 哈索尔
+            "https://www.ntestation.com/%E7%99%BD%E8%97%8F",      # 白藏
+            "https://www.ntestation.com/%E6%B3%95%E5%B8%9D%E5%A8%85",  # 法帝娅
+            "https://www.ntestation.com/%E9%98%BF%E5%BE%B7%E5%8B%92",  # 阿德勒
+            "https://www.ntestation.com/%E5%9F%83%E5%BE%B7%E5%98%89",  # 埃德嘉
+            "https://www.ntestation.com/%E5%93%88%E5%B0%BC%E5%A8%85",  # 哈尼娅
+            "https://www.ntestation.com/%E6%B5%B7%E6%9C%88",      # 海月
+            "https://www.ntestation.com/%E7%BF%B3",              # 翳
+            "https://www.ntestation.com/%E9%9B%B6",              # 零
+            "https://www.ntestation.com/%E4%B9%9D%E5%8E%9F",      # 九原
+            "https://www.ntestation.com/%E7%9C%9F%E7%BA%A2",      # 真红
+        ],
+        "container": ".mw-parser-output",
+        "source_type": "wiki",
+        "priority": 0,
+        "enabled": True,
+        "max_items": 24,
+        "note": "第二结构化图鉴来源（遵守 robots 10 秒抓取间隔）。与玩一玩交叉核对角色生日、配音、属性和战斗定位。",
+    },
+    {
+        "id": "ntestation_arcs",
+        "name": "异环信息站·弧盘图鉴",
+        "kind": "ntestation_arc",
+        "url": "https://www.ntestation.com/%E5%BC%A7%E7%9B%98",
+        "seed_urls": [
+            "https://www.ntestation.com/%E9%93%B6%E6%B2%B3%E6%9A%82%E7%95%99",  # 银河暂留
+            "https://www.ntestation.com/%E6%9C%80%E5%90%8E%E4%B8%80%E6%9C%B5%E7%8E%AB%E7%91%B0",  # 最后一朵玫瑰
+            "https://www.ntestation.com/%E4%B8%8D%E5%B1%88%E4%B9%8B%E7%BB%B5",  # 不屈之绵
+            "https://www.ntestation.com/%E6%88%91%E4%BB%AC%E3%80%82",          # 我们。
+        ],
+        "container": ".mw-parser-output",
+        "source_type": "wiki",
+        "priority": 1,
+        "enabled": True,
+        "max_items": 24,
+        "note": "第二结构化弧盘来源（遵守 robots 10 秒抓取间隔）。提供弧盘类型、基础属性和 1–5 阶效果。",
     },
 ]
 
@@ -517,6 +563,10 @@ def iter_source_pages(
             yield from _wywyx_pages(source, fetcher, max_items, progress, on_drop)
             return
 
+        if kind in ("ntestation", "ntestation_arc"):
+            yield from _ntestation_pages(source, fetcher, max_items, progress, on_drop)
+            return
+
         progress(f"未知的数据源类型：{kind}")
 
     kind = (source.get("kind") or "page").lower()
@@ -718,6 +768,59 @@ def _wywyx_pages(
         )
     if summary:
         progress(wywyx.summarize(summary))
+
+
+def _ntestation_pages(
+    source: Dict[str, Any],
+    fetcher: Fetcher,
+    max_items: int,
+    progress: Any,
+    on_drop: Optional[Any] = None,
+) -> Iterator[PageItem]:
+    """异环信息站结构化采集（角色 / 弧盘，遵守 robots 抓取间隔）。"""
+    seeds = [str(url) for url in (source.get("seed_urls") or []) if url]
+    if not seeds:
+        _report_drop(on_drop, f"{source.get('name', '')}：没有配置任何入口页（seed_urls 为空）")
+        return
+    is_arc = (source.get("kind") or "").lower() == "ntestation_arc"
+    containers = (source["container"],) if source.get("container") else ()
+    emitted = 0
+    summary: List[Dict[str, Any]] = []
+    for url in seeds:
+        if emitted >= max_items:
+            break
+        result = fetcher.fetch(url, container_selectors=containers)
+        if not result.ok:
+            reason = result.error or (f"HTTP {result.status}" if result.status else "没有响应")
+            _report_drop(on_drop, f"{url}：抓取失败（{secrets.scrub(str(reason))[:90]}）")
+            continue
+        name = ntestation.entity_name(result.title, result.text)
+        pairs = ntestation.parse_arc(result.text, name=name) if is_arc else ntestation.parse_character(result.text, name=name)
+        reason = ntestation.dropped_reason(result.text, name, pairs)
+        if reason:
+            _report_drop(on_drop, f"{url}：{reason}")
+            continue
+        emitted += 1
+        summary.append({"name": name, "fields": len(pairs)})
+        progress(f"{source['name']}：第 {emitted} 项 {name}（{len(pairs)} 个字段）")
+        yield PageItem(
+            url=result.final_url or url,
+            title=name,
+            text=wiki_api.build_page_text(name, pairs, source.get("name", "")),
+            source_id=source.get("id", ""),
+            source_type=source.get("source_type", "wiki"),
+            published=result.published,
+            quality=source.get("quality", "normal"),
+            meta={
+                "source_name": source.get("name", ""),
+                "api_facts": wiki_api.facts_from_pairs(
+                    name, pairs, url=result.final_url or url, source_name=source.get("name", "")
+                ),
+                "api_fields": len(pairs),
+            },
+        )
+    if summary:
+        progress(ntestation.summarize(summary))
 
 
 def _fetch_page(

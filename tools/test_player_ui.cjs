@@ -1026,3 +1026,13 @@ test('封面弹窗底部快捷开关与外观设置保持同步', async () => {
   assert.deepEqual(JSON.parse(JSON.stringify(savedUi)), { ui: { scene_background: true } });
   assert.equal(element('scene-background').checked, true);
 });
+
+test('多来源引用自动并排展示并标注多源对照', () => {
+  const { run } = page();
+  const single = run("renderSources([{url:'https://a.example/1',title:'甲',index:1}],false,[])");
+  assert.doesNotMatch(single, /is-multi/);
+  assert.doesNotMatch(single, /多源对照/);
+  const multi = run("renderSources([{url:'https://a.example/1',title:'甲',index:1},{url:'https://b.example/2',title:'乙',index:2}],false,[])");
+  assert.match(multi, /cite-list is-multi/);
+  assert.match(multi, /多源对照/);
+});

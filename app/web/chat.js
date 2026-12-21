@@ -281,9 +281,20 @@ function renderSources(citations, webUsed, warnings, candidateOnly = false, incl
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   });
+  const domains = new Set();
+  groups.forEach((group) => {
+    const raw = String(group[0].url || '');
+    try {
+      if (raw) domains.add(new URL(raw).hostname.replace(/^www\./, '').toLowerCase());
+    } catch (error) { /* 非 URL 忽略 */ }
+  });
+  const isMulti = !candidateOnly && groups.size >= 2;
   html += '<details class="references"><summary>' + icon('i-book')
     + (candidateOnly ? '候选资料（回答未提供有效引用）' : '查看依据')
-    + ' · ' + groups.size + ' 份 · ' + (webUsed ? '含本次联网抓取' : '本地资料') + '</summary>';
+    + ' · ' + groups.size + ' 份 · ' + (webUsed ? '含本次联网抓取' : '本地资料')
+    + (isMulti && domains.size >= 2 ? ' <span class="multi-badge">多源对照</span>' : '')
+    + '</summary>';
+  html += '<div class="cite-list' + (isMulti ? ' is-multi' : '') + '">';
   groups.forEach((group) => {
     const item = group[0];
     const primary = safeHref(item.url);
@@ -305,7 +316,7 @@ function renderSources(citations, webUsed, warnings, candidateOnly = false, incl
         .filter(value => value !== title).map(esc).join(' · ') + '</div>' : '') +
       '</div></div>';
   });
-  html += '</details>';
+  html += '</div></details>';
   return html + warnBlock(warnings) + '</div>';
 }
 

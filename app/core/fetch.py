@@ -42,7 +42,7 @@ RETRY_STATUSES = frozenset({429, 500, 502, 503, 504, 520, 521, 522, 524, 567})
 COOLDOWN_STATUSES = frozenset({403, 429, 567})
 
 # 这些域名的页面重、反爬严，单独放慢节奏（实测 BWIKI 连续抓 190 页后开始返回 567）
-SLOW_HOSTS = ("bwiki.cn", "wiki.biligame", "moegirl.org", "huijiwiki")
+SLOW_HOSTS = ("bwiki.cn", "wiki.biligame", "moegirl.org", "huijiwiki", "ntestation.com")
 RETRY_DELAYS = (2.0, 5.0, 10.0)
 
 # 站点声明的 Crawl-delay 超过这个值就不抓了（少抓一页好过按错误的节奏持续请求）。

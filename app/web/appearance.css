@@ -464,6 +464,19 @@ html[data-palette="dusk"][data-theme="light"][data-scene="mintcat"] { --glow-a:#
   box-shadow:0 0 0 2px var(--ring-glow);
   transition:background .3s ease, border-color .3s ease, box-shadow .3s ease;
 }
+.multi-badge {
+  display:inline-flex; align-items:center; padding:1px 7px; margin-left:4px;
+  border-radius:999px; font-size:11px; font-weight:650;
+  color:var(--accent-2); background:var(--accent-fill); border:1px solid var(--accent-line-soft);
+}
+.cite-list { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
+.cite-list.is-multi {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px;
+}
+.cite-list .cite-card { margin:0; height:100%; }
+@media (max-width:640px) {
+  .cite-list.is-multi { grid-template-columns:1fr; }
+}
 @media (max-width:565px) {
   .launch-bar { margin:0 var(--gutter) 8px; padding:6px 8px; gap:7px; }
   .launch-thumb { width:34px; height:24px; }
