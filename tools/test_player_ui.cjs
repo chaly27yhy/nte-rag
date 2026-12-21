@@ -798,6 +798,63 @@ test('向导跟进国服公告，保留单次补查与周期主题更新为关�
   assert.equal(element('allow-web').checked, false);
 });
 
+test('公告日期和核对日期分开，未接模型仍能查资料', () => {
+  const {run, element} = page();
+  run("APP_STATE={llm_ready:false,notice_date:'2026-12-20',notice_freshness:{stale:true,label:'可能过期',message:'部分公告未能核对',last_success:'2026-12-22 10:00',hours:24}};renderStatusPills()");
+  assert.equal(element('notice-date').textContent, '公告至 2026.12.20');
+  assert.equal(element('notice-freshness').textContent, '可能过期');
+  assert.ok(element('notice-freshness').classList.contains('is-stale'));
+  assert.match(element('official-last').textContent, /2026-12-22 10:00/);
+  assert.match(element('notice-review').textContent, /24 小时/);
+  assert.equal(element('answer-mode').textContent, '本地检索');
+  assert.ok(element('model-choice').hidden);
+  assert.ok(element('topic-model-choice').hidden && element('source-model-choice').hidden);
+  assert.ok(!element('topic-model-note').hidden && !element('source-model-note').hidden);
+  assert.match(element('first-run-hint').textContent, /无需接入模型/);
+  run("Object.assign(APP_STATE.notice_freshness,{stale:false,label:'已核对'}); APP_STATE.llm_ready=true; $('allow-model').checked=true;renderStatusPills()");
+  assert.equal(element('notice-freshness').textContent, '已核对');
+  assert.ok(!element('notice-freshness').classList.contains('is-stale'));
+  assert.equal(element('answer-mode').textContent, '模型已配置');
+  assert.ok(!element('model-choice').hidden);
+  assert.ok(element('topic-model-note').hidden && element('source-model-note').hidden);
+  run("$('allow-model').checked=false;renderStatusPills()");
+  assert.equal(element('answer-mode').textContent, '本地检索');
+  assert.match(element('first-run-hint').textContent, /已关闭模型/);
+});
+
+test('再次启用模型后，留在本机的问答不进入下一次请求', () => {
+  const {run} = page();
+  run("CHAT_HISTORY=[{role:'user',content:'先前'},{role:'user',content:'本地问题',noModel:true},{role:'assistant',content:'本地答案',noModel:true}]");
+  assert.equal(run('chatContext(false).length'), 3);
+  assert.equal(run('chatContext(true).length'), 0);
+  run("CHAT_HISTORY.push({role:'user',content:'正常问题',version_context:'国服2.0',noModel:false})");
+  assert.equal(run('chatContext(true).length'), 1);
+  assert.equal(run('chatContext(true)[0].version_context'), '国服2.0');
+  assert.doesNotMatch(run('JSON.stringify(chatContext(true))'), /noModel|本地/);
+});
+
+test('只有可能过期的回答放置醒目提醒，文案和出处安全转义', () => {
+  const {run} = page();
+  assert.equal(run("noticeMessage({stale:false})"), '');
+  assert.equal(run('noticeMessage()'), '');
+  const bar = run("noticeMessage({stale:true,message:'<svg>可能过期'})");
+  assert.match(bar, /data-open-sync/);
+  assert.match(bar, /&lt;svg&gt;可能过期/);
+  const snippet = run("renderSources([{url:'https://example.org',title:'来源',index:1,preview:'<script>证据'}],false,[],false,true)");
+  assert.match(snippet, /&lt;script&gt;证据/);
+  assert.doesNotMatch(snippet, /<script>/);
+});
+
+test('无模型直查只保留一份可展开的出处，关闭引用仍可阅读结果', () => {
+  const {run} = page();
+  const view = raw => run("presentAnswer(" + JSON.stringify(raw) + ",{degraded:true,retrieval:{direct_answer:true}},[],'生日')");
+  const html = view('生日是 **6月1日**。\n\n**[1] 来源**\n详细摘录');
+  assert.match(html, /本地资料直查/);
+  assert.match(html, /6月1日/);
+  assert.doesNotMatch(html, /详细摘录|<details/);
+  assert.match(view('生日是 **6月1日**。'), /6月1日/);
+});
+
 test('官网入口区分同步中、离线、仅预览和阻塞状态', () => {
   const {run, element} = page();
   run("APP_STATE={}; fillOfficialMode({official_sync:true,official_hours:9});renderOfficialState({enabled:true,running:true})");

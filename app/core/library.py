@@ -9,7 +9,7 @@ import threading
 import time
 from contextlib import closing
 
-from . import curation, decisions, editions, ingest, official_sync, paths, provenance, snapshots, transfer
+from . import curation, decisions, editions, freshness, ingest, official_sync, paths, provenance, snapshots, transfer
 from .fetch import build_fetcher
 from .llm import build_llm, configured
 from .secrets import scrub
@@ -201,7 +201,7 @@ class Library:
 
     def official_status(self) -> dict:
         """分开记录最近一次尝试和最近一次成功，断网不能冒充没有新公告。"""
-        result = json.loads(self.kb.get_meta("official_sync_result", "{}"))
+        result = freshness.read_result(self.kb)
         auto = self.config.section("auto_update")
         return {**result, "enabled": bool(auto.get("official_sync")), "running": self._syncing,
                 "hours": auto.get("official_hours", 6), "preview": bool(auto.get("official_watch")),
@@ -279,8 +279,7 @@ class Library:
             added = sum(i["action"] == "added" for i in docs)
             revised = len(docs) - added
             schedules = sum(i["kind"] == "schedule" for i in items)
-            ok = bool(report["pages"] or report["reused"])
-            state = ("partial" if ok else "failed") if report["errors"] else ("ok" if ok else "failed")
+            state = freshness.outcome(report)
             parts = [f"新增 {added} 篇，修订 {revised} 篇"] if docs else []
             if schedules:
                 parts.append(f"更新 {schedules} 条活动排期")
@@ -435,6 +434,7 @@ class Library:
                         self.kb.set_meta("source_health:" + name, json.dumps(meta, ensure_ascii=False))
                     if mode == "official":
                         self._last_probe = time.time()
+                        freshness.record_preview(self.kb, work, report, bool(items), self._last_probe)
                         for target in (self.kb, work):
                             target.set_meta("last_official_probe", str(self._last_probe))
                 if mode == "pack" and not any(i["action"] != "held" for i in items):

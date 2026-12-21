@@ -156,18 +156,36 @@ function renderStatusPills() {
   $('library-pin').hidden = !APP_STATE.library_pending;
   $('tab-kb').setAttribute('aria-label', APP_STATE.library_pending ? '资料维护，有待确认的预览' : '资料维护');
   const notice = APP_STATE.notice_date;
-  const mode = APP_STATE.llm_ready ? '模型已配置' : '本地资料';
-  const date = notice ? notice.replace(/-/g, '.') : '尚未收录';
+  $('model-choice').hidden = !APP_STATE.llm_ready;
+  for (const section of ['topic', 'source']) {
+    $(section + '-model-choice').hidden = !APP_STATE.llm_ready;
+    $(section + '-model-note').hidden = !!APP_STATE.llm_ready;
+  }
+  if (!APP_STATE.llm_ready) $('source-model').checked = false;
+  const useModel = APP_STATE.llm_ready && $('allow-model').checked;
+  const mode = useModel ? '模型已配置' : '本地检索';
   $('answer-mode').textContent = mode;
-  $('notice-date').textContent = '公告至 ' + date;
+  $('answer-mode').title = useModel ? '模型可用于整理资料' : '使用资料检索，不调用模型';
+  $('notice-date').textContent = notice ? '公告至 ' + notice.replace(/-/g, '.') : '暂无公告';
+  $('notice-date').title = '本机收录的最新国服公告发布日期';
+  const review = APP_STATE.notice_freshness;
+  const badge = $('notice-freshness');
+  badge.hidden = !review;
+  if (review) {
+    badge.textContent = review.label;
+    badge.classList.toggle('is-stale', review.stale);
+    badge.title = review.message;
+    badge.setAttribute('aria-label', review.message);
+  }
   renderOfficialState(APP_STATE.official_sync || {});
   $('version-line').textContent = 'NTE · RAG　' + String(APP_STATE.version || '').replace(/\.0$/, '');
-  $('first-run-hint').textContent = APP_STATE.llm_ready
+  $('first-run-hint').textContent = useModel
     ? '提问将由已配置的模型整理。本次联网补查可单独选择。'
+    : APP_STATE.llm_ready ? '本页已关闭模型整理。联网补查可单独选择。'
     : APP_STATE.official_sync?.running ? '正在同步国服公告。现在提问会先查已保存的资料。'
     : APP_STATE.official_sync?.enabled && ['failed', 'partial'].includes(APP_STATE.official_sync.state)
       ? '上次官网检查未完成，当前使用本机资料。可在「联网更新」中重试。'
-      : '离线提问显示资料摘录。按 Enter 发送，Shift + Enter 换行。';
+      : '无需接入模型，可直接查角色属性、比较初始数值或查看公告原文。';
 }
 
 function loadState(priority) {
@@ -283,7 +301,8 @@ function bindEvents() {
   $('kb-export').addEventListener('click', exportKnowledgeBase);
 
   $('update-run').addEventListener('click', async () => {
-    const note = $('topic-model').checked ? '本次允许提炼，可能使用已配置的模型。' : '本次已关闭模型提炼。';
+    const note = !APP_STATE?.llm_ready ? '未接入模型，本次只抓取正文和表格。'
+      : $('topic-model').checked ? '本次允许提炼，可能使用已配置的模型。' : '本次已关闭模型提炼。';
     if (!confirm('主题更新会联网搜索并直接更新本机资料，搜索服务可能计费。' + note + '继续吗？')) return;
     try {
       const result = await api('/api/update/run', { method: 'POST', body: {} });
@@ -381,6 +400,10 @@ function bindEvents() {
 
   /* --- 问答增强：停止生成 / 复制回答 / 示例问题 --- */
   $('stop-btn').addEventListener('click', () => { if (CHAT_ABORT) CHAT_ABORT.abort(); });
+  $('allow-model').addEventListener('change', () => {
+    renderStatusPills();
+    toast($('allow-model').checked ? '已允许模型整理，不带入关闭期间的对话' : '本页已关闭模型整理，原配置保留', 'ok');
+  });
   $('seed-retry').addEventListener('click', retrySeedImport);
   $('chat-log').addEventListener('click', (event) => {
     const button = event.target.closest && event.target.closest('[data-copy-answer]');

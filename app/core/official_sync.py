@@ -148,9 +148,14 @@ def scan(known, config, fetcher, cancelled):
             raise InterruptedError
         identity = provenance.article_key(url)
         if requests >= DETAIL_LIMIT or (previous and refreshed >= RECHECK_LIMIT):
-            if previous:
-                for channel in feeds[identity]:
-                    health[channel]["reused"] += 1
+            for channel in feeds[identity]:
+                metrics = health[channel]
+                if previous:
+                    metrics["reused"] += 1
+                else:
+                    # 大批新公告按轮次补齐。仍有新稿待取时不能把收录进度标成已核对。
+                    metrics["deferred"] = metrics.get("deferred", 0) + 1
+                    metrics["message"] = metrics["message"] or "仍有新公告待下次检查"
             continue
         if fetcher.cooldown_left(url) > 0:
             for channel in feeds[identity]:
@@ -198,7 +203,8 @@ def merge(kb, config, fetched):
     for key, m in health.items():
         old = json.loads(kb.get_meta("source_health:" + key, "{}"))
         ok = m["pages"] + m["reused"]
-        m["state"] = ("partial" if ok else "failed") if m["dropped"] else ("ok" if ok else "empty")
+        incomplete = m["dropped"] or m.get("deferred")
+        m["state"] = ("partial" if ok else "failed") if incomplete else ("ok" if ok else "empty")
         m["last_success"] = m["checked_at"] if ok else old.get("last_success", "")
         if m["message"]:
             failures.append(m["message"])

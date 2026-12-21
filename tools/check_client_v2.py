@@ -62,6 +62,8 @@ def check(b: Browser, port: int, out: Path, temp: Path):
     wait_for("$('wizard').classList.contains('hidden') && $('toast').classList.contains('hidden')")
     assert js("!APP_STATE.llm_ready && !CURRENT_CONFIG.answer.auto_web && !CURRENT_CONFIG.auto_update.enabled"
               " && !CURRENT_CONFIG.auto_update.official_watch && !CURRENT_CONFIG.auto_update.official_sync")
+    assert js("APP_STATE.notice_freshness.stale && $('notice-freshness').textContent==='可能过期'"
+              " && $('model-choice').hidden && $('source-model-choice').hidden && !$('topic-model-note').hidden")
     shot("home")
     js("applyTheme('light', false)", .35)
     shot("day")
@@ -122,9 +124,19 @@ def check(b: Browser, port: int, out: Path, temp: Path):
     click("#send-btn")
     wait_for("!CHAT_ABORT && !!document.querySelector('.bubble .meta-line')")
     assert js("document.querySelector('.bubble.assistant').innerText.includes('05:59')")
+    assert js("!!document.querySelector('.answer-review [data-open-sync]')"
+              " && document.querySelector('.bubble.assistant').dataset.raw.includes('可能过期')")
     shot("answer")
     click(".sources summary")
     shot("citations")
+    click("#new-chat")
+    js("$('question').value='薄荷和娜娜莉谁的初始攻击力更高？'")
+    click("#send-btn")
+    wait_for("!CHAT_ABORT && !!document.querySelector('.direct-result')")
+    assert js("document.querySelector('.direct-result').innerText.includes('高 5 点')"
+              " && !document.querySelector('.answer-review') && document.querySelectorAll('.cite-excerpt').length===2")
+    click(".sources summary")
+    shot("offline")
     click("#new-chat")
 
     issues = []
@@ -137,7 +149,7 @@ def check(b: Browser, port: int, out: Path, temp: Path):
             b.set_viewport(width, height)
             overflow = js("""(() => {
               const panel = document.querySelector('.panel.active'), nav = document.querySelector('.topbar');
-              const spills = [...document.querySelectorAll('.panel.active *,.topbar *')].filter(el => {
+              const spills = [...document.querySelectorAll('.panel.active *,.topbar *,#status-pills *')].filter(el => {
                 const r = el.getBoundingClientRect();
                 return !el.closest('.combo-list,pre') && (r.right > innerWidth+1 || r.left < -1) && r.width > 1;
               }).map(el => el.tagName+'#'+el.id+'.'+el.className);

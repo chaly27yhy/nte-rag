@@ -322,6 +322,34 @@ def home(events, day):
     return [e["key"] for e in selected[:3]]
 
 
+_WHEN = r"(?:现在|目前|当前|这期|当期|今天|今日|本期|本次|最近|近期|这次|最新|现阶段|这会儿|本周|这周)"
+_LIST = r"(?:还?都?有(?:哪些|什么|啥|谁|哪几个|哪些人)|是(?:谁|什么|哪些|哪几个)|有没有|都有谁|都有啥)"
+_RERUN = re.compile(r"([\u4e00-\u9fffA-Za-z0-9=#]{1,12}?)的?(?:复刻|返场)(?:卡池|棋盘)?(?:的)?"
+                     r"(?:(?:什么时候|何时|哪天|几号|几点)(?:结束|开始|截止|开启)|(?:结束|开始|截止)时间|到(?:几号|哪天|什么时候))")
+
+
+def live_intent(question, scope):
+    """只接受明确询问国服当期排期的单问，缺少时段时也不能回退到历史全文命中。"""
+    if (scope.targets or scope.upcoming or scope.previous or scope.snapshot_day or scope.dates or scope.event_days
+            or scope.region not in ("", "国服") or len(question) > 100):
+        return ""
+    q = _compact(question).rstrip("呢啊吗呀?!？。！")
+    q = re.sub(r"^(?:请问|帮我看下|《?异环》?|国服){1,4}", "", q)
+    q = re.sub(rf"^{_WHEN}(?:的|版本的?)?", "", q)
+    if re.fullmatch(rf"(?:(?:{_LIST}|哪些)?(?:正在进行的?|进行中的?|能参加的?|限时|活跃)?活动"
+                    rf"(?:{_LIST}|正在进行中?|还在进行中?|还能参加|列表|一览)?)", q):
+        return "活动"
+    if re.fullmatch(rf"(?:(?:都|还)?(?:能|可|可以)?抽(?:谁|到谁|到?哪些角色|什么角色|哪几位)|"
+                    rf"(?:{_LIST})?(?:限定)?(?:角色)?(?:卡池|棋盘|池子|up池|up角色|up)(?:里|中|的)?"
+                    rf"(?:{_LIST}(?:角色|人)?|(?:可以|能)?抽(?:谁|啥)|什么时候结束|何时结束|几号结束|到哪天|结束时间)?)", q, re.I):
+        return "卡池"
+    if match := _RERUN.fullmatch(q):
+        return "返场/" + match[1]
+    if match := re.fullmatch(r"([\u4e00-\u9fffA-Za-z0-9=#]{1,12}?)(?:什么时候|何时|哪天|几号)(?:复刻|返场)", q):
+        return "返场/" + match[1]
+    return ""
+
+
 def answer(question, scope, subject, events, now):
     """仅接管能与官网小节一一对上的单问。交叉版本、比较和区服查询保留原有检索。"""
     q = _compact(question)
@@ -333,14 +361,44 @@ def answer(question, scope, subject, events, now):
     candidates = [e for e in events if e["state"] != "已修订" and e["published"] and e["published"] <= now[:10]
                   and (e.get("derived") or e.get("source_url"))
                   and (not scope.targets or e["version"] in scope.targets)]
-    if not candidates:
-        return None
-
     def reply(heading, *rows):
         return heading, [dict(source_type="official", text=r["text"], title=r["original_title"], url=r["url"],
                                published_at=r["published"], version=r["version"], version_order=i,
                                relevance=1.0, extraction="summary" if r["ai"] else "official_section", status="active")
                          for i, r in enumerate(rows)]
+
+    intent = live_intent(question, scope)
+    if intent in ("活动", "卡池"):
+        periods = [r for r in candidates if r["kind"] == intent and r["start"] and r["start"] <= now < r["end"]]
+        if not periods:
+            return f"本机没有覆盖当前时间的国服{intent}排期，无法确认现在有哪些{intent}。可到「联网更新」核对官网，或在游戏内查看。", []
+        periods.sort(key=lambda r: r["end"])
+        # 未单列时间的返场只能作补充，不能共享其他角色的排期。
+        others = [r for r in candidates if intent == "卡池" and r["kind"] == "返场"
+                  and any(r["url"] == p["url"] for p in periods[:5])][:max(0, 5 - len(periods))]
+        heading = f"截至 {now}，以下{intent}仍在公告时段内（北京时间）。"
+        if len(periods) > 5:
+            heading = f"按本机收录的国服公告，以下是最早截止的 5 个{intent}（北京时间）。"
+        lines = [f"- {r['title']}，至 {r['end']}" for r in periods[:5]]
+        if any(r["condition"] and r["start"][:10] == now[:10] for r in periods[:5]):
+            lines.append("标注为更新后开放的内容，还需等维护完成。")
+        if others:
+            lines.append("另有返场公告未单列时段，是否开放请以游戏内为准。")
+        return reply(heading + "\n\n" + "\n".join(lines), *periods[:5], *others)
+    if intent.startswith("返场/"):
+        name = intent.split("/", 1)[1]
+        found = next((r for r in candidates if r["kind"] in ("卡池", "返场")
+                      and name in r["subjects"] and any(name in part and re.search(r"复刻|返场", part)
+                          for part in re.split(r"[。；\n，,]", r["text"]))), None)
+        if not found:
+            return f"本机公告没有明确列出{name}的返场排期，无法确认起止时间。", []
+        if not found["start"] or not found["end"]:
+            return reply("公告提到了该角色的返场，但未单独写明这张棋盘的起止时间。", found)
+        candidates = [found]
+        subject = name
+        q = "卡池结束时间"
+    if not candidates:
+        return None
 
     latest = max((e["version"] for e in candidates if e["kind"] not in ("前瞻", "预下载") and e["version"]),
                  key=versioning.version_sort_key, default="")

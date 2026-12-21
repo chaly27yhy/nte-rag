@@ -190,6 +190,7 @@
   <div class="status-pills" id="status-pills" aria-label="当前资料范围">
     <span class="connection"><i></i>国服<span class="status-mode"><span class="slash">/</span><span id="answer-mode"></span></span></span>
     <div class="notice-tools"><span class="as-of" id="notice-date"></span>
+      <span id="notice-freshness" class="notice-freshness" hidden></span>
       <button class="ghost" id="official-shortcut" aria-controls="official-panel">
         <svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><span id="official-badge">跟进官网</span>
       </button>
@@ -223,6 +224,7 @@
           <div class="chat-controls">
             <div class="row">
               <label class="switch"><input type="checkbox" id="allow-web" /> 本次允许联网补查</label>
+              <label class="switch" id="model-choice" hidden title="只在此页面有效。关闭后不调用模型，联网补查可单独选择。"><input type="checkbox" id="allow-model" checked /> 允许模型整理</label>
               <span class="phase hidden" id="chat-phase"><span class="dot"></span><span id="chat-phase-text">正在检索…</span></span>
             </div>
             <div class="row">
@@ -397,6 +399,7 @@
         <div class="official-result" aria-live="polite" role="status">
           <span id="official-result"></span><span class="muted small" id="official-last"></span>
         </div>
+        <div class="notice-review small" id="notice-review" hidden></div>
       </section>
       <div class="card">
         <div class="card-head">
@@ -408,7 +411,8 @@
             <label class="switch"><input type="checkbox" id="update-enabled" /> 定时搜索主题</label>
           </div>
         </div>
-        <label class="switch"><input type="checkbox" id="topic-model" /> 允许主题更新使用已配置的模型提炼资料</label>
+        <label class="switch" id="topic-model-choice" hidden><input type="checkbox" id="topic-model" /> 允许主题更新使用已配置的模型提炼资料</label>
+        <p class="model-note small" id="topic-model-note" hidden>未接入模型，主题搜索仍可保存网页正文和可识别的表格。</p>
         <p class="muted small">主题搜索独立于官网公告同步。搜索前会备份本机资料，完成后直接保存结果。外部搜索或模型服务可能计费。</p>
         <div id="update-summary" class="muted">尚未运行</div>
         <pre class="log" id="update-log"></pre>
@@ -472,7 +476,8 @@
           只用于世界观、剧情与角色背景问答，<b>不参与任何数值/字段投票</b>，引用时会标注来源类型。
         </p>
         <div class="list" id="source-list"></div>
-        <div class="row"><label class="switch"><input type="checkbox" id="source-model" /> 本次使用模型提炼，可能计费</label>
+        <div class="row"><label class="switch" id="source-model-choice" hidden><input type="checkbox" id="source-model" /> 本次使用模型提炼，可能计费</label>
+          <span id="source-model-note" class="model-note small" hidden>未接入模型，可直接预览正文和表格。</span>
           <label>每个来源最多 <select id="source-limit"><option>1</option><option selected>4</option><option>8</option><option>12</option></select> 页</label></div>
         <p class="muted small" id="source-note">
           想补充内置目录之外的资料，用上面「更新主题」的关键词队列（联网搜索后自动入库），
@@ -854,8 +859,8 @@
           <h3 id="wizard-intro-title">欢迎使用异环助手</h3>
           <p>查公告、对比角色，收藏活动。</p>
         </div>
-        <button id="wizard-official" class="start-choice primary"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><strong>自动跟进官网</strong><span>定期同步国服公告，自动更新问答。无需密钥，不上传提问。</span></button>
-        <button id="wizard-skip" class="start-choice"><svg class="i" aria-hidden="true"><use href="#i-book"/></svg><strong>先用内置资料（离线）</strong><span>关闭问答联网补查和后台自动更新。</span></button>
+        <button id="wizard-official" class="start-choice primary"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><strong>自动跟进官网</strong><span>定期同步国服公告。无需模型或密钥，不上传提问。</span></button>
+        <button id="wizard-skip" class="start-choice"><svg class="i" aria-hidden="true"><use href="#i-book"/></svg><strong>先用内置资料（离线）</strong><span>无需模型也能查属性和公告。关闭联网补查和后台更新。</span></button>
         <button id="wizard-connect" class="start-choice"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><strong>连接模型</strong><span>选择本机模型或云端服务，测试连接后保存。</span></button>
         <p class="muted small">可随时更改选择。云端模型可能收费。</p>
       </section>

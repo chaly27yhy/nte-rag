@@ -300,7 +300,9 @@ function fillOfficialMode(settings) {
 }
 
 function renderOfficialState(sync) {
-  const warning = !sync.preview && ['failed', 'partial'].includes(sync.state);
+  const info = APP_STATE?.notice_freshness;
+  const preview = info?.last_preview;
+  const warning = !sync.preview && ['failed', 'partial'].includes(preview || sync.state);
   const name = sync.running ? '同步中' : sync.blocked && sync.enabled ? '待确认'
     : warning ? '检查未完成' : sync.enabled ? '自动跟进' : sync.preview ? '仅预览' : '跟进官网';
   $('official-badge').textContent = name;
@@ -312,17 +314,28 @@ function renderOfficialState(sync) {
   const label = sync.running ? '正在读取国服官网，可以继续查阅本机资料。'
     : sync.blocked ? '请先到「资料维护」确认或取消已有预览。'
     : sync.preview ? '定期检查只生成预览，不会自动入库。'
+    : preview ? ({ok:'已核对近期官网公告', partial:'本次仅核对了部分公告', failed:'官网检查未完成',
+      pending:'尚有公告变更未入库'})[preview] || '请检查公告收录情况'
     : sync.message || (sync.enabled ? '已开启，将在后台检查。' : '未开启后台跟进');
   $('official-result').textContent = label;
   $('official-result').classList.toggle('weak', warning && !sync.running && !sync.preview);
-  const stamp = sync.success_at ? '上次成功 ' + localTimestamp(sync.success_at * 1000)
+  const stamp = info ? (info.last_success ? '上次完整核对 ' + info.last_success + '（北京时间）' : '暂无完整核对记录')
+    : sync.success_at ? '上次成功 ' + localTimestamp(sync.success_at * 1000)
     : sync.checked_at ? '上次尝试 ' + localTimestamp(sync.checked_at * 1000) : '';
   $('official-last').textContent = stamp;
-  $('official-shortcut').title = [label, stamp, '打开联网更新'].filter(Boolean).join(' · ');
+  const review = $('notice-review');
+  review.hidden = !info;
+  if (info) {
+    review.classList.toggle('is-stale', info.stale);
+    const limit = '超过 ' + info.hours + ' 小时未核对';
+    review.textContent = (info.stale ? info.message : '已核对国服官网。')
+      + (info.reason?.includes(limit) ? '' : limit + '会显示提醒。') + '离线时可继续查阅本机资料。';
+  }
+  $('official-shortcut').title = [info?.message, label, stamp, '打开联网更新'].filter(Boolean).join(' · ');
 }
 
 function bindOfficial() {
-  $('today').addEventListener('click', e => {
+  $('chat-log').addEventListener('click', e => {
     if (e.target.closest('[data-open-sync]')) $('official-shortcut').click();
   });
   $('official-shortcut').addEventListener('click', () => {

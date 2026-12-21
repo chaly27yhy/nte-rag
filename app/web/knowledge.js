@@ -444,7 +444,7 @@ async function runSourceIngest() {
   const ids = Array.from(document.querySelectorAll('[data-source]'))
     .filter((box) => box.checked).map((box) => box.dataset.source);
   if (!ids.length) { toast('请先勾选要抓取的数据源', 'error'); return; }
-  const useModel = $('source-model').checked;
+  const useModel = !!APP_STATE?.llm_ready && $('source-model').checked;
   if (useModel && !confirm('选中的网页将交给已配置的模型整理，可能产生费用。继续预览？')) return;
   $('source-model').checked = false;
   LIB_VIEW = 'manage';

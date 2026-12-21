@@ -25,7 +25,7 @@ function appendBubble(role, html, extraClass) {
  * 解析占满，输入与滚动都会卡。定时器是兜底：标签页切到后台时 requestAnimationFrame
  * 不回调，没有它最后一段文字要等回到前台才出现。
  */
-function makeStreamPainter(body) {
+function makeStreamPainter(body, prefix = () => '') {
   let text = '';
   let ticking = false;
   let timer = null;
@@ -34,7 +34,7 @@ function makeStreamPainter(body) {
     ticking = false;
     if (timer) { clearTimeout(timer); timer = null; }
     if (stopped) return;
-    body.innerHTML = renderMarkdown(text) + '<span class="typing"></span>';
+    body.innerHTML = prefix() + renderMarkdown(text) + '<span class="typing"></span>';
     $('chat-log').scrollTop = $('chat-log').scrollHeight;
   };
   const schedule = () => {
@@ -65,7 +65,7 @@ function shortUrl(url) {
   }
 }
 
-function renderSources(citations, webUsed, warnings, candidateOnly = false) {
+function renderSources(citations, webUsed, warnings, candidateOnly = false, includeExcerpts = false) {
   const warnBlock = (list) => {
     if (!list || !list.length) return '';
     return '<div class="cite-group"><div class="cite-group-title">' + icon('i-warn') + '资料提示</div>'
@@ -96,6 +96,8 @@ function renderSources(citations, webUsed, warnings, candidateOnly = false) {
       group.map((r) => '[' + esc(r.index) + ']').join(' ') + '</span>') +
       '<div class="cite-body"><div class="cite-title">' + esc(title) + sourceTag(item.source_type) + '</div>' +
       '<div class="cite-meta">' + esc(meta.join(' · ')) + '</div>' +
+      (includeExcerpts ? group.filter(r => r.preview).map(r => '<p class="cite-excerpt">'
+        + esc(r.preview) + '</p>').join('') : '') +
       (primary ? linkOrText(primary, icon('i-link') + esc(shortUrl(primary)), primary) : '') +
       links.map((link) => linkOrText(link, '交叉依据 · ' + esc(shortUrl(link)))).join(' ') +
       (group.length > 1 ? '<div class="muted small">' + Array.from(new Set(group.slice(1).map(r => r.title)))
@@ -104,6 +106,15 @@ function renderSources(citations, webUsed, warnings, candidateOnly = false) {
   });
   html += '</details>';
   return html + warnBlock(warnings) + '</div>';
+}
+
+function chatContext(allowModel) {
+  // 模型重开后，从最近一段允许使用模型的对话开始。离线轮次仍可供本机解析追问。
+  const history = CHAT_HISTORY.slice(-6);
+  let start = 0;
+  if (allowModel) history.forEach((turn, i) => { if (turn.noModel) start = i + 1; });
+  return history.slice(start).map(({role, content, version_context}) =>
+    version_context ? {role, content, version_context} : {role, content});
 }
 
 async function sendQuestion() {
@@ -119,6 +130,7 @@ async function sendQuestion() {
   }
   const web = $('allow-web');
   const allowWeb = web.checked;
+  const allowModel = !!APP_STATE?.llm_ready && $('allow-model').checked;
   web.checked = CHAT_WEB_DEFAULT;
   $('question').value = '';
   autoGrowQuestion();
@@ -127,8 +139,9 @@ async function sendQuestion() {
 
   const bubble = appendBubble('assistant', '<p class="muted">正在准备…</p>');
   const body = bubble.querySelector('.bubble-body');
-  const answer = makeStreamPainter(body);
-  const userTurn = { role: 'user', content: question };
+  let review = null;
+  const answer = makeStreamPainter(body, () => noticeMessage(review));
+  const userTurn = { role: 'user', content: question, noModel: !allowModel };
   let terminal = false;
   let citations = [];
   let webUsed = false;
@@ -148,7 +161,8 @@ async function sendQuestion() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         question: question,
-        history: CHAT_HISTORY.slice(-6),
+        history: chatContext(allowModel),
+        allow_model: allowModel,
         allow_web: allowWeb
       }),
       signal: controller.signal
@@ -185,6 +199,7 @@ async function sendQuestion() {
         citations = event.citations || [];
         webUsed = !!event.web_used;
         warnings = event.warnings || [];
+        review = event.notice_freshness;
       } else if (event.type === 'token') {
         hidePhase();
         answer.push(event.text || '');
@@ -193,7 +208,7 @@ async function sendQuestion() {
         if (Array.isArray(event.citations)) citations = event.citations;
         const candidates = event.candidate_sources || [];
         const meta = [];
-        if (event.latency_ms) meta.push((event.latency_ms / 1000).toFixed(1) + ' 秒');
+        if (event.latency_ms >= 100) meta.push((event.latency_ms / 1000).toFixed(1) + ' 秒');
         if (event.retrieval) {
           const context = event.retrieval.version_context;
           if (context && context !== question) userTurn.version_context = context;
@@ -201,23 +216,25 @@ async function sendQuestion() {
           if (event.retrieval.web_attempted) meta.push('联网抓取 ' + event.retrieval.web_pages + ' 页');
         }
         if (Array.isArray(event.warnings)) warnings = event.warnings;
+        review = event.retrieval?.notice_freshness || review;
+        warnings = warnings.filter(w => w !== review?.message && !answerText.startsWith(w));
         if (event.degraded) meta.push('本次未使用 AI 总结');
         else if (event.retrieval?.context_reduced) meta.push('已精简本机模型的输入');
-        body.innerHTML = presentAnswer(answerText, event, citations, question)
+        body.innerHTML = noticeMessage(review) + presentAnswer(answerText, event, citations, question)
           + '<div class="meta-line">' + meta.map((m) => '<span>' + esc(m) + '</span>').join('')
           + (answerText ? '<button type="button" class="ghost cite-copy" data-copy-answer="1">'
             + icon('i-copy') + '复制回答</button>' : '')
           + '</div>'
           + renderSources(citations.length ? citations : candidates, webUsed, warnings,
-            !citations.length && candidates.length > 0);
-        bubble.dataset.raw = answerText;
+            !citations.length && candidates.length > 0, event.retrieval?.direct_answer || event.retrieval?.notice_list);
+        bubble.dataset.raw = (review?.stale ? review.message + '\n\n' : '') + answerText;
         // 长答案完成后优先展示结论，用户已经滚到之前的消息时不强制跳转。
         if ($('chat-log').scrollHeight - $('chat-log').clientHeight - $('chat-log').scrollTop < bubble.offsetHeight + 50) {
           bubble.scrollIntoView({block: 'nearest'});
         }
         // 只有服务端确认完成，才把可见的这一轮交给下一次请求。
         if (answerText) {
-          CHAT_HISTORY.push(userTurn, { role: 'assistant', content: answerText });
+          CHAT_HISTORY.push(userTurn, { role: 'assistant', content: answerText, noModel: !allowModel });
           CHAT_HISTORY = CHAT_HISTORY.slice(-12);
         }
         terminal = true;
@@ -257,12 +274,12 @@ async function sendQuestion() {
     // 再执行一次，把「请求失败」盖回成半截回答。
     const partial = answer.flush();
     if (controller.signal.aborted) {
-      body.innerHTML = renderMarkdown(partial)
+      body.innerHTML = noticeMessage(review) + renderMarkdown(partial)
         + '<p class="muted small">已停止生成；上面是已经写出的部分。</p>';
       // 中止时也要写入历史：否则下一轮带上的 history 与用户屏幕上看到的内容
       // 不一致，模型会以为对话里没有这一轮。
       CHAT_HISTORY.push(userTurn);
-      CHAT_HISTORY.push({ role: 'assistant', content: partial || '（已停止生成）' });
+      CHAT_HISTORY.push({ role: 'assistant', content: partial || '（已停止生成）', noModel: !allowModel });
       if (CHAT_HISTORY.length > 12) CHAT_HISTORY = CHAT_HISTORY.slice(-12);
     } else {
       bubble.classList.add('error');

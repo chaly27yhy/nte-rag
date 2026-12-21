@@ -36,7 +36,7 @@ from .. import APP_TITLE, __version__
 from ..config import DEFAULT_CONFIG, Config
 from ..core import env as env_mod
 from ..core import curation
-from ..core import paths, providers, secrets
+from ..core import freshness, paths, providers, secrets
 from ..core.autoupdate import UpdateManager
 from ..core.fetch import Fetcher
 from ..core.ingest import load_seed, seed_fingerprint
@@ -154,6 +154,7 @@ class AppContext:
 
     def state(self) -> Dict[str, Any]:
         stats = self.kb.stats()
+        notices = freshness.status(self.kb)
         return {
             "version": __version__,
             "title": APP_TITLE,
@@ -166,7 +167,8 @@ class AppContext:
             "edition": self.kb.get_meta("data_edition"),
             "library_pending": self.library.has_proposal(),
             "official_sync": self.library.official_status(),
-            "notice_date": self.kb.latest_notice_date(),
+            "notice_date": notices["notice_date"],
+            "notice_freshness": notices,
         }
 
 
@@ -183,6 +185,7 @@ class ChatRequest(BaseModel):
     # top_k 完全无界，一条 POST 就能把几兆文本原样送到服务商（花用户的钱）。
     history: List[Dict[str, str]] = Field(default_factory=list, max_length=MAX_HISTORY_TURNS)
     allow_web: Optional[bool] = None
+    allow_model: bool = Field(True, strict=True)
     top_k: Optional[int] = Field(None, ge=1, le=MAX_TOP_K)
 
     @field_validator("history")
@@ -558,14 +561,19 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         default = bool(ctx.config.get("answer", "auto_web", True))
         allow_web = default if body.allow_web is None else body.allow_web
         # 临时打开只授权本次补查。后台补查沿用已保存的联网偏好。
-        return allow_web, allow_web and default
+        # 关闭模型的提问也不投到后续可能启用模型提炼的主题队列。
+        return allow_web, allow_web and default and body.allow_model
+
+    def chat_engine(body: ChatRequest) -> RagEngine:
+        # 每次请求独立选择，不能修改相邻标签页使用的全局引擎或覆盖用户的模型配置。
+        return ctx.rag if body.allow_model else RagEngine(ctx.config, ctx.kb, allow_model=False)
 
     @app.post("/api/chat")
     def chat(request: Request, body: ChatRequest) -> Dict[str, Any]:
         _check(request)
         allow_web, remember_gap = chat_web_policy(body)
         try:
-            result = ctx.rag.answer(
+            result = chat_engine(body).answer(
                 body.question,
                 history=body.history,
                 allow_web=allow_web,
@@ -586,7 +594,7 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
 
         def generate():
             try:
-                for event in ctx.rag.stream_answer(
+                for event in chat_engine(body).stream_answer(
                     body.question,
                     history=body.history,
                     allow_web=allow_web,
