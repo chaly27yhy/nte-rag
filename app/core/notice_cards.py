@@ -360,7 +360,19 @@ _POOL_SUFFIX_WORDS = (
     "结束", "截止", "开始", "开启", "时间", "的", "是", "到", "有", "都", "能", "谁",
     "抽", "里", "呢", "?", "？", "。",
 )
-_VER_HEAD = re.compile(r"[vV]?\d+\.\d+")
+def _match_version_head(q: str, pos: int) -> int:
+    n = len(q)
+    i = pos + 1 if pos < n and q[pos] in ("v", "V") else pos
+    d1 = i
+    while i < n and "0" <= q[i] <= "9":
+        i += 1
+    if i == d1 or i >= n or q[i] != ".":
+        return -1
+    i += 1
+    d2 = i
+    while i < n and "0" <= q[i] <= "9":
+        i += 1
+    return i if i > d2 else -1
 
 
 def _is_generic_pool_query(q: str) -> bool:
@@ -379,9 +391,9 @@ def _is_generic_pool_query(q: str) -> bool:
                     break
             if rest == n:
                 return True
-        m = _VER_HEAD.match(q, pos)
-        if m:
-            pos = m.end()
+        ver_end = _match_version_head(q, pos)
+        if ver_end >= 0:
+            pos = ver_end
             continue
         matched = False
         for w in _POOL_PREFIX_WORDS:
