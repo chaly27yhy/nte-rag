@@ -8,24 +8,83 @@ const COVERS = {
 };
 
 let manualCover = false;
+let currentCover = "nitsa";
+let coverSeq = 0;
+let activeLayer = 0;
+const preloaded = new Map();
+
 const root = document.documentElement;
-const heroArt = document.getElementById("hero-art");
-const heroImg = document.getElementById("hero-art-img");
+const layers = [
+  document.getElementById("hero-art-a"),
+  document.getElementById("hero-art-b")
+];
 const heroCredit = document.getElementById("hero-credit");
 const coverButtons = Array.from(document.querySelectorAll("#hero-covers [data-cover]"));
 const themeToggle = document.getElementById("theme-toggle");
 
-function applyCover(key, fromUser = false) {
-  if (!Object.hasOwn(COVERS, key)) return;
-  const info = COVERS[key];
-  if (fromUser) manualCover = true;
-  root.dataset.scene = key;
-  heroArt.className = info.cls ? "hero-art " + info.cls : "hero-art";
-  heroImg.src = info.src;
-  heroCredit.textContent = info.label;
+function loadCover(src) {
+  if (preloaded.has(src)) return preloaded.get(src);
+  const promise = new Promise(resolve => {
+    const img = new Image();
+    img.src = src;
+    if (typeof img.decode === "function") {
+      img.decode().then(() => resolve(true), () => resolve(false));
+    } else {
+      img.onload = () => resolve(true);
+      img.onerror = () => resolve(false);
+    }
+  });
+  preloaded.set(src, promise);
+  return promise;
+}
+
+function setCoverPressed(key) {
   coverButtons.forEach(btn => {
     btn.setAttribute("aria-pressed", String(btn.dataset.cover === key));
   });
+}
+
+function applyCover(key, fromUser = false, instant = false) {
+  if (!Object.hasOwn(COVERS, key)) return;
+  const info = COVERS[key];
+  if (fromUser) manualCover = true;
+  setCoverPressed(key);
+  if (key === currentCover && layers[activeLayer].getAttribute("src") === info.src) {
+    root.dataset.scene = key;
+    heroCredit.textContent = info.label;
+    return;
+  }
+  const seq = ++coverSeq;
+  const finish = () => {
+    if (seq !== coverSeq) return;
+    const outgoing = layers[activeLayer];
+    const nextIndex = activeLayer === 0 ? 1 : 0;
+    const incoming = layers[nextIndex];
+    incoming.className = info.cls ? "hero-layer " + info.cls : "hero-layer";
+    incoming.src = info.src;
+    incoming.alt = info.label;
+    incoming.removeAttribute("aria-hidden");
+    const swap = () => {
+      if (seq !== coverSeq) return;
+      outgoing.classList.remove("is-active");
+      outgoing.setAttribute("aria-hidden", "true");
+      incoming.classList.add("is-active");
+      activeLayer = nextIndex;
+      currentCover = key;
+      root.dataset.scene = key;
+      heroCredit.textContent = info.label;
+    };
+    if (instant) {
+      swap();
+    } else {
+      requestAnimationFrame(() => requestAnimationFrame(swap));
+    }
+  };
+  if (instant) {
+    finish();
+  } else {
+    loadCover(info.src).then(finish);
+  }
 }
 
 function applyTheme(theme, persist = true) {
@@ -37,7 +96,7 @@ function applyTheme(theme, persist = true) {
     themeToggle.setAttribute("aria-label", next === "light" ? "切换到深色主题" : "切换到浅色主题");
   }
   if (!manualCover) {
-    applyCover(next === "light" ? "yiluoyi" : "nitsa", false);
+    applyCover(next === "light" ? "yiluoyi" : "nitsa", false, !persist);
   }
   if (persist) {
     try { localStorage.setItem("nte-home-theme", next); } catch {}

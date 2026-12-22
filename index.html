@@ -9,13 +9,13 @@
   <link rel="canonical" href="https://chaly27yhy.github.io/nte-rag/">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="zh_CN">
-  <meta property="og:title" content="异环 RAG 知识助手 · 2.0">
+  <meta property="og:title" content="异环 RAG 知识助手">
   <meta property="og:description" content="查询角色、弧盘和国服公告，从答案回到资料出处。Windows 便携版、多源对照、角色对比与真实界面预览。">
   <meta property="og:url" content="https://chaly27yhy.github.io/nte-rag/">
   <meta property="og:image" content="https://chaly27yhy.github.io/nte-rag/docs/screenshots/v2/home.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="840">
-  <meta property="og:image:alt" content="异环助手 2.0 深色海特洛主题首页，显示国服卡池截止时间、依据与延期入口">
+  <meta property="og:image:alt" content="异环助手桌面客户端界面，显示公告截止时间、来源依据与对比入口">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="./assets/icon.ico?v=2.0.0" type="image/x-icon" sizes="16x16 20x20 24x24 32x32 40x40 48x48 64x64 96x96 128x128 256x256">
   <script>
@@ -58,7 +58,6 @@
       <a class="brand" href="#top" aria-label="NTE-RAG 首页">
         <img src="./app/web/icon.png" width="38" height="38" alt="">
         <span>NTE<span class="brand-dash">-</span>RAG</span>
-        <span class="brand-ver">2.0</span>
       </a>
       <nav class="main-nav" aria-label="主导航">
         <a href="#核心特性">核心特性</a>
@@ -91,11 +90,12 @@
       <div class="hero-glow" aria-hidden="true"></div>
       <div class="wrap hero-inner">
         <div class="hero-art" id="hero-art">
-          <img id="hero-art-img" src="./app/web/nitsa.png" width="1672" height="941" alt="同人封面插画" fetchpriority="high">
+          <img class="hero-layer is-active" id="hero-art-a" src="./app/web/nitsa.png" alt="同人封面 · 妮夏" fetchpriority="high">
+          <img class="hero-layer" id="hero-art-b" alt="" aria-hidden="true">
           <span class="hero-credit" id="hero-credit">同人封面 · 妮夏</span>
         </div>
         <div class="hero-copy">
-          <p class="game-name" lang="en">Neverness to Everness <span class="game-name-sub">· Hethereau 2.0</span></p>
+          <p class="game-name" lang="en">Neverness to Everness</p>
           <h1 id="异环-rag-知识助手">异环 <span lang="en">RAG</span><br>知识助手</h1>
           <p class="hero-lead">在 Windows 上用中文查角色、弧盘与国服公告。先查本地资料，再用你选择的模型整理答案，点开出处就能核对。</p>
           <div class="hero-actions">
@@ -121,27 +121,27 @@
       </div>
     </section>
 
-    <section class="release-strip" id="数据来源" aria-label="v2.0.0 正式版资料概览">
+    <section class="release-strip" id="数据来源" aria-label="核心特性概览">
       <div class="wrap strip-inner">
         <div class="stat-grid">
           <div class="stat-item tone-mint">
-            <span class="stat-num">v2.0.0</span>
-            <span class="stat-label">国服批次 <code>cn-20261222.2</code></span>
+            <span class="stat-num">离线可用</span>
+            <span class="stat-label">内置中文资料库，无模型也能直查</span>
           </div>
           <div class="stat-item tone-lilac">
-            <span class="stat-num">42 <small>/</small> 270</span>
-            <span class="stat-label">内置资料 / 有效事实（0 待复核）</span>
+            <span class="stat-num">数据分离</span>
+            <span class="stat-label">官网同步与增量包，更新免重装程序</span>
           </div>
           <div class="stat-item tone-gold">
-            <span class="stat-num">77 <small>/</small> 82</span>
-            <span class="stat-label">主基准首条命中（93.9%）</span>
+            <span class="stat-num">出处可核</span>
+            <span class="stat-label">每条结论附原文链接，多源并排对照</span>
           </div>
           <div class="stat-item tone-rose">
-            <span class="stat-num">10</span>
-            <span class="stat-label">可用来源（含异环信息站）</span>
+            <span class="stat-num">隐私留本机</span>
+            <span class="stat-label">服务仅听 <code>127.0.0.1</code>，Key 本机加密</span>
           </div>
         </div>
-        <a class="text-link inventory" href="https://github.com/chaly27yhy/nte-rag/blob/main/DATA_LICENSE.md">查看资料来源<svg class="icon" aria-hidden="true"><use href="#arrow-right"/></svg></a>
+        <a class="text-link inventory" href="https://github.com/chaly27yhy/nte-rag/blob/main/DATA_LICENSE.md">查看资料说明<svg class="icon" aria-hidden="true"><use href="#arrow-right"/></svg></a>
       </div>
     </section>
 
@@ -149,36 +149,36 @@
       <div class="wrap">
         <div class="section-top">
           <div class="tour-intro">
-            <p class="panel-label">WHY 2.0</p>
-            <h2 id="highlights-title">为查资料而重构的 2.0</h2>
+            <p class="panel-label">CORE FEATURES</p>
+            <h2 id="highlights-title">为玩家查证而设计的桌面助手</h2>
           </div>
-          <p class="section-lead">不只是换配色：从数据更新、证据核对到日常对比，都按玩家真实查证流程重新打磨。</p>
+          <p class="section-lead">从数据更新、证据核对到日常对比，都按真实查证流程打磨。</p>
         </div>
         <div class="bento-grid">
           <article class="bento-card tone-mint">
             <div class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#layers"/></svg></div>
             <h3>客户端与数据包分离</h3>
-            <p>程序本体、国服批次与个人 <code>data\</code> 彻底解耦。开启自动跟进或导入增量包，更新公告与卡池免重下 EXE。</p>
+            <p>程序本体、资料批次与个人 <code>data\</code> 彻底解耦。开启官网跟进或导入增量包，更新公告与卡池免重下程序。</p>
           </article>
           <article class="bento-card tone-lilac">
             <div class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#columns"/></svg></div>
             <h3>多源对照并排依据</h3>
-            <p>回答引用 2 个及以上独立站点时自动双列并排展示并标注「多源对照」徽章，同站重复引用不虚增独立票数。</p>
+            <p>回答引用多个独立站点时自动双列并排展示并标注「多源对照」，同站重复引用不虚增独立票数。</p>
           </article>
           <article class="bento-card tone-rose">
             <div class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#scale"/></svg></div>
             <h3>角色与弧盘同口径对比</h3>
-            <p>覆盖 19 名角色初始面板与 11 个弧盘同阶效果，仅在版本、等级与单位一致时算差值，缺项留空不编造。</p>
+            <p>横向对比角色初始面板与弧盘同阶效果，仅在版本、等级与单位一致时算差值，缺项留空不编造。</p>
           </article>
           <article class="bento-card tone-gold">
             <div class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#calendar"/></svg></div>
             <h3>版本时间线与收藏提醒</h3>
-            <p>原定维护与延期通知关联呈现，支持「即将截止」排序和最多 50 项本机收藏，资料变动后即时提醒。</p>
+            <p>原定维护与延期通知关联呈现，支持「即将截止」排序和本机收藏，资料变动后即时提醒。</p>
           </article>
           <article class="bento-card tone-mint">
             <div class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#history"/></svg></div>
             <h3>速览条与本机对话历史</h3>
-            <p>提问后看板收起为顶部紧凑速览条（可随时展开）。历史存于独立的 <code>chat_history.json</code>，不随导出包分享。</p>
+            <p>提问后看板收起为顶部紧凑速览条（可随时展开）。对话存于独立的 <code>chat_history.json</code>，不随导出包分享。</p>
           </article>
           <article class="bento-card tone-lilac">
             <div class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#shield"/></svg></div>
@@ -193,8 +193,8 @@
       <div class="wrap">
         <div class="section-top">
           <div class="tour-intro">
-            <p class="panel-label">2.0.0 正式版 · 真实实拍</p>
-            <h2 id="tour-title">异环助手 2.0 界面</h2>
+            <p class="panel-label">SCREENSHOTS · 真实实拍</p>
+            <h2 id="tour-title">客户端界面一览</h2>
           </div>
           <div class="view-list" aria-label="选择预览界面">
             <a id="tab-chat" href="#问答预览" data-view="问答预览">问答</a>
@@ -205,111 +205,108 @@
             <a id="tab-appearance" href="#外观预览" data-view="外观预览">外观</a>
           </div>
         </div>
-        <p class="edition-note">资料批次 <b>cn-20261222.2</b><span>国服公告收录至 <time datetime="2026-12-17">2026 年 12 月 17 日</time></span><span>已完成 10 项人工复核，点击截图可放大查看。</span></p>
+        <p class="edition-note">以下为桌面客户端真实运行截图，内置资料与公告会随版本持续更新；点击截图可放大查看。</p>
         <article class="tour-panel" id="问答预览" aria-labelledby="tab-chat">
           <div class="panel-copy">
-            <p class="panel-label">国服 1.6 · 首期限定棋盘</p>
-            <h3>妮夏的卡池什么时候结束？</h3>
-            <p class="sample-answer">2027.01.07 <small>05:59</small></p>
-            <p>北京时间。妮夏的「流形理论」与伊洛伊的「生命线」同期截止。点开依据能看到公告摘要和官网链接。</p>
+            <p class="panel-label">查资料 · 公告与卡池</p>
+            <h3>直接看结论，随时核对原文</h3>
+            <p>首页看板集中呈现当前卡池、维护与补偿摘要，提问后自动收起为顶部速览条。展开依据即可核对公告摘要、来源类型与官网链接。</p>
             <div class="panel-links">
-              <a class="source" href="https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html"><svg class="icon" aria-hidden="true"><use href="#source-link"/></svg>核对国服 1.6 更新公告</a>
-              <a class="source secondary-link" href="./docs/screenshots/v2/day.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看浅色首页实拍</a>
+              <a class="source" href="./docs/screenshots/v2/day.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看浅色首页实拍</a>
+              <a class="source secondary-link" href="./docs/screenshots/v2/multisource.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看多源对照实拍</a>
             </div>
           </div>
           <figure class="screen">
-            <a href="./docs/screenshots/v2/home.png" data-lightbox="./docs/screenshots/v2/home.png" data-caption="2.0 实拍 · 查资料首页（海特洛深色主题）" aria-label="放大查看查资料原图">
-              <span class="win-bar" aria-hidden="true"><i></i><i></i><i></i><b>查资料 · 海特洛 2.0</b></span>
-              <img src="./docs/screenshots/v2/home.png" width="1280" height="840" alt="本地资料列出两个限定棋盘的截止时间、公告依据和维护延期入口。" loading="lazy">
+            <a href="./docs/screenshots/v2/home.png" data-lightbox="./docs/screenshots/v2/home.png" data-caption="客户端实拍 · 查资料首页（深色主题）" aria-label="放大查看查资料原图">
+              <span class="win-bar" aria-hidden="true"><i></i><i></i><i></i><b>查资料</b></span>
+              <span class="screen-stage"><img src="./docs/screenshots/v2/home.png" width="1280" height="840" alt="查资料首页列出卡池截止时间、公告依据和维护延期入口。" loading="lazy"></span>
             </a>
-            <figcaption>2.0 实拍 · 查资料<a href="./docs/screenshots/v2/home.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>打开原图</a></figcaption>
+            <figcaption>实拍 · 查资料<a href="./docs/screenshots/v2/home.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>打开原图</a></figcaption>
           </figure>
         </article>
         <article class="tour-panel" id="对比预览" aria-labelledby="tab-compare">
           <div class="panel-copy">
-            <p class="panel-label">19 名角色 · 11 个弧盘</p>
-            <h3>谁的初始攻击更高？</h3>
-            <p class="sample-answer">80 <small>和</small> 83</p>
-            <p>娜娜莉的初始攻击是 80，小吱是 83。逐行比较生命、攻击和防御，切换到弧盘还能查同一阶数的效果。缺少可比字段时会直接说明。</p>
+            <p class="panel-label">角色与弧盘对比</p>
+            <h3>同口径横向比较数值与效果</h3>
+            <p>逐行比较生命、攻击、防御与定位，切换到弧盘还能对照同一阶数的效果。仅在版本与单位一致时计算差值，缺项留空并直接说明。</p>
             <div class="panel-links">
               <a class="source" href="./docs/screenshots/v2/arcs.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看弧盘对比实拍</a>
             </div>
           </div>
           <figure class="screen">
-            <a href="./docs/screenshots/v2/compare.png" data-lightbox="./docs/screenshots/v2/compare.png" data-caption="2.0 实拍 · 角色初始属性对比" aria-label="放大查看角色对比原图">
+            <a href="./docs/screenshots/v2/compare.png" data-lightbox="./docs/screenshots/v2/compare.png" data-caption="客户端实拍 · 角色初始属性对比" aria-label="放大查看角色对比原图">
               <span class="win-bar" aria-hidden="true"><i></i><i></i><i></i><b>角色与弧盘对比</b></span>
-              <img src="./docs/screenshots/v2/compare.png" width="1280" height="906" alt="左右两栏分别列出娜娜莉与小吱的初始属性、差值和资料来源。" loading="lazy">
+              <span class="screen-stage"><img src="./docs/screenshots/v2/compare.png" width="1280" height="906" alt="左右两栏分别列出两位角色的初始属性、差值和资料来源。" loading="lazy"></span>
             </a>
-            <figcaption>2.0 实拍 · 角色对比<a href="./docs/screenshots/v2/compare.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>打开原图</a></figcaption>
+            <figcaption>实拍 · 角色对比<a href="./docs/screenshots/v2/compare.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>打开原图</a></figcaption>
           </figure>
         </article>
         <article class="tour-panel" id="时间线预览" aria-labelledby="tab-timeline">
           <div class="panel-copy">
-            <p class="panel-label">排期与修订 · 北京时间</p>
-            <h3>维护延长了，几点能进？</h3>
-            <p>原公告写明计划维护至 11 时，后续通知确认延期。当前资料没有确切开服时间。时间线把两篇公告连在一起，收藏后可以在本机追踪后续变更。</p>
+            <p class="panel-label">版本时间线 · 北京时间</p>
+            <h3>排期、延期与本地收藏一目了然</h3>
+            <p>将原计划公告与后续修订通知关联展示，侧栏按截止时间排序列出进行中活动；收藏关注的角色或活动后，资料变化会在本机提醒。</p>
             <div class="panel-links">
-              <a class="source" href="https://yh.wanmei.com/m/news/gamebroad/20261217/265658.html"><svg class="icon" aria-hidden="true"><use href="#source-link"/></svg>查看 12 月 17 日延期通知</a>
-              <a class="source secondary-link" href="./docs/screenshots/v2/delay.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看延期看板实拍</a>
+              <a class="source" href="./docs/screenshots/v2/delay.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看延期看板实拍</a>
             </div>
           </div>
           <figure class="screen">
-            <a href="./docs/screenshots/v2/timeline.png" data-lightbox="./docs/screenshots/v2/timeline.png" data-caption="2.0 实拍 · 版本时间线与即将截止" aria-label="放大查看版本时间线原图">
+            <a href="./docs/screenshots/v2/timeline.png" data-lightbox="./docs/screenshots/v2/timeline.png" data-caption="客户端实拍 · 版本时间线与即将截止" aria-label="放大查看版本时间线原图">
               <span class="win-bar" aria-hidden="true"><i></i><i></i><i></i><b>版本时间线与收藏</b></span>
-              <img src="./docs/screenshots/v2/timeline.png" width="1280" height="906" alt="公告按发布日排列，延期通知关联原计划，侧栏列出本地收藏和即将截止的活动。" loading="lazy">
+              <span class="screen-stage"><img src="./docs/screenshots/v2/timeline.png" width="1280" height="906" alt="公告按发布日排列，延期通知关联原计划，侧栏列出本地收藏和即将截止的活动。" loading="lazy"></span>
             </a>
-            <figcaption>2.0 实拍 · 版本时间线<a href="./docs/screenshots/v2/timeline.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>打开原图</a></figcaption>
+            <figcaption>实拍 · 版本时间线<a href="./docs/screenshots/v2/timeline.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>打开原图</a></figcaption>
           </figure>
         </article>
         <article class="tour-panel" id="知识库预览" aria-labelledby="tab-library">
           <div class="panel-copy">
-            <p class="panel-label">预览、复核和快照</p>
-            <h3>这次更新改了什么？</h3>
-            <p>新装内置 42 篇资料、109 段正文和 270 条有效事实（已完成既有复核，支持客户端与数据包分离升级）。检查官网或导入增量包时，先看新增、重复与分歧，确认后自动备份再合并。</p>
+            <p class="panel-label">预览、复核与快照</p>
+            <h3>先看差异，再决定是否合并</h3>
+            <p>检查官网更新或导入增量包时，先预览新增、重复与分歧条目。确认合并前自动保存整库快照，随时可以校验并回退，也支持勾选导出小批量资料互合。</p>
             <div class="panel-links">
               <a class="source" href="./docs/screenshots/v2/multisource.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看多源对照实拍</a>
             </div>
           </div>
           <figure class="screen">
-            <a href="./docs/screenshots/v2/library.png" data-lightbox="./docs/screenshots/v2/library.png" data-caption="2.0 实拍 · 资料维护与快照" aria-label="放大查看资料维护原图">
-              <span class="win-bar" aria-hidden="true"><i></i><i></i><i></i><b>资料维护 · cn-20261222.2</b></span>
-              <img src="./docs/screenshots/v2/library.png" width="1280" height="840" alt="资料维护显示资料批次、最新公告日期、待复核项目、合并预览和本机快照。" loading="lazy">
+            <a href="./docs/screenshots/v2/library.png" data-lightbox="./docs/screenshots/v2/library.png" data-caption="客户端实拍 · 资料维护与快照" aria-label="放大查看资料维护原图">
+              <span class="win-bar" aria-hidden="true"><i></i><i></i><i></i><b>资料维护</b></span>
+              <span class="screen-stage"><img src="./docs/screenshots/v2/library.png" width="1280" height="840" alt="资料维护显示当前批次、公告日期、待复核项目、合并预览和本机快照。" loading="lazy"></span>
             </a>
-            <figcaption>2.0 实拍 · 资料维护<a href="./docs/screenshots/v2/library.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>打开原图</a></figcaption>
+            <figcaption>实拍 · 资料维护<a href="./docs/screenshots/v2/library.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>打开原图</a></figcaption>
           </figure>
         </article>
         <article class="tour-panel" id="更新预览" aria-labelledby="tab-update">
           <div class="panel-copy">
             <p class="panel-label">按需联网 · 来源健康</p>
             <h3>官网没发，还是没查到？</h3>
-            <p>查看上次检查、最近成功时间、读取页数和异常说明。可以只检查官网公告，不开启全网补查，也不调用模型。已暂停或限速的来源会单独标注。</p>
+            <p>逐个查看上次检查、最近成功时间、读取页数与异常说明。可以只同步官网公告，不开启全网补查，也不调用模型；已暂停或限速的来源会单独标注。</p>
             <div class="panel-links">
               <a class="source" href="./docs/screenshots/v2/update.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看联网更新页实拍</a>
             </div>
           </div>
           <figure class="screen">
-            <a href="./docs/screenshots/v2/health.png" data-lightbox="./docs/screenshots/v2/health.png" data-caption="2.0 实拍 · 10 个可用入口与来源状态" aria-label="放大查看来源状态原图">
+            <a href="./docs/screenshots/v2/health.png" data-lightbox="./docs/screenshots/v2/health.png" data-caption="客户端实拍 · 来源健康状态" aria-label="放大查看来源状态原图">
               <span class="win-bar" aria-hidden="true"><i></i><i></i><i></i><b>来源健康状态</b></span>
-              <img src="./docs/screenshots/v2/health.png" width="1280" height="840" alt="各来源列出检查状态和最近成功时间，尚未联网的来源明确标为未检查。" loading="lazy">
+              <span class="screen-stage"><img src="./docs/screenshots/v2/health.png" width="1280" height="840" alt="各来源列出检查状态和最近成功时间，尚未联网的来源明确标为未检查。" loading="lazy"></span>
             </a>
-            <figcaption>2.0 实拍 · 来源状态<a href="./docs/screenshots/v2/health.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>打开原图</a></figcaption>
+            <figcaption>实拍 · 来源状态<a href="./docs/screenshots/v2/health.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>打开原图</a></figcaption>
           </figure>
         </article>
         <article class="tour-panel" id="外观预览" aria-labelledby="tab-appearance">
           <div class="panel-copy">
-            <p class="panel-label">3 组设置 · 6 张内置封面</p>
-            <h3>海特洛与经典蓝，随你切换</h3>
-            <p>「界面与外观」精简为「主题与配色」「封面与背景」「应用图标与向导」三组，默认开启柔和淡背景，并支持自动切换或固定妮夏、伊洛伊、黑羽、娜娜莉、明音凛与读书薄荷猫封面。</p>
+            <p class="panel-label">主题与封面 · 个性外观</p>
+            <h3>深浅配色与多款封面随心切换</h3>
+            <p>外观设置精简为「主题与配色」「封面与背景」「应用图标与向导」三组，支持柔和淡背景、自动或固定多款内置封面，以及导入本机静态 PNG 自定义头像和封面。</p>
             <div class="panel-links">
               <a class="source" href="./docs/screenshots/v2/mintcat.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看薄荷猫封面实拍</a>
             </div>
           </div>
           <figure class="screen">
-            <a href="./docs/screenshots/v2/appearance.png" data-lightbox="./docs/screenshots/v2/appearance.png" data-caption="2.0 实拍 · 界面与外观（3 组设置与 6 张封面墙）" aria-label="放大查看外观设置原图">
-              <span class="win-bar" aria-hidden="true"><i></i><i></i><i></i><b>界面与外观 · 封面墙</b></span>
-              <img src="./docs/screenshots/v2/appearance.png" width="1280" height="920" alt="外观设置展示主题与配色、六张内置封面墙和自选图片入口。" loading="lazy">
+            <a href="./docs/screenshots/v2/appearance.png" data-lightbox="./docs/screenshots/v2/appearance.png" data-caption="客户端实拍 · 界面与外观" aria-label="放大查看外观设置原图">
+              <span class="win-bar" aria-hidden="true"><i></i><i></i><i></i><b>界面与外观</b></span>
+              <span class="screen-stage"><img src="./docs/screenshots/v2/appearance.png" width="1280" height="920" alt="外观设置展示主题与配色、内置封面墙和自选图片入口。" loading="lazy"></span>
             </a>
-            <figcaption>2.0 实拍 · 外观与封面墙<a href="./docs/screenshots/v2/appearance.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>打开原图</a></figcaption>
+            <figcaption>实拍 · 外观与封面墙<a href="./docs/screenshots/v2/appearance.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>打开原图</a></figcaption>
           </figure>
         </article>
       </div>
@@ -343,8 +340,8 @@
         </ol>
         <div class="upgrade-banner">
           <div>
-            <strong>准备从 v1.2.4 升级到 2.0.0？</strong>
-            <p>先备份旧版数据目录，再把 2.0 解压到独立空文件夹并复制 <code>data\</code>；首次启动会自动创建快照并补齐 <code>cn-20261222.2</code>。</p>
+            <strong>已有旧版，想保留资料升级？</strong>
+            <p>先备份旧版数据目录，再将新版解压到独立空文件夹并复制 <code>data\</code>；首次启动会自动创建快照并平滑合并最新内置资料。</p>
           </div>
           <a class="button secondary" href="https://github.com/chaly27yhy/nte-rag/blob/main/README.md#升级与资料迁移">查看迁移指南</a>
         </div>
@@ -362,15 +359,15 @@
           <details id="安全与隐私"><summary>可以完全离线使用吗？</summary><p>可以。新安装时选择「先用内置资料（离线）」即可使用本地检索。如果以前配置了云端模型，改用本机模型或在设置中清空模型名并保存。关闭默认和本次问答补查、定时更新，即可离线查询。</p></details>
           <details id="版本追问">
             <summary>资料没更新时，查新版本会怎样？</summary>
-            <p>先写清区服、游戏版本和想查的内容。在 v1.2.4 的离线示例中，问完国服 1.6 再追问「那 1.7 呢？」，助手会提示缺少 1.7 的依据。前瞻只说明计划，实际开服以正式公告为准。<a href="./docs/screenshots/08-version-followup.png">查看跨版本追问截图</a></p>
+            <p>先写清区服、游戏版本和想查的内容。问完某一版本再追问下一版时，如果本机还没有对应公告，助手会明确提示缺少依据，不会拿旧版内容冒充答案；前瞻只说明计划，实际开服以正式公告为准。<a href="./docs/screenshots/08-version-followup.png">查看跨版本追问截图</a></p>
           </details>
           <details id="卡池追问">
             <summary>为什么上半卡池有结果，下半却无法确认？</summary>
-            <p>在 v1.2.4 中，问完「国服 1.5 版本上半卡池有谁？」再问「那下半呢？」「几点开始？」，后两问都在查下半卡池。缺少对应公告时，可以勾选「本次允许联网补查」重试。<a href="./docs/screenshots/09-banner-followup.png">查看卡池追问截图</a></p>
+            <p>连续追问「那下半呢？」「几点开始？」时，助手会按同一版本的下半卡池检索。如果本机尚未收录对应公告，就会提示无法确认；可以同步官网公告或勾选「本次允许联网补查」重试。<a href="./docs/screenshots/09-banner-followup.png">查看卡池追问截图</a></p>
           </details>
           <details>
             <summary>怎样查某个版本之后的下一版？</summary>
-            <p>直接问「下个版本什么时候上线？」会查最近的未来排期。想查历史版本，可以问「国服 1.4 之后的下一版叫什么？」。助手会核对相邻两版的官方排期，缺少 1.5 的依据时会提示无法确认。</p>
+            <p>直接问「下个版本什么时候上线？」会查最近的未来排期。想查历史相邻版本，可以明确写出参照版本号，助手会核对官方排期；缺少相邻版本依据时会提示无法确认。</p>
           </details>
           <details><summary>怎样区分回答引用和候选资料？</summary><p>回答中的有效编号对应下方来源卡片。模型没有给出有效编号时，程序会把检索到的资料单独列为候选。活动时间和数值可点开对应版本的官方公告核对。</p></details>
           <details id="发布产物与哈希校验"><summary>便携 ZIP 和单文件版怎么选？</summary><p>推荐便携 ZIP，完整解压后就能启动。如果只想保留一个 EXE，可以<a href="https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG.exe">下载单文件版</a>，每次启动时它会在 Windows 临时目录解包。请用同一版本的 <a href="https://github.com/chaly27yhy/nte-rag/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a> 核对下载文件。</p></details>
@@ -386,7 +383,7 @@
   <footer class="footer" id="关于本项目">
     <div class="wrap footer-row">
       <div class="footer-meta">
-        <a class="brand footer-brand" href="#top"><img src="./app/web/icon.png" width="30" height="30" alt=""><span>NTE<span class="brand-dash">-</span>RAG</span><span class="brand-ver">2.0</span></a>
+        <a class="brand footer-brand" href="#top"><img src="./app/web/icon.png" width="30" height="30" alt=""><span>NTE<span class="brand-dash">-</span>RAG</span></a>
         <p>《异环》非官方粉丝自制开源工具，代码采用 MIT 协议。薄荷猫图标与读书薄荷猫基于作者 AI 参考重绘；5 张角色封面为开发期 ImageGen 独立生成（非作者自制），均不适用 MIT，仅限非盈利展示。</p>
       </div>
       <nav aria-label="项目相关链接">
@@ -408,7 +405,7 @@
       </div>
     </div>
     <div class="lightbox-body">
-      <img id="lightbox-img" src="" alt="">
+      <img id="lightbox-img" alt="">
     </div>
   </dialog>
 </body>
