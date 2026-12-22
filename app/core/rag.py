@@ -47,8 +47,8 @@ _PLAIN_RULE = (
 
 # 回答里出现的来源编号（[1]、[12]…）：用来把「引用清单」收窄成模型真正用到的那几条。
 _CITE_INDEX_RE = re.compile(r"\[(\d{1,3})\]")
-_PRONOUN_RE = re.compile(r"^(?:请问\s*)?(?:那(?:么)?\s*[,，]?\s*)?(?:[他她它](?:们)?|该角色|该弧盘|这个角色|这个弧盘)(?=的|在|是|有|要|还|呢|[?？]|$)")
-_FOLLOWUP_RE = re.compile(r"^那(?:么)?\s*[,，]?\s*(?:满级|初始|\d+\s*级|\d+\s*阶|中文配音|中配|日配|生日|战斗定位|获取途径|(?:[vV]\s*)?\d+\.\d+\s*(?:版本|版)?)")
+_PRONOUN_RE = re.compile(r"^(?:请问\s*)?(?:那(?:么)?\s*(?:[,，]\s*)?)?(?:[他她它](?:们)?|该角色|该弧盘|这个角色|这个弧盘)(?=的|在|是|有|要|还|呢|[?？]|$)")
+_FOLLOWUP_RE = re.compile(r"^那(?:么)?\s*(?:[,，]\s*)?(?:满级|初始|\d+\s*级|\d+\s*阶|中文配音|中配|日配|生日|战斗定位|获取途径|(?:[vV]\s*)?\d+\.\d+\s*(?:版本|版)?)")
 _FIELD_TERMS = (
     r"中文配音|中文声优|中配|中文\s*CV", r"日文配音|日语配音|日配|日语声优",
     r"配音|声优|\bCV\b", r"生日|出生日期", r"战斗定位|战斗类型|定位", r"弧盘适配|弧盘类型|适用分类",
@@ -56,7 +56,34 @@ _FIELD_TERMS = (
     r"稀有度|品质", r"调弧效果|变轨效果|效果|倍率",
 )
 _FIELD_PATTERNS = tuple(re.compile(terms, re.I) for terms in _FIELD_TERMS)
-_COMPARE_NAMES_RE = re.compile(r"「[^」]*」|『[^』]*』|“[^”]*”|(?P<separator>以及|、|和|与|及|跟)")
+_COMPARE_QUOTE_PAIRS = {"「": "」", "『": "』", "“": "”"}
+_COMPARE_SEPARATORS = ("以及", "、", "和", "与", "及", "跟")
+
+
+def _split_compare_names(names: str) -> List[str]:
+    subjects: List[str] = []
+    unclosed: set[str] = set()
+    start = 0
+    i = 0
+    n = len(names)
+    while i < n:
+        ch = names[i]
+        close = _COMPARE_QUOTE_PAIRS.get(ch)
+        if close and ch not in unclosed:
+            end = names.find(close, i + 1)
+            if end != -1:
+                i = end + 1
+                continue
+            unclosed.add(ch)
+        sep = next((s for s in _COMPARE_SEPARATORS if names.startswith(s, i)), None)
+        if sep:
+            subjects.append(names[start:i].strip())
+            i += len(sep)
+            start = i
+        else:
+            i += 1
+    subjects.append(names[start:].strip())
+    return subjects
 ComparisonScope = tuple[List[str], str, re.Pattern[str]]
 _POOL_TIME_QUESTION = re.compile(
     r"(?:请问)?(?:《?异环》?)?(?:国服)?(?:[vV]?\d{1,2}\.\d{1,2}(?:版本?)?的?)?"
@@ -124,13 +151,7 @@ def _comparison_scope(question: str) -> Optional[ComparisonScope]:
         field = next((pattern for pattern in _FIELD_PATTERNS if pattern.search(detail[:28])), None)
         if field is None:
             continue
-        subjects, start = [], 0
-        for match in _COMPARE_NAMES_RE.finditer(names):
-            if match.group("separator"):
-                subjects.append(names[start:match.start()].strip())
-                start = match.end()
-        subjects.append(names[start:].strip())
-        subjects = list(dict.fromkeys(subjects))
+        subjects = list(dict.fromkeys(_split_compare_names(names)))
         if 2 <= len(subjects) <= 4 and all(2 <= len(part) <= 24 for part in subjects):
             return subjects, detail, field
     return None
@@ -579,7 +600,7 @@ class RagEngine:
             earlier = str(turn.get("content") or "")[:2000]
             names = self.kb.mentioned_entities(earlier)
             if len(names) == 1:
-                rest = question[pronoun.end():] if pronoun else re.sub(r"^那(?:么)?\s*[,，]?\s*", "", question)
+                rest = question[pronoun.end():] if pronoun else re.sub(r"^那(?:么)?\s*(?:[,，]\s*)?", "", question)
                 prefix = "" if rest.startswith(("的", "在", "是", "有", "要", "还", "呢", "?", "？")) else "的"
                 targets = VersionQuery.parse(earlier).targets
                 scope = "和".join(targets) + "版本 " if targets and not VersionQuery.parse(question).targets else ""

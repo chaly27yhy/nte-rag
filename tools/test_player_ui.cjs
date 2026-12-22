@@ -480,7 +480,10 @@ test('角色与弧盘保留特殊符号，转义本机文本并拒绝不安全�
   const html = element('compare-sheet').innerHTML;
   assert.match(html,/e8=Q#/);
   assert.match(html,/&lt;script&gt;/);
-  assert.doesNotMatch(html, /<script>|<img|href="javascript:|href="file:/);
+  const lower = html.toLowerCase();
+  for (const bad of ['<script', '<img', 'href="javascript:', 'href="file:']) {
+    assert.equal(lower.includes(bad), false);
+  }
   assert.match(html, /暂无同口径数据/);
 });
 
@@ -602,7 +605,9 @@ test('连通性检查会等待当前请求，不重复提交。旧设置与异�
   const html = element('probe-result').innerHTML;
   assert.match(html, /400 毫秒/);
   assert.match(html, /修改前/);
-  assert.doesNotMatch(html, /<script>|<img>/);
+  const lower = html.toLowerCase();
+  assert.equal(lower.includes('<script'), false);
+  assert.equal(lower.includes('<img'), false);
   run("api = async () => { throw new Error('模拟失败'); }");
   await check.listeners.click();
   assert.equal(check.disabled, false);
@@ -848,7 +853,7 @@ test('只有可能过期的回答放置醒目提醒，文案和出处安全转�
   assert.match(bar, /&lt;svg&gt;可能过期/);
   const snippet = run("renderSources([{url:'https://example.org',title:'来源',index:1,preview:'<script>证据'}],false,[],false,true)");
   assert.match(snippet, /&lt;script&gt;证据/);
-  assert.doesNotMatch(snippet, /<script>/);
+  assert.equal(snippet.toLowerCase().includes('<script'), false);
 });
 
 test('无模型直查只保留一份可展开的出处，关闭引用仍可阅读结果', () => {

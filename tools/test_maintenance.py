@@ -1064,17 +1064,18 @@ class StreamResponseCases(unittest.TestCase):
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                _, encoding, kind = self.path.split("/")
+                _, raw_encoding, kind = self.path.split("/")
+                header_encoding = {"plain": None, "gzip": "gzip", "deflate": "deflate"}[raw_encoding]
                 content = {"json": '{"ok":"异环"}', "html": "<p>异环</p>"}[kind].encode()
-                if encoding == "gzip":
+                if header_encoding == "gzip":
                     content = gzip.compress(content)
-                elif encoding == "deflate":
+                elif header_encoding == "deflate":
                     content = zlib.compress(content)
                 self.send_response(200)
                 mime = "application/json" if kind == "json" else "text/html"
                 self.send_header("Content-Type", mime + "; charset=utf-8")
-                if encoding != "plain":
-                    self.send_header("Content-Encoding", encoding)
+                if header_encoding is not None:
+                    self.send_header("Content-Encoding", header_encoding)
                 self.send_header("Content-Length", str(len(content)))
                 self.end_headers()
                 self.wfile.write(content)
