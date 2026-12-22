@@ -119,6 +119,14 @@ restoreFragment();
 window.addEventListener("hashchange", restoreFragment);
 
 /* 截图点击放大灯箱 */
+const LIGHTBOX_SHOTS = {
+  "./docs/screenshots/v2/home.png": "./docs/screenshots/v2/home.png",
+  "./docs/screenshots/v2/compare.png": "./docs/screenshots/v2/compare.png",
+  "./docs/screenshots/v2/timeline.png": "./docs/screenshots/v2/timeline.png",
+  "./docs/screenshots/v2/library.png": "./docs/screenshots/v2/library.png",
+  "./docs/screenshots/v2/health.png": "./docs/screenshots/v2/health.png",
+  "./docs/screenshots/v2/appearance.png": "./docs/screenshots/v2/appearance.png"
+};
 const lightbox = document.getElementById("lightbox");
 const lbImg = document.getElementById("lightbox-img");
 const lbCaption = document.getElementById("lightbox-caption");
@@ -129,13 +137,15 @@ if (lightbox && typeof lightbox.showModal === "function") {
   document.querySelectorAll("[data-lightbox]").forEach(link => {
     link.addEventListener("click", event => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      const key = link.getAttribute("data-lightbox");
+      if (!key || !Object.hasOwn(LIGHTBOX_SHOTS, key)) return;
       event.preventDefault();
-      const src = link.getAttribute("data-lightbox");
+      const safeSrc = LIGHTBOX_SHOTS[key];
       const thumb = link.querySelector("img");
-      lbImg.src = src;
+      lbImg.src = safeSrc;
       lbImg.alt = thumb ? thumb.alt : "";
       lbCaption.textContent = link.getAttribute("data-caption") || "界面实拍";
-      lbRaw.href = src;
+      lbRaw.href = safeSrc;
       lightbox.showModal();
     });
   });
