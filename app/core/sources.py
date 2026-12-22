@@ -23,9 +23,9 @@ from .curation import paused_reason
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urljoin, urlsplit
 
-from . import secrets, wiki_api, wywyx
+from . import ntestation, provenance, secrets, wiki_api, wywyx
 from .fetch import Fetcher, extract_content, extract_links
 
 # ----------------------------------------------------------------------
@@ -88,8 +88,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         # 2026-09-21 人工审核裁定：单独立「叙事/世界观来源」，不参与数值/字段投票
         "source_class": SOURCE_CLASS_NARRATIVE,
         "no_vote": True,
-        "note": "官方角色设定长文与城区介绍（首页「角色介绍」板块），服务端渲染，实测 200；"
-                "按 2026-09-21 人工审核裁定归入叙事/世界观来源，只作答世界观/剧情/角色背景，不参与字段投票",
+        "note": "核对故事设定、城区与角色背景。叙事资料不参与数值或属性投票。",
     },
     {
         "id": "official_news",
@@ -103,7 +102,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "page_pattern": "index{p}.html",
         "max_pages": 3,
         "max_items": 24,
-        "note": "官网新闻 26 页分页，robots.txt 为空文件（无限制）",
+        "note": "发现版本前瞻与活动新闻。与公告列表的同稿只计一次，前瞻保留计划属性。",
     },
     {
         "id": "official_broad",
@@ -117,7 +116,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "page_pattern": "index{p}.html",
         "max_pages": 2,
         "max_items": 20,
-        "note": "版本更新与维护公告，回答「最近更新了什么」的关键来源",
+        "note": "核对国服更新、卡池和维护时段。后续修订关联原公告，延期后不推算实际开服时间。",
     },
     # 结构化 API 源：直接读 MediaWiki 的模板字段，而不是抓渲染后的 HTML。
     # 实测：
@@ -233,7 +232,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "priority": 1,
         "enabled": True,
         "container": ".mw-parser-output",
-        "note": "走条目页而非 API：其 robots 禁止 /*action=，条目路径未禁",
+        "note": "辅助核对名称和背景。只读取条目页，版本日期以国服公告为准。",
     },
     {
         "id": "moegirl_glossary",
@@ -244,7 +243,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "priority": 2,
         "enabled": True,
         "container": ".mw-parser-output",
-        "note": "异象/异能者/维特海默值等术语定义，实体对齐的黄金数据",
+        "note": "核对异象、异能者等术语及别名，不单独确认数值或排期。",
     },
     {
         "id": "gamersky_handbook",
@@ -259,7 +258,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "link_pattern": r"/handbook/\d{6}/\d+\.shtml",
         "max_pages": 1,
         "max_items": 15,
-        "note": "攻略正文数千字，质量稳定",
+        "note": "路线及攻略参考。排除纯视频标题与推荐列表，不作数值确认。",
     },
     {
         "id": "3dm_guides",
@@ -272,7 +271,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "link_pattern": r"shouyou\.3dmgame\.com/gl/\d+\.html",
         "max_pages": 1,
         "max_items": 12,
-        "note": "列表页内嵌全文，正文可直接抽取",
+        "note": "历史攻略。列表页已启用前端 Cookie 反爬脚本，按合规策略不绕过，仅保留历史收录。",
     },
     # 已移除「九游·异环攻略」：
     # 实测其内容存在疑似 AI 生成的事实污染（例如把《异环》与《绝区零》的角色混为一谈），
@@ -283,7 +282,7 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
     # 投票逻辑等于从未被真实数据验证过。选它的依据见 app/core/wywyx.py 开头。
     {
         "id": "wywyx_characters",
-        "name": "玩一玩·角色图鉴（第二来源）",
+        "name": "玩一玩·角色图鉴",
         "kind": "wywyx",
         "url": "https://m.wywyx.com/wiki/578640.html",
         "seed_urls": [
@@ -305,8 +304,53 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "priority": 0,
         "enabled": True,
         "max_items": 40,
-        "note": "robots.txt 404（未设限制）；生日与 BWIKI 逐条一致 10/10，"
-                "初始面板与 BWIKI 的 生命/攻击 口径不同故分槽位存放（只让生日参与跨源投票）",
+        "note": "收录角色生日和初始面板。仅比较同一属性、等级与单位，单站记录标记为单一来源。",
+    },
+    {
+        "id": "ntestation_characters",
+        "name": "异环信息站·角色图鉴",
+        "kind": "ntestation",
+        "url": "https://www.ntestation.com/%E8%A7%92%E8%89%B2",
+        "seed_urls": [
+            "https://www.ntestation.com/%E8%96%84%E8%8D%B7",      # 薄荷
+            "https://www.ntestation.com/%E5%A8%9C%E5%A8%9C%E8%8E%89",  # 娜娜莉
+            "https://www.ntestation.com/%E6%97%A9%E9%9B%BE",      # 早雾
+            "https://www.ntestation.com/%E5%93%88%E7%B4%A2%E5%B0%94",  # 哈索尔
+            "https://www.ntestation.com/%E7%99%BD%E8%97%8F",      # 白藏
+            "https://www.ntestation.com/%E6%B3%95%E5%B8%9D%E5%A8%85",  # 法帝娅
+            "https://www.ntestation.com/%E9%98%BF%E5%BE%B7%E5%8B%92",  # 阿德勒
+            "https://www.ntestation.com/%E5%9F%83%E5%BE%B7%E5%98%89",  # 埃德嘉
+            "https://www.ntestation.com/%E5%93%88%E5%B0%BC%E5%A8%85",  # 哈尼娅
+            "https://www.ntestation.com/%E6%B5%B7%E6%9C%88",      # 海月
+            "https://www.ntestation.com/%E7%BF%B3",              # 翳
+            "https://www.ntestation.com/%E9%9B%B6",              # 零
+            "https://www.ntestation.com/%E4%B9%9D%E5%8E%9F",      # 九原
+            "https://www.ntestation.com/%E7%9C%9F%E7%BA%A2",      # 真红
+        ],
+        "container": ".mw-parser-output",
+        "source_type": "wiki",
+        "priority": 0,
+        "enabled": True,
+        "max_items": 24,
+        "note": "第二结构化图鉴来源（遵守 robots 10 秒抓取间隔）。与玩一玩交叉核对角色生日、配音、属性和战斗定位。",
+    },
+    {
+        "id": "ntestation_arcs",
+        "name": "异环信息站·弧盘图鉴",
+        "kind": "ntestation_arc",
+        "url": "https://www.ntestation.com/%E5%BC%A7%E7%9B%98",
+        "seed_urls": [
+            "https://www.ntestation.com/%E9%93%B6%E6%B2%B3%E6%9A%82%E7%95%99",  # 银河暂留
+            "https://www.ntestation.com/%E6%9C%80%E5%90%8E%E4%B8%80%E6%9C%B5%E7%8E%AB%E7%91%B0",  # 最后一朵玫瑰
+            "https://www.ntestation.com/%E4%B8%8D%E5%B1%88%E4%B9%8B%E7%BB%B5",  # 不屈之绵
+            "https://www.ntestation.com/%E6%88%91%E4%BB%AC%E3%80%82",          # 我们。
+        ],
+        "container": ".mw-parser-output",
+        "source_type": "wiki",
+        "priority": 1,
+        "enabled": True,
+        "max_items": 24,
+        "note": "第二结构化弧盘来源（遵守 robots 10 秒抓取间隔）。提供弧盘类型、基础属性和 1–5 阶效果。",
     },
 ]
 
@@ -477,14 +521,25 @@ def iter_source_pages(
             return
 
         if kind == "list":
-            detail_links = _enumerate_list(source, fetcher, progress)
+            detail_links = _enumerate_list(source, fetcher, progress, on_drop=on_drop)
             progress(f"{source['name']}：发现 {len(detail_links)} 个页面")
+            metrics = source.get("_metrics", {})
+            metrics["links"] = len(detail_links)
+            seen = source.get("_seen", set())
             for index, link in enumerate(detail_links[:max_items]):
+                key = provenance.article_key(link["url"])
+                if key and (key in seen or provenance.notice_mirror(link["url"], link.get("title", "")) in seen):
+                    metrics["reused"] = metrics.get("reused", 0) + 1
+                    continue
                 progress(f"{source['name']}：抓取第 {index + 1}/{min(len(detail_links), max_items)} 篇")
                 item = _fetch_page(
                     source, link["url"], fetcher, fallback_title=link.get("title", ""), on_drop=on_drop
                 )
                 if item:
+                    if key:
+                        seen.add(key)
+                    if mirror := provenance.notice_mirror(item.url, item.title, opposite=True):
+                        seen.add(mirror)
                     yield item
             return
 
@@ -506,6 +561,10 @@ def iter_source_pages(
 
         if kind == "wywyx":
             yield from _wywyx_pages(source, fetcher, max_items, progress, on_drop)
+            return
+
+        if kind in ("ntestation", "ntestation_arc"):
+            yield from _ntestation_pages(source, fetcher, max_items, progress, on_drop)
             return
 
         progress(f"未知的数据源类型：{kind}")
@@ -711,6 +770,59 @@ def _wywyx_pages(
         progress(wywyx.summarize(summary))
 
 
+def _ntestation_pages(
+    source: Dict[str, Any],
+    fetcher: Fetcher,
+    max_items: int,
+    progress: Any,
+    on_drop: Optional[Any] = None,
+) -> Iterator[PageItem]:
+    """异环信息站结构化采集（角色 / 弧盘，遵守 robots 抓取间隔）。"""
+    seeds = [str(url) for url in (source.get("seed_urls") or []) if url]
+    if not seeds:
+        _report_drop(on_drop, f"{source.get('name', '')}：没有配置任何入口页（seed_urls 为空）")
+        return
+    is_arc = (source.get("kind") or "").lower() == "ntestation_arc"
+    containers = (source["container"],) if source.get("container") else ()
+    emitted = 0
+    summary: List[Dict[str, Any]] = []
+    for url in seeds:
+        if emitted >= max_items:
+            break
+        result = fetcher.fetch(url, container_selectors=containers)
+        if not result.ok:
+            reason = result.error or (f"HTTP {result.status}" if result.status else "没有响应")
+            _report_drop(on_drop, f"{url}：抓取失败（{secrets.scrub(str(reason))[:90]}）")
+            continue
+        name = ntestation.entity_name(result.title, result.text)
+        pairs = ntestation.parse_arc(result.text, name=name) if is_arc else ntestation.parse_character(result.text, name=name)
+        reason = ntestation.dropped_reason(result.text, name, pairs)
+        if reason:
+            _report_drop(on_drop, f"{url}：{reason}")
+            continue
+        emitted += 1
+        summary.append({"name": name, "fields": len(pairs)})
+        progress(f"{source['name']}：第 {emitted} 项 {name}（{len(pairs)} 个字段）")
+        yield PageItem(
+            url=result.final_url or url,
+            title=name,
+            text=wiki_api.build_page_text(name, pairs, source.get("name", "")),
+            source_id=source.get("id", ""),
+            source_type=source.get("source_type", "wiki"),
+            published=result.published,
+            quality=source.get("quality", "normal"),
+            meta={
+                "source_name": source.get("name", ""),
+                "api_facts": wiki_api.facts_from_pairs(
+                    name, pairs, url=result.final_url or url, source_name=source.get("name", "")
+                ),
+                "api_fields": len(pairs),
+            },
+        )
+    if summary:
+        progress(ntestation.summarize(summary))
+
+
 def _fetch_page(
     source: Dict[str, Any],
     url: str,
@@ -725,6 +837,23 @@ def _fetch_page(
     if not result.ok:
         reason = result.error or (f"HTTP {result.status}" if result.status else "没有响应")
         _report_drop(on_drop, f"{url}：{reason}")
+        return None
+    if source.get("id") in ("official_broad", "official_news"):
+        if getattr(result, "truncated", False) is True:
+            _report_drop(on_drop, "官网正文未下载完整，已跳过")
+            return None
+        final_url = result.final_url or url
+        parsed = urlsplit(final_url)
+        key = provenance.article_key(final_url)
+        if (parsed.scheme not in ("http", "https")
+                or (parsed.hostname or "").lower() != "yh.wanmei.com"
+                or not re.fullmatch(r"/(?:m/)?news/[^/]+/\d{8}/\d+\.html", parsed.path)
+                or not key
+                or key != provenance.article_key(url)):
+            _report_drop(on_drop, "官网链接跳转到其他页面，已跳过")
+            return None
+    if source.get("id") == "gamersky_handbook" and re.search(r"视频|实况录像|直播回放", result.title or fallback_title):
+        _report_drop(on_drop, "视频攻略仅保留作导航，不提取正文")
         return None
     if len(result.text) < 120:
         _report_drop(on_drop, f"{url}：正文过短（{len(result.text)} 字），已跳过")
@@ -741,12 +870,16 @@ def _fetch_page(
     )
 
 
-def _enumerate_list(source: Dict[str, Any], fetcher: Fetcher, progress: Any) -> List[Dict[str, str]]:
+def _enumerate_list(
+    source: Dict[str, Any], fetcher: Fetcher, progress: Any, on_drop: Optional[Any] = None,
+) -> List[Dict[str, str]]:
     """列表页（含翻页）→ 详情页链接，按 URL 去重。"""
     base_url = source["url"]
     pattern = source.get("link_pattern", "")
     max_pages = int(source.get("max_pages", 1))
     page_pattern = source.get("page_pattern", "")
+    if not page_pattern:
+        max_pages = 1
     collected: Dict[str, Dict[str, str]] = {}
 
     for page_index in range(1, max_pages + 1):
@@ -762,12 +895,21 @@ def _enumerate_list(source: Dict[str, Any], fetcher: Fetcher, progress: Any) -> 
         try:
             html = fetcher.get_html(url)
         except Exception as error:  # noqa: BLE001
-            progress(f"{source['name']}：列表页失败 {secrets.scrub(str(error))[:80]}")
+            message = f"{source['name']} 第 {page_index} 页列表读取失败，{secrets.scrub(str(error))[:80]}"
+            progress(message)
+            _report_drop(on_drop, message)
             continue
         links = extract_links(html, url, pattern=pattern)
+        if source.get("id") in ("official_broad", "official_news"):
+            links = [link for link in links if re.fullmatch(
+                r"https://yh\.wanmei\.com/(?:m/)?news/[a-z]+/\d{8}/\d+\.html(?:[?#].*)?", link["url"])]
         for link in links:
             collected.setdefault(link["url"], link)
         if not links:
+            if page_index == 1:
+                message = f"{source['name']} 的列表首页没有可匹配的详情链接，请核对页面内容和链接规则。"
+                progress(message)
+                _report_drop(on_drop, message)
             break
     return list(collected.values())
 

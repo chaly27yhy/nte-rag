@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -92,16 +93,14 @@ TEXT_SUFFIXES = {".py", ".js", ".html", ".css", ".json", ".md", ".txt", ".ps1", 
 def iter_files(root: Path) -> Iterable[Path]:
     # 独立打包环境的依赖带有 PE / SPDX 常量。只排除实际虚拟环境的第三方包目录，
     # 其余源码、配置、打包脚本和 --dist 的成品扫描仍按原规则执行。
-    release_env = root / ".venv-release"
-    packages = release_env / "Lib" / "site-packages" if (release_env / "pyvenv.cfg").is_file() else None
-    for path in root.rglob("*"):
-        if packages is not None and path.is_relative_to(packages):
-            continue
-        if not path.is_file():
-            continue
-        if any(part in SCAN_SKIP_DIRS for part in path.relative_to(root).parts):
-            continue
-        yield path
+    packages = [env / "Lib" / "site-packages" for env in (root / ".venv-release", root / ".venv-2.0")
+                if (env / "pyvenv.cfg").is_file()]
+    for current, directories, files in os.walk(root):
+        folder = Path(current)
+        directories[:] = [name for name in directories
+                          if name not in SCAN_SKIP_DIRS and folder / name not in packages]
+        for name in files:
+            yield folder / name
 
 
 def load_real_secrets(env_path: Path) -> Dict[str, str]:

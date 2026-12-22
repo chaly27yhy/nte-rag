@@ -191,6 +191,7 @@ app/core/ingest.py:1132-1214  ← load_seed 的指纹逻辑
 - [ ] diff 里没有密钥、Token、个人路径（`C:\Users\<你的用户名>\…`）、临时数据目录产物；
 - [ ] `CHANGELOG.md` 已按「新增 / 变更 / 修复」记录用户能感知的改动；
 - [ ] 如果项目介绍、下载方式、内置资料或界面有变化，已按清单核对 GitHub About、中英文 README 和 Pages 首页中受影响的内容。[同步维护清单](docs/development.md#仓库介绍与项目主页的同步维护)
+- [ ] 改动 2.0 的官网同步、资料时效或问答时，已对照[本地验收记录](docs/validation-v2.md)复查受影响的场景。区分模拟结果、官网回放和当次实测，保留已发布版本的历史数据。
 - [ ] 改动是否影响打包（`tools\build_exe.ps1`）或自检？影响的话在描述里说明，
       并确认 `.ps1` 脚本仍是 UTF-8 带 BOM + LF（自检【22】会核对）；
 - [ ] 描述里写清楚改了什么、为什么这么改、怎么验证的，别只贴一句「修复 bug」。
@@ -202,10 +203,9 @@ PR 描述模板见 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEM
 ## 5. 报告缺陷与提需求
 
 - 缺陷：用 [`.github/ISSUE_TEMPLATE/bug_report.md`](.github/ISSUE_TEMPLATE/bug_report.md)，
-  它会把需要的信息列全。最关键的一项是日志尾巴：`%APPDATA%\NTE-RAG\logs\app.log`，
-  便携模式下在 `data\logs\app.log`。
-  日志里的密钥会被 `app/core/secrets.py` 自动脱敏，可以放心贴。
-  但截图和正文里请不要出现 Key，那不在脱敏范围内。
+  按顺序写出能复现问题的最少步骤。公告问题请区分「公告至」和上次完整核对时间。问答问题请注明模型和联网补查的开关状态。
+  需要日志时，在「关于」显示的数据目录查看 `logs\app.log`，只摘录出错前后的必要几行。
+  `app/core/secrets.py` 会尝试脱敏，提交前仍请检查文字和截图，删除密钥、个人路径与私人对话。不要附整库或配置备份。
 - 安全问题：不要开公开 issue，见 [`SECURITY.md`](SECURITY.md) 的私下上报方式。
 - 数据问题，比如某条知识写错了、来源不可信、条目该删：同样走 issue，
   但请给出具体条目、来源 URL 和你的依据。本项目的立场是冲突不覆盖、人工裁决留档，

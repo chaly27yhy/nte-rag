@@ -4,8 +4,11 @@
 
 - 本仓库的**程序代码**采用 MIT 协议，见 `LICENSE`。
 - 本文件涉及的第三方内容不在 MIT 授权范围内，其著作权归各自原始站点与作者所有。
+- 2.0.0 国服资料批次 `cn-20261221.1` 增补 4 篇官网 AI 摘要和 2 条历史卡池记录；`cn-20261222.1` 写入 10 项人工复核结论并补充保底/礼遇计数规则；`cn-20261222.2` 补充三次限号删档测试完整年份时间表。全文来源、署名和移除方式见随包的 `DATA_LICENSE.md`。本机快照、用户增量与本机对话历史（`chat_history.json`）均不随发行构建提供。
+- 经典蓝配色的城市、星环、列车和收藏、对比图案由项目内 SVG 和 CSS 绘制。旧版三张城市风景图（`harbour.png`、`train.png`、`station.png`）已移除；当前随包内置的薄荷猫图标（`app/web/icon.png`、`assets/icon.ico`）与读书薄荷猫（`mintcat.png`）系基于作者本人使用 AI 绘制的薄荷猫参考造型经 ImageGen 重绘；5 张角色封面（`nitsa.png`、`yiluoyi.png`、`blackbird.png`、`nanally.png`、`akane.png`）并非作者本人生成，而是在开发过程中由 AI 助手调用 ImageGen 依据公开角色档案独立新构图生成的非官方同人插画。以上 7 张图片均**不适用 MIT 协议**，仅限非盈利粉丝工具界面展示；游戏名称、角色名称、形象与商标归原权利方所有，权利人联系即移除（见 [`DATA_LICENSE.md`](DATA_LICENSE.md#15-内置图标与角色同人封面不适用-mit)）。
+- 设置页中的本机图片（如额外导入的自选头像、封面或壁纸）由使用者自行导入，保存在数据目录，不随程序分发或导出。官方壁纸和表情包入口只链接原发布页，使用前请核对页面说明与[同人创作指引](https://www.taptap.cn/moment/877138634124297815)。
 - v1.2.4 Windows 包含结构化事实、原文摘录、复核摘要和标注为 AI 整理的公告摘要。每条资料保留来源网址。仓库审计档案另含暂停或撤回的历史记录。
-- 内置资料不含整页 HTML 存档和游戏官方美术素材。应用图标由 ImageGen 为本项目生成。
+- 内置资料不含整页 HTML 存档和游戏官方美术素材。
 - 收录清单、实测数字与移除流程见 [`DATA_LICENSE.md`](DATA_LICENSE.md)。
 - 如果任何权利方认为收录内容不妥，请在本仓库提出 Issue（模板
   `.github/ISSUE_TEMPLATE/takedown.md`），相应条目会被**立即移除**，无需任何法律文书。
@@ -45,7 +48,7 @@
   以及海外中文版 `nte.perfectworld.com`（仅见于早期开发记录，**不是**自动来源）。
 - 已被**移除**的来源与原因（如 `9game.cn` 疑为 AI 生成内容、混淆了《异环》与其它游戏的角色）
   记录在 `app/core/sources.py` 的注释与 `docs/` 的数据来源文档中。
-- `app/core/trust.py` 根据来源等级、提取方式、跨源一致性和时效计算可信度。计算方法见[架构说明](https://github.com/chaly27yhy/nte-rag/blob/v1.2.4/docs/architecture.md)。
+- `app/core/trust.py` 根据来源等级、提取方式、跨源一致性和时效计算可信度。计算方法见[架构说明](https://github.com/chaly27yhy/nte-rag/blob/main/docs/architecture.md)。
 
 ## 2. 评测集与审计记录
 

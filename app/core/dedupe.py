@@ -47,6 +47,9 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Sequence
 
+from .consistency import typed_value
+from . import editions, provenance
+
 # 同标题下答案相似度达到此值即视为重复（chinese bigram Dice）
 SIMILAR_MERGE = 0.82
 # 「包含」判定时，短的至少要占到长的一半，避免「S」这类极短答案吞掉一切
@@ -115,6 +118,11 @@ def bigram_containment(left: str, right: str) -> float:
 
 def compare(existing_answer: str, candidate_answer: str) -> Dict[str, Any]:
     """判断两条同标题信息的关系，并说明该留哪一条。"""
+    left, right = typed_value(existing_answer), typed_value(candidate_answer)
+    if left and right:
+        if left != right:
+            return {"action": "conflict", "keep": "both", "reason": "日期、数值或单位不同，需核对"}
+        return {"action": "duplicate", "keep": "existing", "reason": "日期或量值相同"}
     old, new = normalize_text(existing_answer), normalize_text(candidate_answer)
     if not old and not new:
         return {"action": "duplicate", "keep": "existing", "reason": "两边都没有正文"}
@@ -171,6 +179,7 @@ def find_duplicate(
     title: str,
     answer: str,
     threshold: int = 3,
+    candidate: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """在既有条目里找同标题的重复/冲突。返回 `{"fact", "action", "keep", "reason"}`。
 
@@ -178,6 +187,8 @@ def find_duplicate(
     """
     conflict_hit: Optional[Dict[str, Any]] = None
     for row in kb.find_facts_by_title(title, limit=6):
+        if candidate and not provenance.comparable(row, candidate):
+            continue
         verdict = compare(row.get("answer") or "", answer)
         if verdict["action"] == "duplicate":
             return {"fact": row, **verdict}
@@ -191,6 +202,8 @@ def find_duplicate(
     # 而它已经被上面的 find_facts_by_title 循环处理过了，于是永远走不到这里。
     # 现在取一小组近邻，并要求标题确实不同才算「跨标题」命中。
     for row in kb.find_similar_facts(f"{title} {answer}", limit=20, threshold=threshold):
+        if candidate and not provenance.comparable(row, candidate):
+            continue
         if normalize_text(row.get("title") or "") == normalize_text(title):
             continue
         verdict = compare(row.get("answer") or "", answer)
@@ -236,24 +249,31 @@ def merge_into(
     candidate_answer: str,
     candidate_url: str = "",
     candidate_confidence: float = 0.0,
+    candidate: Optional[Dict[str, Any]] = None,
 ) -> str:
     """把候选并入既有条目：答案取并集、可信度取高者、追加「并入:域名」标记。
 
     返回最终写入的答案（便于调用方写日志/断言）。
     """
+    if editions.protected(existing):
+        return existing.get("answer") or ""
+    candidate = candidate or {"title": existing.get("title"), "answer": candidate_answer}
+    if not provenance.comparable(existing, candidate):
+        return existing.get("answer") or ""
     merged = merge_answers(existing.get("answer") or "", candidate_answer)
     confidence = max(float(existing.get("confidence") or 0.0), float(candidate_confidence or 0.0))
     tags = existing.get("tags") or ""
     domain = _domain(candidate_url)
-    mark = f"并入:{domain}" if domain and f"并入:{domain}" not in tags else ""
+    independent = provenance.publisher(candidate_url) != provenance.publisher(existing.get("source_url") or "")
+    mark = f"并入:{domain}" if independent and domain and f"并入:{domain}" not in tags else ""
     if mark:
         tags = f"{tags} | {mark}".strip(" |")
     fields: Dict[str, Any] = {"answer": merged, "confidence": confidence}
     if tags != (existing.get("tags") or ""):
         fields["tags"] = tags
-    # 内容完全相同的二次确认（merged 与 confidence 都没变化）也必须落盘：
-    # 否则「并入:<域名>」标记丢失 → consistency 认不出第二个独立来源 → 跨源 multi 恒为 0，
-    # 而「两源说法完全一致」恰恰是跨源投票最该确认的判例。
+    # 域名只记录合并历史。新增文字不能反过来让原来源替它背书。
+    if independent and merged == existing.get("answer") and candidate_url:
+        provenance.corroboration(kb, existing, candidate_url, candidate)
     if (
         merged != (existing.get("answer") or "")
         or confidence > float(existing.get("confidence") or 0.0)

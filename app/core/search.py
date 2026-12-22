@@ -44,12 +44,10 @@ _UA = (
 
 _OFFICIAL_HOSTS = (
     "yh.wanmei.com",
-    "wanmei.com",
     "nte.perfectworld.com",
-    "perfectworld.com",
-    "neverness.gg",
 )
-_WIKI_HOSTS = ("wiki.biligame.com", "biligame.com", "huijiwiki.com", "fandom.com", "wiki.gg")
+_WIKI_HOSTS = ("wiki.biligame.com", "huijiwiki.com", "fandom.com", "wiki.gg",
+               "wiki.mysqil.com", "moegirl.org.cn", "ntestation.com", "neverness.gg")
 
 
 @dataclass
@@ -90,7 +88,7 @@ def classify_source(url: str) -> str:
         if host == official or host.endswith("." + official):
             return "official"
     for wiki in _WIKI_HOSTS:
-        if host == wiki or host.endswith("." + wiki) or "wiki" in host:
+        if host == wiki or host.endswith("." + wiki):
             return "wiki"
     return "community"
 

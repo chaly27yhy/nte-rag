@@ -109,10 +109,17 @@ jobs:
         run: python tools/run_eval.py --retrieval-only --tag source-baseline
 
       - name: 验证旧库缺证、版本隔离、公告日期和更新恢复
-        run: python -m unittest tools.test_maintenance
+        run: python -m unittest discover -s tools -p "test_*.py"
 
       - name: 核对版本名称、公告时间与用户可见的证据顺序
-        run: python tools/run_eval.py --retrieval-only --set eval/version_cases.json --tag versions
+        run: python tools/run_eval.py --retrieval-only --base-only --set eval/version_cases.json --tag versions
+
+      - name: 核对最新公告、延迟通知和历史卡池（含待人工复核题）
+        run: |
+          foreach ($set in @("version_current", "cn_16", "cn_history")) {
+            python tools/run_eval.py --retrieval-only --set "eval/$set.json" --include-pending --tag $set
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
 
       - name: 核对准确性题的证据是否都能入选
         run: python tools/run_eval.py --retrieval-only --set eval/accuracy_cases.json --seed eval/accuracy_cases.json --tag accuracy-cases

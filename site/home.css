@@ -97,8 +97,8 @@ code { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
 .sample-answer { color: #006d65; font-size: clamp(2.35rem, 3.9vw, 3.85rem); line-height: 1.2; font-weight: 700; letter-spacing: -.055em; margin-top: .55rem; }
 .source { display: inline-flex; gap: .45rem; align-items: center; margin-top: 1rem; min-height: 2.75rem; font-size: .93rem; }
 .screen { min-width: 0; }
-.screen > a { display: grid; place-items: center; width: 100%; aspect-ratio: 1.74; overflow: hidden; background: #101721; border: 1px solid #344451; border-radius: .65rem; box-shadow: 0 .7rem 1.6rem -.85rem #233b4b55; }
-.screen img { height: 100%; width: 100%; object-fit: contain; }
+.screen > a { display: grid; place-items: center; width: 100%; overflow: hidden; background: #101721; border: 1px solid #344451; border-radius: .65rem; box-shadow: 0 .7rem 1.6rem -.85rem #233b4b55; }
+.screen img { height: auto; width: 100%; object-fit: contain; }
 .screen figcaption { display: flex; gap: 1rem; justify-content: space-between; align-items: center; margin: .35rem .1rem 0; font-size: .84rem; color: #52646b; }
 .screen figcaption a { display: inline-flex; align-items: center; min-height: 2.6rem; gap: .34rem; color: var(--teal); }
 .screen figcaption a:hover { text-decoration: underline; }
@@ -186,4 +186,22 @@ summary::-webkit-details-marker { display: none; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition-duration: 0s !important; }
+}
+
+.tour .section-top { margin-bottom:1.45rem; }
+.tour-intro .panel-label { margin-bottom:.4rem; }
+.edition-note { display:flex; flex-wrap:wrap; align-items:baseline; color:var(--muted); margin:0 0 1.15rem; gap:.4rem 1.25rem; font-size:.92rem; }
+.edition-note b { font-variant-numeric:tabular-nums; color:var(--teal); }
+.sample-answer { font-size:clamp(1.8rem,3.05vw,2.96rem); font-variant-numeric:tabular-nums; }
+.sample-answer small { font-size:.56em; font-weight:600; letter-spacing:0; }
+.screen > a { transition:transform .25s ease, box-shadow .25s ease; }
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .screen > a:hover { transform:translateY(-3px); box-shadow:0 1.3rem 2.2rem -1rem #233b4b66; }
+}
+@media (max-width:51rem) {
+  .tour .section-top { align-items:start; flex-direction:column; gap:1rem; }
+  .view-list { width:100%; }
+  .view-list a { flex:1; min-width:0; font-size:clamp(.76rem,3.5vw,.9rem); padding-inline:0; }
+  .view-list #tab-timeline { flex:1.27; }
+  .edition-note { font-size:.83rem; }
 }

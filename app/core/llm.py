@@ -177,11 +177,13 @@ class LLMClient:
         timeout: float = 120,
         extra_headers: Optional[Dict[str, str]] = None,
         allow_default_url: bool = True,
+        local_preset: str = "",
     ) -> None:
         self.provider = (provider or "openai").lower()
         if self.provider not in PROVIDERS:
             self.provider = "openai"
         self.base_url = normalize_base_url(self.provider, base_url) if allow_default_url else base_url
+        self.local = local_default(local_preset, self.provider, self.base_url)
         self.api_key = api_key or ""
         self.model = model or ""
         self.temperature = float(temperature)
@@ -194,7 +196,7 @@ class LLMClient:
 
     def client(self) -> httpx.Client:
         if self._client is None:
-            self._client = httpx.Client(timeout=self.timeout, follow_redirects=True)
+            self._client = httpx.Client(timeout=self.timeout, follow_redirects=not self.local, trust_env=not self.local)
         return self._client
 
     def reset_client(self) -> None:
@@ -251,7 +253,8 @@ class LLMClient:
     def _headers(self) -> Dict[str, str]:
         headers = {"Content-Type": "application/json"}
         if self.provider == "openai":
-            headers["Authorization"] = f"Bearer {self.api_key}"
+            if self.api_key:
+                headers["Authorization"] = f"Bearer {self.api_key}"
         elif self.provider == "anthropic":
             headers["x-api-key"] = self.api_key
             headers["anthropic-version"] = ANTHROPIC_VERSION
@@ -327,7 +330,7 @@ class LLMClient:
     def _ensure_ready(self) -> None:
         if not self.base_url:
             raise LLMError("请填写自定义模型服务的完整地址")
-        if not self.api_key:
+        if not self.api_key and not self.local:
             raise LLMError("尚未配置模型 API Key，请到「设置」页填写并保存。")
         if not self.model:
             raise LLMError("尚未配置模型名称，请到「设置」页填写（例如 deepseek-chat）。")
@@ -421,13 +424,15 @@ class LLMClient:
                             chunk_seen = True
                             emitted = True
                             yield chunk
-                        elif line and line.strip() not in ("", "data: [DONE]"):
+                        elif chunk is None:
                             malformed += 1
                 if malformed:
                     logging.warning(
                         "[%s] 流式响应里有 %d 行无法解析（协议不匹配或服务端异常），已跳过",
                         self.provider, malformed,
                     )
+                if not emitted:
+                    raise LLMError("模型没有返回可显示的正文，请检查模型、输出长度与接口协议。")
                 return
             except (httpx.HTTPError, LLMError) as error:
                 last_error = error
@@ -490,49 +495,60 @@ class LLMClient:
             "completion": usage.get("candidatesTokenCount", 0),
         }
 
-    def _parse_stream_line(self, line: str) -> str:
+    def _parse_stream_line(self, line: str) -> Optional[str]:
+        """None 表示坏数据，空字符串表示合法的无正文帧，例如角色、心跳、用量及结束标记。"""
         line = (line or "").strip()
-        if not line:
+        if not line or line.startswith((":", "event:", "id:", "retry:")):
             return ""
-        if self.provider == "openai":
-            if not line.startswith("data:"):
-                return ""
-            body = line[5:].strip()
-            if body == "[DONE]":
-                return ""
-            try:
-                data = json.loads(body)
-            except json.JSONDecodeError:
-                return ""
-            choices = data.get("choices") or []
-            if not choices:
-                return ""
-            delta = choices[0].get("delta") or {}
-            return delta.get("content") or ""
-
-        if self.provider == "anthropic":
-            if not line.startswith("data:"):
-                return ""
-            try:
-                data = json.loads(line[5:].strip())
-            except json.JSONDecodeError:
-                return ""
-            if data.get("type") == "content_block_delta":
-                return (data.get("delta") or {}).get("text") or ""
-            return ""
-
-        # gemini SSE
         if line.startswith("data:"):
             line = line[5:].strip()
+        elif self.provider != "gemini":
+            return None
+        if not line or line == "[DONE]":
+            return ""
         try:
             data = json.loads(line)
         except json.JSONDecodeError:
-            return ""
-        candidates = data.get("candidates") or []
+            return None
+        if not isinstance(data, dict):
+            return None
+        if data.get("error") or data.get("type") == "error":
+            # HTTP 200 之后也可能收到流内错误。避免把部分回答显示成完整结果。
+            raise LLMError("服务在生成过程中报告错误，请检查模型服务状态或稍后重试。")
+        if self.provider == "openai":
+            choices = data.get("choices")
+            if not choices and data.get("usage") is not None:
+                return ""
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                return None
+            delta = choices[0].get("delta")
+            if delta is None and choices[0].get("finish_reason"):
+                return ""
+            if not isinstance(delta, dict):
+                return None
+            text = delta.get("content")
+            return "" if text is None else text if isinstance(text, str) else None
+
+        if self.provider == "anthropic":
+            if data.get("type") != "content_block_delta":
+                return "" if data.get("type") else None
+            delta = data.get("delta")
+            if not isinstance(delta, dict):
+                return None
+            text = delta.get("text", "")
+            return text if isinstance(text, str) else None
+
+        candidates = data.get("candidates")
         if not candidates:
-            return ""
-        parts = (candidates[0].get("content") or {}).get("parts") or []
-        return "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+            return "" if ("usageMetadata" in data or "promptFeedback" in data) else None
+        if not isinstance(candidates, list) or not isinstance(candidates[0], dict):
+            return None
+        content = candidates[0].get("content") or {}
+        parts = content.get("parts", []) if isinstance(content, dict) else None
+        if not isinstance(parts, list):
+            return None
+        return "".join(p["text"] for p in parts if isinstance(p, dict)
+                       and not p.get("thought") and isinstance(p.get("text"), str))
 
     # ------------------------------------------------------------------
     # 可用模型列表（解决「模型名会过时」的问题：直接问服务商要）
@@ -573,7 +589,7 @@ class LLMClient:
         headers["Accept"] = "application/json"
         limit = min(self.timeout, 30) if timeout is None else max(1.0, float(timeout))
         try:
-            with httpx.Client(timeout=limit, follow_redirects=True) as client:
+            with httpx.Client(timeout=limit, follow_redirects=not self.local, trust_env=not self.local) as client:
                 response = client.get(url, headers=headers)
             _raise_for_status(response, f"{self.provider} 模型列表")
             payload = response.json()
@@ -624,6 +640,8 @@ class LLMClient:
                 max_tokens=32,
                 retries=0,
             )
+            if not (reply.text or "").strip():
+                raise LLMError("服务已响应，但没有返回正文。请检查所选模型与输出长度。")
             result.update(
                 ok=True,
                 latency_ms=reply.latency_ms,
@@ -719,6 +737,25 @@ def resolve_llm_endpoint(section: Dict[str, Any]) -> tuple[str, str]:
     return provider, normalize_base_url(provider, base_url)
 
 
+def local_default(preset: str, provider: str, base_url: str) -> bool:
+    """仅匹配程序内置的回环地址。改为内网、自定义或云端端点须按原规则提供凭据。"""
+    from . import providers
+    return (provider == "openai" and preset in ("ollama", "lmstudio", "vllm")
+            and base_url.startswith("http://127.0.0.1:")
+            and base_url == providers.default_base_url(preset))
+
+
+def configured(config: Any) -> bool:
+    if not str(config.get("llm", "model", "") or "").strip():
+        return False
+    if config.get_secret("key_enc", "llm"):
+        return True
+    if config.get("llm", "local_no_key") is not True:
+        return False
+    section = config.section("llm")
+    return local_default(section.get("preset"), *resolve_llm_endpoint(section))
+
+
 def build_llm(config: Any) -> LLMClient:
     """从 Config 构造对话客户端。
 
@@ -735,6 +772,7 @@ def build_llm(config: Any) -> LLMClient:
         provider=provider,
         base_url=base_url,
         allow_default_url=False,
+        local_preset=section.get("preset", "") if section.get("local_no_key") is True else "",
         api_key=config.get_secret("key_enc", "llm"),
         model=str(section.get("model") or "").strip(),
         temperature=section.get("temperature", 0.3),

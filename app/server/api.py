@@ -35,11 +35,14 @@ from starlette.types import ASGIApp
 from .. import APP_TITLE, __version__
 from ..config import DEFAULT_CONFIG, Config
 from ..core import env as env_mod
-from ..core import curation
-from ..core import paths, providers, secrets
+from ..core import chat_history, curation
+from ..core import freshness, paths, providers, secrets
 from ..core.autoupdate import UpdateManager
-from ..core.fetch import Fetcher, build_fetcher
-from ..core.ingest import ingest_sources, load_seed, seed_fingerprint
+from ..core.fetch import Fetcher
+from ..core.ingest import load_seed, seed_fingerprint
+from ..core.library import Library
+from .artwork import register_artwork
+from .library_api import register_library
 from ..core.llm import DEFAULT_BASE_URLS, LLMError, build_embedder, build_llm, resolve_llm_endpoint
 from ..core.rag import RagEngine
 from ..core.search import build_search
@@ -79,6 +82,10 @@ class AppContext:
         self.config.apply_dev_env()
         self.kb = KnowledgeBase()
         self.updater = UpdateManager(self.config, self.kb)
+        self.library = Library(self.kb, self.config)
+        self.updater.official_probe = self.library.periodic
+        self.updater.before_update = self.library.before_update
+        self.updater.update_blocked = self.library.update_blocked
         self.rag = RagEngine(self.config, self.kb)
         self.token = pysecrets.token_urlsafe(24)
         self.started_at = time.time()
@@ -93,6 +100,10 @@ class AppContext:
         或旧版本抓回来的）。种子指纹没变时 `ensure_seed()` 会直接早退，所以这件事
         必须独立跑，否则老用户升到新版照样会看到「两个说法互相矛盾」。
         """
+        if self.kb.get_meta(curation.FINGERPRINT_META_KEY) != curation.registry_fingerprint():
+            with self.kb._lock:
+                if self.kb._conn.execute("SELECT 1 FROM documents UNION ALL SELECT 1 FROM facts LIMIT 1").fetchone():
+                    self.library.backups.create("撤回已证伪资料前")
         try:
             report = curation.apply_revocations(self.kb)
         except Exception:
@@ -123,8 +134,10 @@ class AppContext:
                     fingerprint = seed_fingerprint(seed_path)
                     if fingerprint and self.kb.get_meta("seed_fingerprint", "") == fingerprint:
                         self._seed_status = {"status": "ready"}
+                    elif fingerprint and self.kb.get_meta("hold_seed") == fingerprint:
+                        self._seed_status = {"status": "restored"}
                     else:
-                        report = load_seed(self.kb, self.config, seed_path)
+                        report = self.library.bootstrap(seed_path, loader=load_seed)
                         if report.get("skipped"):
                             raise ValueError("无法读取内置资料文件")
                         self.kb.set_meta("seed_report", json.dumps(report, ensure_ascii=False))
@@ -141,6 +154,7 @@ class AppContext:
 
     def state(self) -> Dict[str, Any]:
         stats = self.kb.stats()
+        notices = freshness.status(self.kb)
         return {
             "version": __version__,
             "title": APP_TITLE,
@@ -150,6 +164,11 @@ class AppContext:
             "stats": stats,
             "paths": paths.describe_layout(),
             "seed_import": dict(self._seed_status),
+            "edition": self.kb.get_meta("data_edition"),
+            "library_pending": self.library.has_proposal(),
+            "official_sync": self.library.official_status(),
+            "notice_date": notices["notice_date"],
+            "notice_freshness": notices,
         }
 
 
@@ -166,6 +185,7 @@ class ChatRequest(BaseModel):
     # top_k 完全无界，一条 POST 就能把几兆文本原样送到服务商（花用户的钱）。
     history: List[Dict[str, str]] = Field(default_factory=list, max_length=MAX_HISTORY_TURNS)
     allow_web: Optional[bool] = None
+    allow_model: bool = Field(True, strict=True)
     top_k: Optional[int] = Field(None, ge=1, le=MAX_TOP_K)
 
     @field_validator("history")
@@ -225,7 +245,7 @@ class _LocalHostGuard(BaseHTTPMiddleware):
 
 # 内容安全策略：这个应用不需要从任何外部站点加载东西——界面脚本/样式的来源只有
 # 自己，模型与搜索都是服务端出网。所以除了「本机」一律关掉。
-# script-src 里没有 'unsafe-inline'：index.html 只有一行外链 <script src="/app.js">，
+# script-src 里没有 'unsafe-inline'：index.html 仅加载项目内的脚本文件，
 # 页面里没有内联脚本，代码也都是 addEventListener 而不是 onclick= 属性。
 # style-src 的 data: 给壁纸预览用；img-src 的 blob: 给导出的本地对象 URL。
 # CSP 是纵深防御（万一某个渲染汇点漏了转义），不是替代 esc()/renderMarkdown。
@@ -265,6 +285,7 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
             yield
         finally:
             ctx.updater.stop()
+            ctx.library.close()
             ctx.kb.close()
 
     app = FastAPI(
@@ -305,6 +326,9 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     # 静态页面
     # ------------------------------------------------------------------
 
+    register_library(app, ctx, _check)
+    register_artwork(app, _check)
+
     @app.get("/")
     def index() -> Response:
         page = paths.web_root() / "index.html"
@@ -326,9 +350,29 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     def app_js() -> Response:
         return _static("app.js", "application/javascript; charset=utf-8")
 
+    @app.get("/desk.css")
+    def desk_css() -> Response:
+        return _static("desk.css", "text/css; charset=utf-8")
+
+    @app.get("/appearance.css")
+    def appearance_css() -> Response:
+        return _static("appearance.css", "text/css; charset=utf-8")
+
+    @app.get("/{section}.js")
+    def section_js(section: str) -> Response:
+        if section not in ("common", "chat", "knowledge", "settings", "player", "maintenance", "appearance"):
+            raise HTTPException(status_code=404, detail="没有这个页面模块")
+        return _static(section + ".js", "application/javascript; charset=utf-8")
+
     @app.get("/icon.png")
     def app_icon() -> Response:
         return _static("icon.png", "image/png")
+
+    @app.get("/{scene}.png")
+    def scenery(scene: str) -> Response:
+        if scene not in ("nitsa", "yiluoyi", "blackbird", "nanally", "akane", "mintcat"):
+            raise HTTPException(status_code=404, detail="没有这张内置封面图")
+        return _static(scene + ".png", "image/png")
 
     @app.get("/style.css")
     def style_css() -> Response:
@@ -338,7 +382,7 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         target = paths.web_root() / name
         if not target.exists():
             raise HTTPException(status_code=404, detail=f"缺少静态资源 {name}")
-        return FileResponse(target, media_type=media_type)
+        return FileResponse(target, media_type=media_type, headers={"Cache-Control": "no-cache"})
 
     # ------------------------------------------------------------------
     # 界面壁纸（用户自备图片，仅在本机渲染）
@@ -447,7 +491,17 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     @app.post("/api/config")
     def save_config(request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
         _check(request)
+        previous = ctx.config.get("auto_update", "official_sync", False)
         _apply_config(ctx.config, payload)
+        enabled = ctx.config.get("auto_update", "official_sync", False)
+        if previous and not enabled:
+            ctx.library.cancel_official()
+        elif enabled and not previous and not ctx.updater.busy and not ctx.library.update_blocked():
+            # 已有手动预演时不抢占。下一次后台轮询会重试。
+            try:
+                ctx.library.start_official(scheduled=True)
+            except ValueError:
+                pass
         return {"ok": True, "config": ctx.config.masked_summary()}
 
     # 「测试连接」「拉取可用模型」共用 _probe_config()：一次性副本 + 地址采用规则
@@ -507,14 +561,19 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         default = bool(ctx.config.get("answer", "auto_web", True))
         allow_web = default if body.allow_web is None else body.allow_web
         # 临时打开只授权本次补查。后台补查沿用已保存的联网偏好。
-        return allow_web, allow_web and default
+        # 关闭模型的提问也不投到后续可能启用模型提炼的主题队列。
+        return allow_web, allow_web and default and body.allow_model
+
+    def chat_engine(body: ChatRequest) -> RagEngine:
+        # 每次请求独立选择，不能修改相邻标签页使用的全局引擎或覆盖用户的模型配置。
+        return ctx.rag if body.allow_model else RagEngine(ctx.config, ctx.kb, allow_model=False)
 
     @app.post("/api/chat")
     def chat(request: Request, body: ChatRequest) -> Dict[str, Any]:
         _check(request)
         allow_web, remember_gap = chat_web_policy(body)
         try:
-            result = ctx.rag.answer(
+            result = chat_engine(body).answer(
                 body.question,
                 history=body.history,
                 allow_web=allow_web,
@@ -535,7 +594,7 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
 
         def generate():
             try:
-                for event in ctx.rag.stream_answer(
+                for event in chat_engine(body).stream_answer(
                     body.question,
                     history=body.history,
                     allow_web=allow_web,
@@ -556,6 +615,47 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         )
 
     # ------------------------------------------------------------------
+    # 本机轻量对话历史（独立 JSON 文件，不进 SQLite 资料库或导出包）
+    # ------------------------------------------------------------------
+
+    @app.get("/api/chat/sessions")
+    def list_chat_sessions(request: Request) -> Dict[str, Any]:
+        _check(request)
+        return {"items": _scrub_any(chat_history.list_sessions())}
+
+    @app.get("/api/chat/sessions/{session_id}")
+    def get_chat_session(request: Request, session_id: str) -> Dict[str, Any]:
+        _check(request)
+        session = chat_history.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="对话记录不存在")
+        return _scrub_any(session)
+
+    @app.post("/api/chat/sessions")
+    def save_chat_session(request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+        _check(request)
+        try:
+            summary = chat_history.save_session(payload)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=secrets.scrub(str(error))) from error
+        except OSError as error:
+            raise HTTPException(status_code=500, detail="保存对话历史失败，请检查数据目录权限与空间") from error
+        return {"ok": True, "session": _scrub_any(summary)}
+
+    @app.delete("/api/chat/sessions/{session_id}")
+    def delete_chat_session(request: Request, session_id: str) -> Dict[str, Any]:
+        _check(request)
+        if not chat_history.delete_session(session_id):
+            raise HTTPException(status_code=404, detail="对话记录不存在")
+        return {"ok": True}
+
+    @app.delete("/api/chat/sessions")
+    def clear_chat_sessions(request: Request) -> Dict[str, Any]:
+        _check(request)
+        chat_history.clear_sessions()
+        return {"ok": True}
+
+    # ------------------------------------------------------------------
     # 知识库
     # ------------------------------------------------------------------
 
@@ -573,7 +673,15 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         offset: int = Query(0, ge=0),
     ) -> Dict[str, Any]:
         _check(request)
-        return ctx.kb.facts_page(limit=limit, offset=offset, keyword=keyword, status=status)
+        from ..core import provenance, transfer
+        with ctx.kb._lock:
+            page = ctx.kb.facts_page(limit=limit, offset=offset, keyword=keyword, status=status)
+            for row in page["items"]:
+                row["supporting_urls"] = provenance.links(ctx.kb, row)
+                row["basis"] = provenance.label(row)
+                row["reading"] = provenance.fingerprint(row)
+                row["export_key"] = transfer.export_key("fact", row)
+            return page
 
     @app.post("/api/kb/facts")
     def kb_add_fact(request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
@@ -587,6 +695,7 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
                 status_code=400,
                 detail=f"内容过长（上限 {KB_ANSWER_MAX_CHARS} 字），请拆分后再添加",
             )
+        _manual_fields(payload)
         fact_id = ctx.kb.add_fact(
             title=title,
             answer=answer,
@@ -610,14 +719,36 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     @app.put("/api/kb/facts/{fact_id}")
     def kb_update_fact(request: Request, fact_id: int, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
         _check(request)
-        ctx.kb.update_fact(fact_id, **payload)
-        return {"ok": True}
+        fields = _manual_fields(payload)
+        with ctx.kb._lock:
+            row = ctx.kb.get_fact(fact_id)
+            if not row:
+                raise HTTPException(status_code=404, detail="条目已不存在")
+            if row["status"] != "active":
+                raise HTTPException(status_code=409, detail="请先使用待复核处理分歧，仅生效条目可编辑")
+            from ..core import provenance
+            if ((payload.get("updated_at") and payload["updated_at"] != row["updated_at"])
+                    or (payload.get("reading") and payload["reading"] != provenance.fingerprint(row))):
+                raise HTTPException(status_code=409, detail="条目已变动，请刷新后重新编辑")
+            backup = ctx.library.backups.create("手动编辑前")
+            fields.update(source_type="manual", extraction="manual")
+            if any(k in fields and fields[k] != row[k] for k in ("answer", "title", "source_url")):
+                fields.update(confidence=trust_mod.compute_trust(
+                    source_type="manual", extraction="manual", published_at="",
+                    title=fields.get("title", row["title"]), answer=fields.get("answer", row["answer"])))
+                fields.update(version="", effective_from="", date_kind="")
+            ctx.kb.update_fact(fact_id, **fields)
+        return {"ok": True, "backup": backup}
 
     @app.delete("/api/kb/facts/{fact_id}")
     def kb_delete_fact(request: Request, fact_id: int) -> Dict[str, Any]:
         _check(request)
-        ctx.kb.delete_fact(fact_id)
-        return {"ok": True}
+        with ctx.kb._lock:
+            if ctx.kb.get_fact(fact_id) is None:
+                raise HTTPException(status_code=404, detail="条目已不存在")
+            snapshot = ctx.library.backups.create("删除条目前")
+            ctx.kb.delete_fact(fact_id)
+        return {"ok": True, "backup": snapshot}
 
     @app.get("/api/kb/documents")
     def kb_documents(
@@ -628,13 +759,30 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         offset: int = Query(0, ge=0),
     ) -> Dict[str, Any]:
         _check(request)
-        return ctx.kb.documents_page(limit=limit, offset=offset, keyword=keyword, source_type=source_type)
+        from ..core import transfer
+        page = ctx.kb.documents_page(limit=limit, offset=offset, keyword=keyword, source_type=source_type)
+        for row in page["items"]:
+            row["export_key"] = transfer.export_key("document", row)
+        return page
+
+    @app.get("/api/kb/documents/{doc_id}/chunks")
+    def document_text(request: Request, doc_id: int) -> Dict[str, Any]:
+        _check(request)
+        with ctx.kb._lock:
+            doc = ctx.kb._conn.execute("SELECT id FROM usable_documents WHERE id=?", (doc_id,)).fetchone()
+            if not doc:
+                raise HTTPException(status_code=404, detail="资料不存在或来源已停用")
+            return {"items": ctx.kb.list_chunks(doc_id)}
 
     @app.delete("/api/kb/documents/{doc_id}")
     def kb_delete_document(request: Request, doc_id: int) -> Dict[str, Any]:
         _check(request)
-        ctx.kb.delete_document(doc_id)
-        return {"ok": True}
+        with ctx.kb._lock:
+            if ctx.kb.get_document(doc_id) is None:
+                raise HTTPException(status_code=404, detail="文档已不存在")
+            snapshot = ctx.library.backups.create("删除文档前")
+            ctx.kb.delete_document(doc_id)
+        return {"ok": True, "backup": snapshot}
 
     @app.get("/api/kb/search")
     def kb_search(request: Request, q: str = Query(..., min_length=1), limit: int = Query(10, ge=1, le=500)) -> Dict[str, Any]:
@@ -713,21 +861,16 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
 
     @app.post("/api/update/sources")
     def run_source_ingest(request: Request, payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
-        """抓取内置数据源（种子/全量刷新），同步执行并返回报告。"""
+        """旧入口也走预览，必须明确选择来源与是否使用模型。"""
         _check(request)
-        source_ids = payload.get("source_ids") or None
-        per_source = payload.get("per_source_limit")
-        fetcher = build_fetcher(ctx.config)
-        llm = build_llm(ctx.config) if ctx.rag.llm_ready() else None
-        report = ingest_sources(
-            ctx.kb,
-            ctx.config,
-            fetcher,
-            llm=llm,
-            source_ids=source_ids,
-            per_source_limit=per_source,
-        )
-        return report
+        if ctx.updater.busy:
+            raise HTTPException(status_code=409, detail="主题更新正在运行")
+        try:
+            return ctx.library.prepare("sources", selected=payload.get("source_ids"),
+                                       per_source=payload.get("per_source_limit", 4),
+                                       use_model=payload.get("use_model") is True)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
 
     # ------------------------------------------------------------------
     # 主题队列
@@ -802,6 +945,7 @@ _NUMERIC_LIMITS: Dict[str, Dict[str, Any]] = {
         "min_relevance": (0.0, 1.0),
     },
     "auto_update": {
+        "official_hours": (1, 168),
         "interval_hours": (1, 720),
         "max_pages_per_run": (1, 200),
         "max_topics_per_run": (1, 30),
@@ -864,6 +1008,10 @@ def _sanitize_section(section: str, values: Dict[str, Any]) -> Dict[str, Any]:
         if key not in defaults:
             _LOGGER.warning("[api] 配置 %s.%s 不是已知字段，已忽略", section, key)
             continue
+        if section == "auto_update" and key == "official_hours":
+            low, high = limits[key]
+            if type(value) is not int or not low <= value <= high:
+                raise HTTPException(status_code=400, detail=f"官网检查间隔须为 {low} 到 {high} 之间的整数小时")
         coerced = _coerce(value, defaults[key])
         if coerced is None:
             if section in ("llm", "embedding") and key in ("base_url", "provider", "preset"):
@@ -900,6 +1048,13 @@ def _apply_config(config: Config, payload: Dict[str, Any], persist: bool = True)
         for section, values in payload.items()
         if isinstance(values, dict) and isinstance(DEFAULT_CONFIG.get(section), dict)
     }
+    update = changes.get("auto_update", {})
+    if update.get("official_sync") and update.get("official_watch"):
+        raise HTTPException(status_code=400, detail="自动跟进和仅生成预览只能选择一种")
+    if update.get("official_sync"):
+        update["official_watch"] = False
+    elif update.get("official_watch"):
+        update["official_sync"] = False
     for section in ("llm", "embedding"):
         submitted = changes.get(section, {})
         if not {"base_url", "provider", "preset", "api_key"}.intersection(submitted):
@@ -1012,35 +1167,57 @@ def _remember_gap(ctx: AppContext, question: str, retrieval: Dict[str, Any]) -> 
         pass
 
 
+def _manual_fields(data: dict) -> dict:
+    limits = {"title": 240, "answer": KB_ANSWER_MAX_CHARS, "topic": 240, "tags": 1200, "source_url": 2048}
+    values = {}
+    for key in data:
+        if key in ("updated_at", "reading"):
+            continue
+        if key not in limits or not isinstance(data[key], str) or len(data[key]) > limits[key] or "\0" in data[key]:
+            raise HTTPException(status_code=400, detail="仅支持编辑标题、内容、标签、主题与来源，且需满足长度限制")
+        value = data[key].strip()
+        if key in ("title", "answer") and not value:
+            raise HTTPException(status_code=400, detail="标题与内容都不能为空")
+        if key == "source_url" and value:
+            from ..core import provenance
+            if not provenance.article_key(value):
+                raise HTTPException(status_code=400, detail="来源请使用不含账号密码的 HTTP 或 HTTPS 网址")
+        values[key] = value
+    if not values:
+        raise HTTPException(status_code=400, detail="没有可保存的内容")
+    return values
+
+
+def _archive_url(value: str) -> str:
+    # 仅保留公开定位字段，查询串、账号及片段可能携带搜索词或临时授权。
+    try:
+        p = urlsplit(value or "")
+        if p.scheme not in ("http", "https") or not p.hostname or p.username or p.password or "\\" in value:
+            return ""
+        return p._replace(query="", fragment="").geturl()
+    except (ValueError, UnicodeError):
+        return ""
+
+
 def _export_payload(ctx: AppContext) -> Dict[str, Any]:
-    facts = ctx.kb.list_facts(limit=5000)
-    documents = ctx.kb.list_documents(limit=5000)
-    return {
-        "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "version": __version__,
-        "stats": ctx.kb.stats(),
-        "facts": [
-            {
-                "title": f.get("title"),
-                "answer": f.get("answer"),
-                "topic": f.get("topic"),
-                "tags": f.get("tags"),
-                "source_url": f.get("source_url"),
-                "source_type": f.get("source_type"),
-                "confidence": f.get("confidence"),
-                "status": f.get("status"),
-            }
-            for f in facts
-        ],
-        "documents": [
-            {
-                "url": d.get("url"),
-                "title": d.get("title"),
-                "source_type": d.get("source_type"),
-                "site": d.get("site"),
-                "fetched_at": d.get("fetched_at"),
-                "updated_at": d.get("updated_at"),
-            }
-            for d in documents
-        ],
-    }
+    """可读的本地资料档案。与严格的增量导入格式、完整数据库恢复区分开。"""
+    from ..core import provenance
+    from ..core.library import counts
+    with ctx.kb._lock:
+        kb = ctx.kb
+        facts = [dict(r) for r in kb._conn.execute(
+            """SELECT id,title,answer,source_url,source_type,confidence,status,version,
+                      extraction,effective_from,date_kind,supersedes_id FROM usable_facts ORDER BY id""")]
+        docs = [dict(r) for r in kb._conn.execute(
+            """SELECT id,url,title,source_type,fetched_at,updated_at,published_at,content_hash,status
+               FROM usable_documents ORDER BY id""")]
+        for fact in facts:
+            fact["supporting_urls"] = [url for raw in provenance.links(kb, fact) if (url := _archive_url(raw))]
+            fact["source_url"] = _archive_url(fact["source_url"])
+        for doc in docs:
+            doc["url"] = _archive_url(doc["url"])
+            doc["chunks"] = [dict(r) for r in kb._conn.execute(
+                "SELECT ord,text,status FROM chunks WHERE doc_id=? ORDER BY ord", (doc["id"],))]
+        return {"exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "format": "nte-rag-archive/2",
+                "version": __version__, "edition": kb.get_meta("data_edition"),
+                "stats": counts(kb), "facts": facts, "documents": docs}

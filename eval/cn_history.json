@@ -1,0 +1,70 @@
+{
+  "note": "国服历史纠错，来源和关键字匹配之外还需检查错误称呼是否仍出现在前五条。",
+  "visible_top_k": 3,
+  "items": [
+    {
+      "id": "history-canhong",
+      "question": "残虹同期返场角色是谁？",
+      "expected_sources": [
+        "https://yh.wanmei.com/news/gamebroad/20260812/263538.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/news/gamebroad/20260812/263538.html": [
+          "娜娜莉",
+          "王牌一代目"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    },
+    {
+      "id": "history-canhong-end",
+      "question": "残虹的卡池时间是什么时候？",
+      "expected_sources": [
+        "https://yh.wanmei.com/news/gamebroad/20260812/263538.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/news/gamebroad/20260812/263538.html": [
+          "残虹",
+          "2026-09-03 05:59"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    },
+    {
+      "id": "history-lingke",
+      "question": "灵可的卡池时间是什么时候？",
+      "expected_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20260902/263842.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20260902/263842.html": [
+          "灵可",
+          "2026-09-24 05:59"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    },
+    {
+      "id": "history-lingke-rerun",
+      "question": "灵可同期返场的是谁？",
+      "expected_sources": [
+        "https://yh.wanmei.com/m/news/gamebroad/20260902/263842.html"
+      ],
+      "required_evidence_text": {
+        "https://yh.wanmei.com/m/news/gamebroad/20260902/263842.html": [
+          "浔",
+          "独酌胧月流"
+        ]
+      },
+      "review": {
+        "status": "pending"
+      }
+    }
+  ]
+}

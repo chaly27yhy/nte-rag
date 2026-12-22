@@ -37,6 +37,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # ---- 对话模型 ----
     "llm": {
         "preset": "deepseek",          # 服务商预设 id，见 app/core/providers.py
+        "local_no_key": False,        # 只对明确保存的内置本机预设生效
         "provider": "openai",          # openai | anthropic | gemini（由预设决定协议）
         "base_url": "",                # 留空则用预设的官方地址（不会再回落到 OpenAI）
         "model": "",
@@ -93,6 +94,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     # ---- 自动联网更新 ----
     "auto_update": {
+        "official_sync": False,       # 仅用户主动选择后才在后台同步可信国服正文
+        "official_hours": 6,          # 不影响主题搜索的频率
+        "official_watch": False,      # 独立的官网增量检查，仅生成待确认预览
+        "extract_with_model": True,  # 主题更新沿用旧设置，官网增量默认不调用模型
         "enabled": False,            # 新安装先体验内置资料，玩家可在自动更新页开启
         "on_startup": True,
         "interval_hours": 24,
@@ -129,6 +134,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "port": 0,                     # 0=随机空闲端口
         "open_browser_fallback": True,
         "theme": "dark",               # dark | light | system（跟随系统）
+        "vivid": True,                 # 晚霞配色，关闭后恢复经典配色
+        "avatar_enabled": True,        # 仅影响应用头像和标签页
+        "scene": "auto",               # auto | 角色/薄荷猫内置封面名 | custom
+        "scene_background": True,      # 仅在未启用壁纸时显示淡背景
         # 壁纸：默认关闭，且**只使用用户自备的本地图片**。
         # 分发包内不含任何官方美术素材（官方《派生作品指引》禁止直接复制使用官方素材），
         # 所以这里存的是用户自己导入的文件名。

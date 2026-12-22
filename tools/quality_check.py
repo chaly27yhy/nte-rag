@@ -25,7 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.config import Config  # noqa: E402
-from app.core import consistency  # noqa: E402
+from app.core import consistency, provenance  # noqa: E402
 from app.core import dedupe  # noqa: E402
 from app.core import quality  # noqa: E402
 from app.core import starter as starter_mod  # noqa: E402
@@ -629,13 +629,20 @@ def test_seed_upgrade() -> None:
           'add_argument("--resume"' in builder_src and 'add_argument("--base"' in builder_src)
 
 
+def _browser_scripts(web: Path) -> str:
+    """按页面中的真实加载顺序核对所有本地脚本。"""
+    html = (web / "index.html").read_text(encoding="utf-8")
+    names = re.findall(r'<script src="/([a-z-]+\.js)"></script>', html)
+    return "\n".join((web / name).read_text(encoding="utf-8") for name in names)
+
+
 def test_ui() -> None:
     print("\n【8】界面与合规（图标 / 主题 / 壁纸 / 向导 / 免责声明）")
 
     root = Path(__file__).resolve().parents[1]
     web = root / "app" / "web"
     html = (web / "index.html").read_text(encoding="utf-8")
-    js = (web / "app.js").read_text(encoding="utf-8")
+    js = _browser_scripts(web)
     css = (web / "style.css").read_text(encoding="utf-8")
     api = (root / "app" / "server" / "api.py").read_text(encoding="utf-8")
     config_src = (root / "app" / "config.py").read_text(encoding="utf-8")
@@ -1887,7 +1894,7 @@ def test_versioning() -> None:
           "meta = versioning.fact_meta(fact[\"title\"], fact[\"answer\"], url=url)" in ingest_src
           and "meta = versioning.fact_meta(title, answer, url=url)" in ingest_src
           and "meta = versioning.fact_meta(fact_title, answer, url=url)" in ingest_src
-          and ingest_src.count('date_kind=meta["date_kind"]') == 2
+          and ingest_src.count('date_kind=meta["date_kind"]') == 3
           and ingest_src.count('date_kind=candidate.get("date_kind", "")') == 3)
     rag_src = (root / "app" / "core" / "rag.py").read_text(encoding="utf-8")
     check("提示词里写明了「证据带版本标签时怎么答」",
@@ -1897,9 +1904,20 @@ def test_versioning() -> None:
     check("没有残留把入库日期写成「更新于」的证据头",
           "｜更新于" not in rag_src)
     seed_src = (root / "tools" / "seed_builder.py").read_text(encoding="utf-8")
-    check("种子导出/导入带上日期类型（否则重建后老库丢掉这个区分）",
-          '"date_kind": fact.get("date_kind", "")' in seed_src
-          and 'date_kind=str(fact.get("date_kind") or meta["date_kind"])' in ingest_src)
+    from app.core.ingest import load_seed
+    from contextlib import closing
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory() as folder, closing(KnowledgeBase(Path(folder) / "dates.db")) as test_db:
+        data = Path(folder) / "dates.json"
+        data.write_text(json.dumps({"facts": [{"title": "公告类型核对", "answer": "次日更新",
+                         "source_url": "https://example.org/1", "date_kind": "published",
+                         "effective_from": "2026-12-16", "version": "1.6"}]}), encoding="utf-8")
+        result = load_seed(test_db, None, data)
+        saved = test_db.get_fact(1) or {}
+        check("种子导出/导入带上日期类型（否则重建后老库丢掉这个区分）",
+              '"date_kind": fact.get("date_kind", "")' in seed_src and result["facts"] == 1
+              and saved.get("date_kind") == "published" and saved.get("effective_from") == "2026-12-16"
+              and saved.get("version") == "1.6")
 
 
 def test_consistency() -> None:
@@ -1947,7 +1965,7 @@ def test_consistency() -> None:
           consistency.is_value_like("九原 的生日为：7月24日"))
     check("剥前缀不等于放宽：值本体是散文时仍然不算「值型」",
           not consistency.is_value_like("九原 的人物故事为：他曾是德沃夏克家族的人后来离开并在伊波恩古董店打工"))
-    check("「并入:<域名>」算第二个独立来源（标签归一化后与来源域名同形）",
+    check("仍能解析早期档案里的并入域名，供复现原审计结果",
           consistency.merged_domains("多源确认 | 并入:m.wywyx.com") == ["m.wywyx.com"]
           and consistency.merged_domains("") == [])
 
@@ -2009,11 +2027,14 @@ def test_consistency() -> None:
           ]) == [])
 
     # --- ⑥ 两源说法完全一致时，事实会被去重并成一行：那一行也必须能投出 multi --
-    merged_slot = consistency.vote([
+    historical = [
         row(31, "九原·生日", "九原 的生日为：7月24日", "https://wiki.biligame.com/yh/九原",
             conf=0.7775, tags="并入:m.wywyx.com"),
-    ])
-    check("合并成一行的事实自己就能投出 multi（去重不会吞掉第二个来源）",
+    ]
+    check("历史域名标签不能代替当前的有效链接",
+          consistency.vote(historical)[0]["verdict"] == consistency.VERDICT_SINGLE)
+    merged_slot = consistency.vote([dict(historical[0], supporting_urls=["https://m.wywyx.com/wiki/九原"])])
+    check("两篇可定位的独立依据只保留一条事实",
           merged_slot and merged_slot[0]["verdict"] == consistency.VERDICT_MULTI
           and merged_slot[0]["domains"] == ["m.wywyx.com", "wiki.biligame.com"]
           and len(merged_slot[0]["values"]) == 1,
@@ -2101,13 +2122,14 @@ def test_consistency() -> None:
     #  于是两源说法**完全相同**（最该被确认的那一类）连域名标记都落不下盘，
     #  投票按 source_url 只看得到第一个域名 → 跨源 multi 恒为 0。
     fid_e = kb.add_fact(title="阿德勒·生日", answer="阿德勒 的生日为：9月25日", topic="角色",
-                        source_url="https://wiki.biligame.com/yh/阿德勒", source_type="wiki",
+                        source_url="https://zh.moegirl.org.cn/阿德勒", source_type="wiki",
                         confidence=0.7775, extraction="api")
     same_answer = "阿德勒 的生日为：9月25日"
     dedupe.merge_into(kb, kb.get_fact(fid_e), same_answer,
                       candidate_url="https://m.wywyx.com/wiki/578639.html",
                       candidate_confidence=0.7775)
     merged_row = kb.get_fact(fid_e)
+    merged_row["supporting_urls"] = provenance.links(kb, merged_row)
     check("入库时「一模一样的二次确认」也会把「并入:<域名>」写进 tags",
           "并入:m.wywyx.com" in str(merged_row["tags"])
           and merged_row["answer"] == same_answer,
@@ -2115,7 +2137,7 @@ def test_consistency() -> None:
     check("于是库里的行自己就能投出 multi、且域名两个都算",
           [v["verdict"] for v in consistency.vote([merged_row])] == [consistency.VERDICT_MULTI]
           and consistency.vote([merged_row])[0]["domains"]
-          == ["m.wywyx.com", "wiki.biligame.com"],
+          == ["m.wywyx.com", "zh.moegirl.org.cn"],
           str(consistency.vote([merged_row])[0] if consistency.vote([merged_row]) else None))
     dedupe.merge_into(kb, kb.get_fact(fid_e), same_answer,
                       candidate_url="https://m.wywyx.com/wiki/578639.html",
@@ -2144,7 +2166,8 @@ def test_consistency() -> None:
     check("④ 审核材料存在（人工审核入口没被误删）", review_path.exists(), str(review_path))
     if seed_path.exists() and review_path.exists():
         seed_facts = json.loads(seed_path.read_text(encoding="utf-8")).get("facts") or []
-        seed_verdicts = consistency.vote(seed_facts)
+        # 这份审核材料固定在旧档案上，与新版客户端对活库的证据要求分开。
+        seed_verdicts = consistency.vote(seed_facts, legacy_tags=True)
         seed_summary = consistency.summarize(seed_verdicts)
         review = review_path.read_text(encoding="utf-8")
         check("审核材料里的汇总数字 = 在发行种子上现算的结果（文档不会悄悄过期）",
@@ -2928,7 +2951,7 @@ def test_third_rulings() -> None:
     # --- 6) UI：三条裁定要写在用户看得见的地方 -------------------------------
     web = root / "app" / "web"
     index_html = (web / "index.html").read_text(encoding="utf-8")
-    app_js = (web / "app.js").read_text(encoding="utf-8")
+    app_js = _browser_scripts(web)
     style_css = (web / "style.css").read_text(encoding="utf-8")
     check(
         "来源页写明了停用原因及叙事来源的判断边界",
@@ -3703,9 +3726,10 @@ def test_audit_fixes_2026_09_23() -> None:
           not _is_grounded("甲" * 300, "前缀" + "甲" * 50 + "后缀"))
 
     # ---- superseded 的行不许再投票 ----
-    consistency_src = (root / "app" / "core" / "consistency.py").read_text(encoding="utf-8")
-    check("跨源投票排除已被取代（superseded）的行",
-          re.search(r'status[^\n]*==\s*"superseded"', consistency_src) is not None)
+    from app.core.consistency import vote
+    sample = {"id": 1, "title": "薄荷·初始攻击", "answer": "75", "source_url": "https://a.example/a"}
+    check("跨源投票仅保留有效证据，排除已取代和已撤回的行",
+          bool(vote([sample])) and not vote([dict(sample, status=s) for s in ("superseded", "revoked")]))
 
     # ---- 种子：有失败就不许写指纹（否则那些条目永不再导入）----
     ingest_src = (root / "app" / "core" / "ingest.py").read_text(encoding="utf-8")
@@ -3745,7 +3769,7 @@ def test_audit_fixes_2026_09_23() -> None:
     check("入库接口真的用了这个上限", "KB_ANSWER_MAX_CHARS" in api_src)
 
     # ---- 前端：修复点必须在位，被替换掉的旧写法必须消失 ----
-    js = (root / "app" / "web" / "app.js").read_text(encoding="utf-8")
+    js = _browser_scripts(root / "app" / "web")
     for token in ("numberValue", "PROTOCOL_LABELS", "error.status = response.status",
                   "aria-selected", "inert"):
         check(f"app.js 含修复点 {token}", token in js)
@@ -3963,7 +3987,7 @@ def test_audit_fixes_round2() -> None:
           "async for chunk in request.stream()" in api_src and "data = await request.body()" not in api_src)
 
     # ---- 前端静态钉子 ----
-    js = (root / "app" / "web" / "app.js").read_text(encoding="utf-8")
+    js = _browser_scripts(root / "app" / "web")
     html = (root / "app" / "web" / "index.html").read_text(encoding="utf-8")
     check("前端导出改走 fetch + blob，并处理失败",
           "async function exportKnowledgeBase" in js and "createObjectURL" in js)
@@ -4013,7 +4037,7 @@ def test_fixes_round3() -> None:
     llm_src = (root / "app" / "core" / "llm.py").read_text(encoding="utf-8")
     rag_src = (root / "app" / "core" / "rag.py").read_text(encoding="utf-8")
     autoupdate_src = (root / "app" / "core" / "autoupdate.py").read_text(encoding="utf-8")
-    js = (root / "app" / "web" / "app.js").read_text(encoding="utf-8")
+    js = _browser_scripts(root / "app" / "web")
 
     # ---- 必修：--selftest 不能再永久删除用户壁纸 ----
     check("自检先记录「原本有没有壁纸」（壁纸往返）",
@@ -4071,7 +4095,23 @@ def test_fixes_round3() -> None:
     web_dir = root / "app" / "web"
     web_images = {item.relative_to(web_dir).as_posix() for item in web_dir.rglob("*")
                   if item.is_file() and item.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico")}
-    check("界面目录内的图片仅含本项目的应用图标", web_images == {"icon.png"}, str(sorted(web_images)))
+    import hashlib
+    permitted_art = {
+        "icon.png": "a5def4f24bac5a227d68c3f07c58b1572ccd23c15ae5829a5c874044f3e8184a",
+        "nitsa.png": "a435d8ad98f079a681dd3b3cdf0adac202047c95dc14ddbe68b97bfebfaeeedc",
+        "yiluoyi.png": "619dd1a63626248b7f76f8820c7f5bb66ce95a0e3ec30b7379387b3b4c61e436",
+        "blackbird.png": "7025f132d31e1a4aa7d57cc375d16fd9f3a11834a587b7cb68901248a9a39193",
+        "nanally.png": "0603a6b7439e3e28ae054ddc07877d558c4599332b95f466ced544fc8076352d",
+        "akane.png": "860b437640af2d962363de68b30d37cefb952fc17e99eebeeb330c71d5a2861f",
+        "mintcat.png": "e4b8371494edc71a40d8a523607957b8bce185bb93bd953d1256f4e6806e5e4b",
+    }
+    check("分发图片仅含内置薄荷猫图标与 6 张同人封面，不含风景图或用户导入图片",
+          web_images == set(permitted_art), str(sorted(web_images)))
+    check("内置图片与已核对的本地素材匹配",
+          all((web_dir / name).is_file() and hashlib.sha256((web_dir / name).read_bytes()).hexdigest() == digest
+              for name, digest in permitted_art.items()))
+    check("素材声明区分了内置 AI 同人图（非 MIT）、自备图片与官方发布",
+          "nitsa.png" in notices and "mintcat.png" in notices and "MIT" in notices and "本机图片" in notices)
 
     # ---- 静态钉子 ----
     check("流式调用也会对 LLMError 重试（原来只捕 httpx.HTTPError，retries 形同虚设）",
@@ -4322,7 +4362,7 @@ const fs = require('fs');
 const path = require('path');
 
 const root = process.argv[2];
-const source = fs.readFileSync(path.join(root, 'app', 'web', 'app.js'), 'utf8');
+const source = fs.readFileSync(path.join(root, 'app', 'web', 'settings.js'), 'utf8');
 // 函数体里没有以 "}" 开头的行，所以非贪婪匹配到第一个行首 "}" 即函数结尾。
 const match = source.match(/function wizardSetBackgroundInert\(inert\)\s*\{[\s\S]*?\n\}/);
 if (!match) { console.log('EXTRACT_FAIL'); process.exit(3); }
@@ -4445,7 +4485,7 @@ def test_wizard_interactive() -> None:
 
     root = Path(__file__).resolve().parents[1]
     html = (root / "app" / "web" / "index.html").read_text(encoding="utf-8")
-    js = (root / "app" / "web" / "app.js").read_text(encoding="utf-8")
+    js = _browser_scripts(root / "app" / "web")
 
     parser = _IdAncestry()
     parser.feed(html)
@@ -4546,8 +4586,9 @@ def test_about_page_sync() -> None:
 
     check("关于页提醒资料可能随游戏更新过期",
           "资料会过期" in html and "游戏更新后" in html)
-    check("关于页说明可信度是算出来的、不是模型自评",
-          "不是模型自评" in html and "抓不到页面或站点改版" in html)
+    check("关于页说明参考分的计算依据及局限",
+          "来源等级、提取方式、独立证据和时效" in html and "不能解读为答案正确的概率" in html
+          and "抓不到页面或站点改版" in html)
     check("关于页把最终口径指向游戏内与官方公告",
           "游戏内与官方公告" in html)
 
@@ -4569,7 +4610,8 @@ def test_about_page_sync() -> None:
           and "国服 1.5 公告收录至 2026 年 11 月 25 日" in html
           and "11 月 26 日停服维护安排和 12 月 9 日发布的国服 1.6 前瞻均为附官网链接的 AI 摘要" in html
           and "前瞻只说明计划" in html and "若缺少该版本的对应资料" in html
-          and "当前可用数量见「知识库」页" in html)
+          and "12 月 17 日延迟开服公告" in html and "已完成人工确认" in html
+          and "当前可用数量见「资料维护」页" in html)
     check("关于页有「授权与许可」卡片（代码 MIT / 资料与依赖各自的许可文件）",
           "授权与许可" in html and "MIT" in html
           and "DATA_LICENSE.md" in html and "THIRD_PARTY_NOTICES.md" in html)
@@ -4747,7 +4789,7 @@ def test_fixes_round5() -> None:
     check("落库的 pages_fetched 用取到正文的页数",
           'pages_fetched=totals["fetched"]' in run_src)
 
-    js = (root_dir / "app" / "web" / "app.js").read_text(encoding="utf-8")
+    js = _browser_scripts(root_dir / "app" / "web")
     check("更新页状态卡显示新口径（取到正文 / 新页面 / 内容未变 / 按规则跳过）",
           "s.fetched" in js and "s.skipped_by_policy" in js and "内容未变" in js
           and "s.fetched === undefined || s.fetched === null" in js)
@@ -5061,7 +5103,7 @@ def test_fixes_round7() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     api_src = (root_dir / "app" / "server" / "api.py").read_text(encoding="utf-8")
     cfg_src = (root_dir / "app" / "config.py").read_text(encoding="utf-8")
-    js = (root_dir / "app" / "web" / "app.js").read_text(encoding="utf-8")
+    js = _browser_scripts(root_dir / "app" / "web")
 
     check("探针是模块级函数（自检能直接调它，不再藏在 create_app 里）",
           "def _probe_config(config: Config, section: str, payload: Dict[str, Any]) -> Config:"

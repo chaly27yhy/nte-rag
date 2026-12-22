@@ -5,11 +5,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from app.core.curation import paused_reason, revoked_fact, source_paused, strip_guide_footer
+from app.core import editions
 
 
-def write_release_seed(archive: Path, destination: Path) -> Path:
+def write_release_seed(archive: Path, destination: Path, *, base_only: bool = False) -> Path:
     """保留可分发资料，并省略暂停来源的原文、事实与混合记录。"""
-    payload = json.loads(archive.read_text(encoding="utf-8"))
+    payload = editions.read(archive, base_only=base_only)
     payload["documents"] = [doc for doc in payload["documents"] if not paused_reason(doc["url"])]
     for doc in payload["documents"]:
         doc["chunks"] = [

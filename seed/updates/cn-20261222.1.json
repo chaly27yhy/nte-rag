@@ -1,0 +1,39 @@
+{
+  "format": "nte-rag-data/1",
+  "edition": "cn-20261222.1",
+  "region": "国服",
+  "as_of": "2026-12-17",
+  "note": "人工复核确认 10 项既有待复核条目（4 条事实与 6 篇官网 AI 摘要），并补充限定池与返场池保底共享及 50/120/200 抽礼遇计数独立规则。",
+  "documents": [],
+  "facts": [
+    {
+      "title": "限定池与返场池的保底与礼遇计数规则",
+      "answer": "国服新限定池与同期返场池（角色限定棋盘与弧盘特刊均适用）共享抽数与保底计数；但各棋盘对应的累计掷骰礼遇奖励（50/120/200 抽，如读数礼遇、沉雾礼遇）计数互相独立，不跨棋盘互通，仅同名棋盘再次开放时保留对应礼遇计数。",
+      "source_url": "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html",
+      "source_type": "manual",
+      "topic": "卡池与研募规则",
+      "tags": "国服 | 抽卡规则 | 保底 | 礼遇 | 本地已核对",
+      "confidence": 0.95,
+      "extraction": "manual",
+      "review": {
+        "status": "ok",
+        "checked_at": "2026-12-22"
+      }
+    }
+  ],
+  "events": [],
+  "reviewed_facts": [
+    "f3c6dbbbbfbf1e70b78d71e2687df21cd250ed2ce3847edabf4e3d834821f72f",
+    "1a252de15597d78f6c92fbecfe8ec3c1df2383458be474001576e7f7183188f4",
+    "3383d1dcfc7a2ea86e099cc003599146253142b29206b8cfa1b448c5d22813d8",
+    "609dbe9bc911f809e03ad24fe7df3d320473eada672a88fa8d021b21d0bb481e"
+  ],
+  "reviewed_documents": [
+    {"url": "https://yh.wanmei.com/m/news/gamebroad/20261217/265658.html", "content_hash": "92a337e91a65fada1b6a90c394990161850acb1a"},
+    {"url": "https://yh.wanmei.com/m/news/gamebroad/20261216/265609.html", "content_hash": "4c7efccf846e6e01286f1280d35090f49fd1f2a6"},
+    {"url": "https://yh.wanmei.com/m/news/gamebroad/20261215/265582.html", "content_hash": "e3896683a9f8abc933981106e31c59ea0d820ffd"},
+    {"url": "https://yh.wanmei.com/m/news/gamebroad/20260902/263842.html", "content_hash": "23aa5a05fa8c6196f2988c3ce33b97d9d2b80869"},
+    {"url": "https://yh.wanmei.com/m/news/gamebroad/20261209/265464.html", "content_hash": "b4f571ce0253b3953afe1c32c8a699e1a1be8350"},
+    {"url": "https://yh.wanmei.com/m/news/gamebroad/20261125/265225.html", "content_hash": "5c89563f3c4a48d52e8985f46d086c7c1ebddde7"}
+  ]
+}
