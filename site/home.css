@@ -590,19 +590,28 @@ html[data-theme="light"] #theme-toggle:hover { background: var(--lilac-fill); }
 .win-bar {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  justify-content: space-between;
+  gap: 0.75rem;
   height: 2rem;
-  padding-inline: 0.85rem;
+  padding: 0 0.25rem 0 0.75rem;
   background: #141d2e;
   border-bottom: 1px solid #28364f;
-  color: #9bb1d3;
-  font: 560 0.75rem/1 var(--sans);
+  color: #b7c8e4;
+  font: 540 0.75rem/1 var(--sans);
 }
-.win-bar i { width: 0.58rem; height: 0.58rem; border-radius: 50%; background: #465878; }
-.win-bar i:first-child { background: #ff8c9e; }
-.win-bar i:nth-child(2) { background: #ffcb75; }
-.win-bar i:nth-child(3) { background: #50e5c4; }
-.win-bar b { margin-left: 0.55rem; font-weight: 560; }
+.win-title { display: inline-flex; align-items: center; gap: 0.45rem; min-width: 0; }
+.win-title img { width: 14px; height: 14px; border-radius: 3px; flex: none; object-fit: contain; }
+.win-title b { font-weight: 540; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.win-ctl {
+  width: 5.25rem;
+  height: 1.5rem;
+  flex: none;
+  fill: none;
+  stroke: #8ea4c7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.88;
+}
 .screen-stage {
   display: block;
   aspect-ratio: 1280 / 906;
