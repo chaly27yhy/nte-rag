@@ -1,3 +1,62 @@
+const COVERS = {
+  nitsa: { src: "./app/web/nitsa.png", label: "同人封面 · 妮夏", cls: "" },
+  yiluoyi: { src: "./app/web/yiluoyi.png", label: "同人封面 · 伊洛伊", cls: "is-yiluoyi" },
+  blackbird: { src: "./app/web/blackbird.png", label: "同人封面 · 黑羽", cls: "is-blackbird" },
+  nanally: { src: "./app/web/nanally.png", label: "同人封面 · 娜娜莉", cls: "is-nanally" },
+  akane: { src: "./app/web/akane.png", label: "同人封面 · 明音凛", cls: "is-akane" },
+  mintcat: { src: "./app/web/mintcat.png", label: "同人封面 · 薄荷猫", cls: "is-mascot" }
+};
+
+let manualCover = false;
+const root = document.documentElement;
+const heroArt = document.getElementById("hero-art");
+const heroImg = document.getElementById("hero-art-img");
+const heroCredit = document.getElementById("hero-credit");
+const coverButtons = Array.from(document.querySelectorAll("#hero-covers [data-cover]"));
+const themeToggle = document.getElementById("theme-toggle");
+
+function applyCover(key, fromUser = false) {
+  if (!Object.hasOwn(COVERS, key)) return;
+  const info = COVERS[key];
+  if (fromUser) manualCover = true;
+  root.dataset.scene = key;
+  heroArt.className = info.cls ? "hero-art " + info.cls : "hero-art";
+  heroImg.src = info.src;
+  heroCredit.textContent = info.label;
+  coverButtons.forEach(btn => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.cover === key));
+  });
+}
+
+function applyTheme(theme, persist = true) {
+  const next = theme === "light" ? "light" : "dark";
+  root.dataset.theme = next;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", next === "light" ? "#eef2f8" : "#0e1422");
+  if (themeToggle) {
+    themeToggle.setAttribute("aria-label", next === "light" ? "切换到深色主题" : "切换到浅色主题");
+  }
+  if (!manualCover) {
+    applyCover(next === "light" ? "yiluoyi" : "nitsa", false);
+  }
+  if (persist) {
+    try { localStorage.setItem("nte-home-theme", next); } catch {}
+  }
+}
+
+coverButtons.forEach(btn => {
+  btn.addEventListener("click", () => applyCover(btn.dataset.cover, true));
+});
+
+if (themeToggle) {
+  themeToggle.addEventListener("click", () => {
+    applyTheme(root.dataset.theme === "light" ? "dark" : "light", true);
+  });
+}
+
+applyTheme(root.dataset.theme === "light" ? "light" : "dark", false);
+
+/* 界面预览 6 页签切换（保持无障碍与 hash 同步） */
 const viewList = document.querySelector(".view-list");
 const tabs = Array.from(viewList.querySelectorAll("[data-view]"));
 const panels = tabs.map(tab => document.getElementById(tab.dataset.view));
@@ -59,15 +118,55 @@ selectView(0);
 restoreFragment();
 window.addEventListener("hashchange", restoreFragment);
 
-menu.addEventListener("click", event => {
-  if (event.target.closest("nav a")) menu.open = false;
-});
-document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && menu.open) {
-    menu.open = false;
-    menu.querySelector("summary").focus();
-  }
-});
-document.addEventListener("click", event => {
-  if (menu.open && !menu.contains(event.target)) menu.open = false;
-});
+/* 截图点击放大灯箱 */
+const LIGHTBOX_SHOTS = {
+  "./docs/screenshots/v2/home.png": "./docs/screenshots/v2/home.png",
+  "./docs/screenshots/v2/compare.png": "./docs/screenshots/v2/compare.png",
+  "./docs/screenshots/v2/timeline.png": "./docs/screenshots/v2/timeline.png",
+  "./docs/screenshots/v2/library.png": "./docs/screenshots/v2/library.png",
+  "./docs/screenshots/v2/health.png": "./docs/screenshots/v2/health.png",
+  "./docs/screenshots/v2/appearance.png": "./docs/screenshots/v2/appearance.png"
+};
+const lightbox = document.getElementById("lightbox");
+const lbImg = document.getElementById("lightbox-img");
+const lbCaption = document.getElementById("lightbox-caption");
+const lbRaw = document.getElementById("lightbox-raw");
+const lbClose = document.getElementById("lightbox-close");
+
+if (lightbox && typeof lightbox.showModal === "function") {
+  document.querySelectorAll("[data-lightbox]").forEach(link => {
+    link.addEventListener("click", event => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      const key = link.getAttribute("data-lightbox");
+      if (!key || !Object.hasOwn(LIGHTBOX_SHOTS, key)) return;
+      event.preventDefault();
+      const safeSrc = LIGHTBOX_SHOTS[key];
+      const thumb = link.querySelector("img");
+      lbImg.src = safeSrc;
+      lbImg.alt = thumb ? thumb.alt : "";
+      lbCaption.textContent = link.getAttribute("data-caption") || "界面实拍";
+      lbRaw.href = safeSrc;
+      lightbox.showModal();
+    });
+  });
+  if (lbClose) lbClose.addEventListener("click", () => lightbox.close());
+  lightbox.addEventListener("click", event => {
+    if (event.target === lightbox) lightbox.close();
+  });
+}
+
+/* 手机导航菜单 */
+if (menu) {
+  menu.addEventListener("click", event => {
+    if (event.target.closest("nav a")) menu.open = false;
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && menu.open) {
+      menu.open = false;
+      menu.querySelector("summary").focus();
+    }
+  });
+  document.addEventListener("click", event => {
+    if (menu.open && !menu.contains(event.target)) menu.open = false;
+  });
+}
