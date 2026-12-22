@@ -400,10 +400,24 @@ class RagEngine:
         if stat and not (scope.current or scope.targets or versioning.OTHER_SERVER.search(question)):
             name, stat_field = stat[1].removesuffix("的"), stat[2]
 
+            def _has_max_stat_phrase(text: str, field_name: str) -> bool:
+                if not field_name:
+                    return False
+                pos = 0
+                while True:
+                    idx = text.find(field_name, pos)
+                    if idx < 0:
+                        return False
+                    before = text[max(0, idx - 6):idx].rsplit("\n", 1)[-1]
+                    after = text[idx + len(field_name):idx + len(field_name) + 6].split("\n", 1)[0]
+                    if "满级" in before or "最高" in before or "满级" in after:
+                        return True
+                    pos = idx + 1
+
             def same_level(row):
                 text = row.get("title", "") + " " + (row.get("answer") or row.get("text") or "")
                 return (name in text and stat_field in text and versioning.same_region("国服", text)
-                        and re.search(r"(?:满级|最高).{0,4}" + stat_field + "|" + stat_field + r".{0,4}满级", text))
+                        and _has_max_stat_phrase(text, stat_field))
 
             facts = [f for f in facts if same_level(f)]
             chunks = [c for c in chunks if same_level(c)]

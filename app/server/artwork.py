@@ -13,17 +13,35 @@ SLOTS = ("avatar", "cover")
 BUILTIN_PORTRAITS = ("nitsa", "yiluoyi", "blackbird", "nanally", "akane", "mintcat")
 # 只识别下列本机文件或内置封面。不扫描其他文件，不接受来自页面的路径或外链。
 PORTRAITS = (*BUILTIN_PORTRAITS, "jiuyuan", "sakiri")
+_SLOT_FILES = {
+    "avatar": "avatar.png",
+    "cover": "cover.png",
+}
+_PORTRAIT_FILES = {
+    "nitsa": "nitsa.png",
+    "yiluoyi": "yiluoyi.png",
+    "blackbird": "blackbird.png",
+    "nanally": "nanally.png",
+    "akane": "akane.png",
+    "mintcat": "mintcat.png",
+    "jiuyuan": "jiuyuan.png",
+    "sakiri": "sakiri.png",
+}
+_BUILTIN_FILES = {key: _PORTRAIT_FILES[key] for key in BUILTIN_PORTRAITS}
 MAX_BYTES = 4 * 1024 * 1024
 MAX_EDGE = 2048
 NO_CACHE = {"Cache-Control": "private, no-store"}
 
 
 def _target(slot: str, *, reading: bool = False) -> Path:
-    if slot not in SLOTS and not (reading and slot in PORTRAITS):
+    filename = _SLOT_FILES.get(slot)
+    if filename is None and reading:
+        filename = _PORTRAIT_FILES.get(slot)
+    if filename is None:
         raise HTTPException(404, "没有这个图片位置")
     base = paths.data_dir().resolve()
     folder = base / "artwork"
-    target = folder / f"{slot}.png"
+    target = folder / filename
     if folder.resolve() != folder or target.is_symlink():
         raise HTTPException(400, "请使用本地图片文件")
     return target
@@ -64,9 +82,10 @@ def _save(target: Path, data: bytes) -> None:
 
 
 def _builtin_file(slot: str) -> Path | None:
-    if slot not in BUILTIN_PORTRAITS:
+    filename = _BUILTIN_FILES.get(slot)
+    if filename is None:
         return None
-    candidate = paths.web_root() / f"{slot}.png"
+    candidate = paths.web_root() / filename
     return candidate if candidate.is_file() else None
 
 

@@ -350,6 +350,55 @@ def live_intent(question, scope):
     return ""
 
 
+_POOL_PREFIX_WORDS = (
+    "《异环》", "《异环", "异环》", "能抽谁", "有哪些", "请问", "异环", "国服", "版本",
+    "目前", "最新", "当前", "当期", "本期", "这个", "本次", "这次", "这期", "现在", "今天",
+    "限定", "角色", "有谁", "什么", "版", "的",
+)
+_POOL_SUFFIX_WORDS = (
+    "什么时候", "哪几位", "哪些", "什么", "角色", "哪位", "何时", "几号", "几点", "哪天",
+    "结束", "截止", "开始", "开启", "时间", "的", "是", "到", "有", "都", "能", "谁",
+    "抽", "里", "呢", "?", "？", "。",
+)
+_VER_HEAD = re.compile(r"[vV]?\d+\.\d+")
+
+
+def _is_generic_pool_query(q: str) -> bool:
+    pos, n = 0, len(q)
+    while pos < n:
+        if q.startswith("卡池", pos) or q.startswith("棋盘", pos):
+            rest = pos + 2
+            while rest < n:
+                matched = False
+                for w in _POOL_SUFFIX_WORDS:
+                    if q.startswith(w, rest):
+                        rest += len(w)
+                        matched = True
+                        break
+                if not matched:
+                    break
+            if rest == n:
+                return True
+        m = _VER_HEAD.match(q, pos)
+        if m:
+            pos = m.end()
+            continue
+        matched = False
+        for w in _POOL_PREFIX_WORDS:
+            if q.startswith(w, pos):
+                pos += len(w)
+                matched = True
+                break
+        if not matched:
+            return False
+    return False
+
+
+def _has_server_open_phrase(q: str) -> bool:
+    idx = q.find("服务器")
+    return idx >= 0 and "开放" in q[idx + 3:]
+
+
 def answer(question, scope, subject, events, now):
     """仅接管能与官网小节一一对上的单问。交叉版本、比较和区服查询保留原有检索。"""
     q = _compact(question)
@@ -440,8 +489,7 @@ def answer(question, scope, subject, events, now):
                     and all(n in {s.casefold() for s in e["subjects"]} for n in names)]
         else:
             # 没有对应角色时，不能把本期任意卡池的结束时间答给另一位角色。
-            if not re.fullmatch(r"(?:请问|《?异环》?|国服|[vV]?\d+\.\d+|版本?|的|目前|最新|当[前期]|本期|这个|本次|这次|这期|现在|今天|限定|角色|有谁|有哪些|什么|能抽谁)*(?:卡池|棋盘)"
-                                r"(?:的|是|到|有|都|能|哪些|什么|角色|谁|哪位|哪几位|抽|何时|几号|几点|哪天|什么时候|结束|截止|开始|开启|时间|里|呢|[?？。])*", q):
+            if not _is_generic_pool_query(q):
                 return None
             rows = [e for e in recent if e["kind"] == "卡池" and (
                 (scope.targets and not scope.active_period) or e["start"] <= now < e["end"])]
@@ -468,7 +516,7 @@ def answer(question, scope, subject, events, now):
         note = "延期追加需满足对应条件，不能从原计划推算最终金额。" if delays else ""
         return reply("公告按项目说明了补偿。" + note,
                      *(gifts[:1] + delays[:1]))
-    elif re.search(r"开服|维护|停服|服务器.*开放", q) and re.search(r"实际|几时|几点|何时|什么时候|延迟|延期|时间|开了吗|开服了|结束", q):
+    elif (re.search(r"开服|维护|停服", q) or _has_server_open_phrase(q)) and re.search(r"实际|几时|几点|何时|什么时候|延迟|延期|时间|开了吗|开服了|结束", q):
         if re.search(r"原定|计划|预定|原本", q):
             original = next((r for r in events if r["kind"] == "维护" and "不停服" not in r["title"]
                              and any(r["url"] == x["url"] or r["key"] == x["revises"] for x in recent)), None)

@@ -93,13 +93,24 @@ function numberValue(id, fallback) {
  * 以前非聊天的调用点都是直接拼 `error.message`，用户看到的是服务端的原始报文
  * （中文长句、甚至整个 JSON）；这里复用 humanizeError 的分类结论，只取标题与建议。
  */
+function stripHtmlTags(html) {
+  let out = '', inTag = false;
+  for (let i = 0; i < html.length; i++) {
+    const ch = html[i];
+    if (ch === '<') inTag = true;
+    else if (ch === '>') inTag = false;
+    else if (!inTag) out += ch;
+  }
+  return out.trim();
+}
+
 function describeError(error) {
   const raw = String((error && error.message) || error || '未知错误');
   const box = humanizeError(error);
   const title = (box.match(/<div class="err-title">([\s\S]*?)<\/div>/) || [])[1] || '';
   const hint = (box.match(/<div class="err-hint">([\s\S]*?)<\/div>/) || [])[1] || '';
-  const plainTitle = title.replace(/<[^>]*>/g, '').trim();
-  const plainHint = hint.replace(/<[^>]*>/g, '').trim();
+  const plainTitle = stripHtmlTags(title);
+  const plainHint = stripHtmlTags(hint);
   if (plainTitle && plainTitle !== '请求失败') {
     return plainHint ? plainTitle + '——' + plainHint : plainTitle;
   }

@@ -66,6 +66,13 @@ def _comparable(a, b):
         return False
 
 
+def _matches_field_prefix(text: str, name: str, field: str) -> bool:
+    if not text.startswith(name):
+        return False
+    rest = text[len(name):].lstrip()
+    return rest.startswith(f"的{field}为：") or rest.startswith(f"的{field}为:")
+
+
 def summary(intent, evidence):
     """只有标题、模板、对象都一致且无冲突，才把字段提到正文开头。"""
     if not intent:
@@ -79,7 +86,7 @@ def summary(intent, evidence):
         value = consistency.value_body(text)
         if (item["kind"] != "fact" or item["status"] != "active" or not item["url"]
                 or _key(item["title"]) != name + "·" + field
-                or not re.match(re.escape(name) + r"\s*的" + field + r"为[：:]", text)
+                or not _matches_field_prefix(text, name, field)
                 or not re.fullmatch(r"[\w ·，、/（）—-]{1,60}", value)):
             return ""
         values.append(value)

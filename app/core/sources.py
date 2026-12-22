@@ -23,7 +23,7 @@ from .curation import paused_reason
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urljoin, urlsplit
 
 from . import ntestation, provenance, secrets, wiki_api, wywyx
 from .fetch import Fetcher, extract_content, extract_links
@@ -842,8 +842,14 @@ def _fetch_page(
         if getattr(result, "truncated", False) is True:
             _report_drop(on_drop, "官网正文未下载完整，已跳过")
             return None
-        key = provenance.article_key(result.final_url or url)
-        if not key.startswith("yh.wanmei.com/") or key != provenance.article_key(url):
+        final_url = result.final_url or url
+        parsed = urlsplit(final_url)
+        key = provenance.article_key(final_url)
+        if (parsed.scheme not in ("http", "https")
+                or (parsed.hostname or "").lower() != "yh.wanmei.com"
+                or not re.fullmatch(r"/(?:m/)?news/[^/]+/\d{8}/\d+\.html", parsed.path)
+                or not key
+                or key != provenance.article_key(url)):
             _report_drop(on_drop, "官网链接跳转到其他页面，已跳过")
             return None
     if source.get("id") == "gamersky_handbook" and re.search(r"视频|实况录像|直播回放", result.title or fallback_title):
