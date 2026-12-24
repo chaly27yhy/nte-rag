@@ -62,7 +62,7 @@ typing_extensions==4.16.0
 typing_inspection==0.4.5
 tzdata==2026.6
 tzlocal==5.4.5
-urllib3==2.8.0
+urllib3==2.8.1
 
 # proxy_tools 是 pywebview 的传递依赖。PyPI 的 0.1.0 仅发布 sdist；在全新 venv 中
 # pip 正常构建 wheel 后会安装 .dist-info，importlib.metadata.version("proxy_tools")
