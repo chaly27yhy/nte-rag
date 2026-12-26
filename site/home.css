@@ -369,6 +369,45 @@ html[data-theme="light"] #theme-toggle:hover { background: var(--lilac-fill); }
   border: 1px solid var(--border);
   color: var(--text-dim);
 }
+.hero-freshness {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.24rem;
+  max-width: 100%;
+  margin-top: 0.72rem;
+  padding: 0.48rem 0.78rem;
+  border-radius: 10px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  line-height: 1.48;
+}
+.hero-freshness .freshness-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.18rem 0.55rem;
+}
+.hero-freshness .freshness-ver {
+  font-weight: 700;
+  color: var(--mint-soft);
+}
+.hero-freshness code {
+  font-size: 0.78rem;
+  padding: 0.06em 0.34em;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+.hero-freshness a {
+  color: var(--mint-soft);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+  text-decoration-color: var(--mint-edge);
+  white-space: nowrap;
+}
+.hero-freshness a:hover { color: var(--text); text-decoration-color: currentColor; }
 .hero-covers {
   display: inline-flex;
   flex-wrap: wrap;
