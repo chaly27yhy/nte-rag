@@ -422,6 +422,8 @@ class Library:
             snapshots.validate(work._conn)
             items = delta(original, records(work), report)
             state = self._state(work, labels[mode], before, items, report, mode in ("official", "sources"))
+            if report.get("import_notice"):
+                state["import_notice"] = report["import_notice"]
             state["mode"] = mode
             state["scheduled"] = bool(scheduled)
             state["snapshot"] = snapshot

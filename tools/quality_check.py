@@ -3600,9 +3600,17 @@ def test_release_assets() -> None:
         "*.ps1   text eol=lf" in attrs_text and "*.png   binary" in attrs_text and "* text=auto eol=lf" in attrs_text,
     )
 
-    from tools.release_checks import ASSETS, MANIFEST, check_batch, manifest_text
+    from tools.release_checks import ASSETS, MANIFEST, check_batch, check_metadata, manifest_text
     from tempfile import TemporaryDirectory
     import zipfile
+
+    name = "首页版本、内置批次、公告截止日与全新装库的文档和事实数一致"
+    try:
+        details = check_metadata()
+    except (ValueError, OSError) as exc:
+        check(name, False, str(exc))
+    else:
+        check(name, True, details)
 
     with TemporaryDirectory() as scratch:
         sample = Path(scratch)

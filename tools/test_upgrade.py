@@ -7,11 +7,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
+from app import __version__
 from app.config import Config
 from app.core import consistency, decisions, editions, ingest, library, provenance, search
 from app.core.fetch import FetchResult
 from app.core.rag import RagEngine
 from app.core.store import KnowledgeBase
+from tools.release_checks import check_homepage_metadata
 from tools.release_seed import write_release_seed
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +63,26 @@ class UpgradeCases(TemporaryLibrary):
                 self.assertEqual(live.stats()[k], count)
                 self.assertEqual(live.stats()[k], self.kb.stats()[k])
         self.assertNotIn("wiki.biligame.com/yh/", self.release.read_text(encoding="utf8"))
+
+    def test_homepage_metadata_rejects_stale_or_missing_fields(self):
+        self.load()
+        html = (ROOT / "index.html").read_text(encoding="utf-8")
+        check_homepage_metadata(html, self.kb)
+        stats = self.kb.stats()
+        for label, value in [
+            ("版本", f"v{__version__}"), ("批次", self.kb.get_meta("data_edition")),
+            ("公告截止日", self.kb.latest_notice_date()), ("文档数", f"{stats['documents']} 篇资料"),
+            ("事实数", f"{stats['facts']} 条事实"),
+        ]:
+            with self.subTest(field=label), self.assertRaisesRegex(ValueError, label):
+                # 其它位置保留正确值也不能掩盖首页展示错误。
+                check_homepage_metadata(html.replace(value, "1" + value) + f"<p>{value}</p>", self.kb)
+        for page in ("", html + html):
+            with self.assertRaisesRegex(ValueError, "hero-freshness"):
+                check_homepage_metadata(page, self.kb)
+        self.kb.set_meta("data_as_of", "2000-01-01")
+        with self.assertRaisesRegex(ValueError, "as_of"):
+            check_homepage_metadata(html, self.kb)
 
     def test_reviewed_edition_clears_queue_and_adds_pity_rule(self):
         self.load()

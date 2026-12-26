@@ -787,6 +787,15 @@ summary::-webkit-details-marker { display: none; }
 .footer-meta { max-width: 34rem; }
 .footer-brand { font-size: 1.1rem; }
 .footer p { color: var(--text-dim); font-size: 0.83rem; line-height: 1.65; margin-top: 0.65rem; }
+.footer-related { display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; }
+.footer-related a {
+  color: var(--text-mute);
+  line-height: 2;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 0.25em;
+}
+.footer-related a:hover { color: var(--mint-soft); text-decoration-color: currentColor; }
 .footer nav { display: flex; flex-wrap: wrap; gap: 0.35rem 1.3rem; }
 .footer nav a {
   display: inline-flex;

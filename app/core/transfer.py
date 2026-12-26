@@ -41,6 +41,36 @@ def _day(text: str) -> str:
     return date.fromisoformat(_text(text, 10)).isoformat()
 
 
+def _skipped_fields(data: dict) -> tuple[dict, str]:
+    """只统计被忽略的字段，不解析排期或采信包内的复核结果。"""
+    skipped = {}
+    details = []
+    for key, label in (("events", "排期"), ("reviewed_documents", "文档复核结论"),
+                       ("reviewed_facts", "事实复核结论")):
+        rows = data.get(key, [])
+        if not isinstance(rows, list):
+            skipped[key] = None
+            details.append(f"{label}（格式无效）")
+        elif rows:
+            skipped[key] = len(rows)
+            details.append(f"{label} {len(rows)} 项")
+    # 随包数据还可能在单篇文档或单条事实中携带复核标记。
+    flags = 0
+    for row in data.get("documents", []) + data.get("facts", []):
+        if not isinstance(row, dict):
+            continue
+        if "review" in row:
+            flags += 1
+        meta = row.get("meta")
+        if isinstance(meta, dict) and "review" in meta:
+            flags += 1
+    if flags:
+        skipped["review"] = flags
+        details.append(f"条目复核标记 {flags} 项")
+    message = "已跳过" + "、".join(details) + "。" if details else ""
+    return skipped, message
+
+
 def parse(raw: bytes) -> dict:
     if not raw or len(raw) > MAX_BYTES:
         raise ValueError("请选择不超过 8 MB 的 JSON 资料增量包")
@@ -55,9 +85,16 @@ def parse(raw: bytes) -> dict:
         raise ValueError("资料批次编号无效")
     date.fromisoformat(edition[3:11])
     docs, facts = data.get("documents", []), data.get("facts", [])
-    if not (isinstance(docs, list) and isinstance(facts, list) and 0 < len(docs) + len(facts) <= 3000):
-        raise ValueError("每批需包含 1 至 3000 条资料")
-    return dict(edition=edition, documents=docs, facts=facts, digest=hashlib.sha256(raw).hexdigest())
+    if not (isinstance(docs, list) and isinstance(facts, list) and len(docs) + len(facts) <= 3000):
+        raise ValueError("手动导入每批需包含 1 至 3000 条文档或事实")
+    skipped, detail = _skipped_fields(data)
+    if not docs and not facts:
+        raise ValueError("资料包没有可导入的文档或事实。" + detail)
+    notice = None
+    if skipped:
+        notice = {"skipped": skipped, "message": "手动导入只接收文档和事实，新增资料需在本机复核。" + detail}
+    return dict(edition=edition, documents=docs, facts=facts, digest=hashlib.sha256(raw).hexdigest(),
+                import_notice=notice)
 
 
 def import_pack(kb: KnowledgeBase, raw: bytes) -> dict:
@@ -68,7 +105,8 @@ def import_pack(kb: KnowledgeBase, raw: bytes) -> dict:
     old = kb.get_meta(key)
     if old and old != payload["digest"]:
         raise ValueError("已有同名、不同内容的本地批次，请核对来源与版本")
-    report = dict(edition=edition, duplicates=0, conflicts=0, documents=0, facts=0, skipped=[])
+    report = dict(edition=edition, duplicates=0, conflicts=0, documents=0, facts=0, skipped=[],
+                  import_notice=payload["import_notice"])
     existing = {provenance.article_key(row[0]): row[1] for row in kb._conn.execute(
         "SELECT url,content_hash FROM documents")}
     for doc in payload["documents"]:

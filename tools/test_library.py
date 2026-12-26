@@ -50,6 +50,46 @@ class PreviewCases(TemporaryLibrary):
         self.lib.review(1, "keep")
         self.assertFalse(self.lib.status()["review"])
 
+    def test_manual_import_of_bundled_json_skips_schedules_and_reviews(self):
+        updates = SEED.parent / "updates"
+        for edition, added, skipped in [
+            ("cn-20261221.1", 6, {"events": 15, "review": 6}),
+            ("cn-20261222.1", 1, {"reviewed_documents": 6, "reviewed_facts": 4, "review": 1}),
+        ]:
+            raw = (updates / (edition + ".json")).read_bytes()
+            state = self.lib.prepare("pack", raw=raw)
+            notice = state["import_notice"]
+            self.assertEqual(notice["skipped"], skipped)
+            self.assertIn("只接收文档和事实", notice["message"])
+            self.assertIn("排期 15 项" if "events" in skipped else "文档复核结论 6 项、事实复核结论 4 项",
+                          notice["message"])
+            self.assertEqual(self.lib.status()["pending"]["import_notice"], notice)
+            self.assertEqual(state["summary"], {"added": added})
+            self.assertFalse(state["errors"])
+            self.lib.apply(state["token"])
+            replay = self.lib.prepare("pack", raw=raw)
+            self.assertFalse(replay["token"])
+            self.assertEqual(replay["import_notice"], notice)
+            self.assertEqual(replay["duplicates"], added)
+        self.assertFalse(self.kb.get_meta("events"))
+        self.assertFalse(self.kb.get_meta("data_edition"))
+        self.assertFalse(player.timeline(self.kb))
+        self.assertFalse(self.kb.latest_notice_date())
+        self.assertEqual(len(self.lib.status()["document_review"]), 4)
+        self.assertEqual(len(self.lib.status()["review"]), 3)
+
+    def test_skipped_metadata_is_never_echoed_or_used_as_input(self):
+        data = dict(json.loads(pack()), events={"title": "untrusted"}, reviewed_documents=[], reviewed_facts=[])
+        state = self.lib.prepare("pack", raw=json.dumps(data).encode())
+        self.assertEqual(state["import_notice"]["skipped"], {"events": None})
+        self.assertIn("格式无效", state["import_notice"]["message"])
+        self.assertNotIn("untrusted", json.dumps(state))
+        self.lib.cancel(state["token"])
+        data.update(events=[{}], reviewed_facts=["abc", "def"], facts=[])
+        with self.assertRaisesRegex(ValueError, "没有可导入的文档或事实。已跳过排期 1 项、事实复核结论 2 项"):
+            self.lib.prepare("pack", raw=json.dumps(data).encode())
+        self.assertFalse(self.lib.status()["pending"])
+
     def test_conflict_and_isolation(self):
         self.kb.add_fact(title="样本·初始攻击", answer="75", source_type="manual")
         preview = self.lib.prepare("pack", raw=pack())
@@ -187,6 +227,7 @@ class TransferCases(TemporaryLibrary):
         self.assertNotIn("私人".encode(), raw)
         self.assertNotIn("source_type", pack["facts"][0])
         preview = self.receiver.prepare("pack", raw=raw)
+        self.assertNotIn("import_notice", preview)
         self.assertEqual(preview["summary"], {"added": 2})
         self.assertEqual(self.target.stats()["facts"], 0)
         self.receiver.apply(preview["token"])

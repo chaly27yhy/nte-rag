@@ -24,7 +24,6 @@
         var saved = localStorage.getItem("nte-home-theme");
         if (saved === "light" || saved === "dark") {
           document.documentElement.dataset.theme = saved;
-          document.documentElement.dataset.scene = saved === "light" ? "yiluoyi" : "nitsa";
         }
       } catch (e) {}
     })();
@@ -135,7 +134,7 @@
           </div>
           <div class="stat-item tone-lilac">
             <span class="stat-num">数据分离</span>
-            <span class="stat-label">官网同步与增量包，更新免重装程序</span>
+            <span class="stat-label">同步官网公告，离线分享文档和事实</span>
           </div>
           <div class="stat-item tone-gold">
             <span class="stat-num">出处可核</span>
@@ -163,7 +162,7 @@
           <article class="bento-card tone-mint">
             <div class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#layers"/></svg></div>
             <h3>客户端与数据包分离</h3>
-            <p>程序本体、资料批次与个人 <code>data\</code> 彻底解耦。开启官网跟进或导入增量包，更新公告与卡池免重下程序。</p>
+            <p>程序随附经过审校的资料批次。官网同步可跟进新公告和有原文依据的排期，手动导入可在两台电脑间分享文档和事实。</p>
           </article>
           <article class="bento-card tone-lilac">
             <div class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#columns"/></svg></div>
@@ -267,7 +266,7 @@
           <div class="panel-copy">
             <p class="panel-label">预览、复核与快照</p>
             <h3>先看差异，再决定是否合并</h3>
-            <p>检查官网更新或导入增量包时，先预览新增、重复与分歧条目。确认合并前自动保存整库快照，随时可以校验并回退，也支持勾选导出小批量资料互合。</p>
+            <p>在「资料维护」检查官网公告或导入增量包时，可预览新增、重复、分歧和跳过项。确认合并前自动保存整库快照，方便回退。也可勾选少量资料导出分享。</p>
             <div class="panel-links">
               <a class="source" href="./docs/screenshots/v2/multisource.png"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg>查看多源对照实拍</a>
             </div>
@@ -340,7 +339,7 @@
           <li id="联网补查和更新资料">
             <span class="step-no">03</span>
             <h3>官网跟进与分离升级</h3>
-            <p>日常新公告用「自动跟进官网」或导入增量包更新。以后升级客户端只需替换程序目录，原样保留旁边的 <code>data\</code>。</p>
+            <p>新公告用「自动跟进官网」或「立即同步」。手动导入的文档和事实需在本机复核，包内排期与复核结论会跳过。</p>
           </li>
         </ol>
         <div class="upgrade-banner">
@@ -390,6 +389,10 @@
       <div class="footer-meta">
         <a class="brand footer-brand" href="#top"><img src="./app/web/icon.png" width="30" height="30" alt=""><span>NTE<span class="brand-dash">-</span>RAG</span></a>
         <p>《异环》非官方粉丝自制开源工具，代码采用 MIT 协议。薄荷猫图标与读书薄荷猫基于作者 AI 参考重绘；5 张角色封面为开发期 ImageGen 独立生成（非作者自制），均不适用 MIT，仅限非盈利展示。</p>
+        <p class="footer-related">
+          <a href="https://chaly27yhy.github.io/chaly27-site/">茶理的小站</a>
+          <a href="https://github.com/chaly27yhy/nte-auto-music">《异环》钢琴与吉他自动弹奏工具</a>
+        </p>
       </div>
       <nav aria-label="项目相关链接">
         <a href="https://github.com/chaly27yhy/nte-rag#readme">项目文档</a>

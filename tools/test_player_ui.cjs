@@ -11,7 +11,7 @@ const template = readFileSync(path.join(web, 'index.html'), 'utf8');
 const source = Array.from(template.matchAll(/<script src="\/([a-z-]+\.js)"><\/script>/g),
   match => readFileSync(path.join(web, match[1]), 'utf8')).join('\n');
 
-function page(services = {}) {
+function mockDocument() {
   const controls = new Map();
   const doc = { addEventListener() {}, querySelectorAll: () => [], contains: () => true };
   function element(id) {
@@ -41,13 +41,133 @@ function page(services = {}) {
   doc.documentElement = Object.assign(element('html'), {
     dataset: {}, style: {setProperty(name, value) { this[name] = value; }}
   });
+  return doc;
+}
+
+function page(services = {}) {
+  const doc = mockDocument();
   const context = vm.createContext({
     document: doc, window: { addEventListener() {} }, URL, URLSearchParams, services,
     AbortController, DOMException, TextDecoder, setTimeout, clearTimeout
   });
   vm.runInContext(source, context);
-  return { element, run: js => vm.runInContext(js, context) };
+  return { element: doc.getElementById, run: js => vm.runInContext(js, context) };
 }
+
+// 真实主页脚本，分别控制解码和绘制时机，避免用计时器猜测图片何时加载完。
+function homePage(theme = 'dark', canDecode = true) {
+  const document = mockDocument();
+  const element = document.getElementById;
+  const layers = [element('hero-art-a'), element('hero-art-b')];
+  layers[0].src = './app/web/nitsa.png';
+  layers[0].alt = element('hero-credit').textContent = '同人封面 · 妮夏';
+  layers[0].classList.add('is-active');
+  layers[1].setAttribute('aria-hidden', 'true');
+  document.documentElement.dataset = { theme, scene: 'nitsa' };
+  const buttons = ['nitsa', 'yiluoyi', 'blackbird'].map(cover =>
+    Object.assign(element(cover), { dataset: { cover } }));
+  document.querySelectorAll = selector => selector === '#hero-covers [data-cover]' ? buttons : [];
+  document.querySelector = selector => selector === '.view-list' ? { ...element('views'), querySelectorAll: () => [] } : null;
+  const pending = new Map();
+  const frames = [];
+  const Image = canDecode ? class {
+    decode() {
+      return new Promise((resolve, reject) => pending.set(this.src, { resolve, reject }));
+    }
+  } : class {
+    set src(url) { pending.set(url, { resolve: this.onload, reject: this.onerror }); }
+  };
+  vm.runInNewContext(readFileSync(path.join(__dirname, '../site/home.js'), 'utf8'), {
+    document, Image, HTMLDetailsElement: class {}, requestAnimationFrame: fn => frames.push(fn),
+    window: { location: { hash: '' }, addEventListener() {} }
+  });
+  return {
+    click: key => element(key).listeners.click(),
+    async load(key, ok = true) {
+      const src = './app/web/' + key + '.png';
+      const job = pending.get(src);
+      assert.ok(job, '应有待加载的图片 ' + key);
+      pending.delete(src);
+      if (ok) job.resolve();
+      else job.reject(new Error('decode failed'));
+      await new Promise(resolve => setImmediate(resolve));
+    },
+    paint() { frames.splice(0).forEach(fn => fn()); },
+    expectCover(key, label) {
+      const active = layers.filter(layer => layer.classList.contains('is-active'));
+      assert.equal(active.length, 1);
+      assert.equal(active[0].src, './app/web/' + key + '.png');
+      assert.equal(active[0].alt, '同人封面 · ' + label);
+      for (const layer of layers) assert.equal(layer.getAttribute('aria-hidden'), layer === active[0] ? null : 'true');
+      assert.equal(element('hero-credit').textContent, active[0].alt);
+      assert.equal(document.documentElement.dataset.scene, key);
+      for (const btn of buttons) assert.equal(btn.getAttribute('aria-pressed'), String(btn.dataset.cover === key));
+    }
+  };
+}
+
+test('主页封面 A → B → A 在解码期间或两帧之间均取消 B', async () => {
+  for (const decoded of [false, true]) {
+    const home = homePage();
+    home.click('nitsa');
+    home.click('yiluoyi');
+    if (decoded) {
+      await home.load('yiluoyi');
+      home.paint();
+    }
+    home.click('nitsa');
+    if (!decoded) await home.load('yiluoyi');
+    home.paint();
+    home.paint();
+    home.expectCover('nitsa', '妮夏');
+  }
+});
+
+test('主页封面解码失败保留原图，可重试，绘制前后选中状态跟随可见图层', async () => {
+  for (const canDecode of [true, false]) {
+    const home = homePage('dark', canDecode);
+    home.click('yiluoyi');
+    home.expectCover('nitsa', '妮夏');
+    await home.load('yiluoyi', false);
+    home.paint();
+    home.paint();
+    home.expectCover('nitsa', '妮夏');
+    home.click('yiluoyi');
+    await home.load('yiluoyi');
+    home.paint();
+    home.expectCover('nitsa', '妮夏');
+    home.paint();
+    home.expectCover('yiluoyi', '伊洛伊');
+  }
+});
+
+test('主页浅色首图加载失败或过期时不会覆盖当前选择', async () => {
+  const home = homePage('light');
+  await home.load('yiluoyi', false);
+  home.expectCover('nitsa', '妮夏');
+  home.click('yiluoyi');
+  home.click('blackbird');
+  await home.load('blackbird');
+  home.paint();
+  home.paint();
+  await home.load('yiluoyi', false);
+  home.expectCover('blackbird', '黑羽');
+});
+
+test('手动导入的跳过提示在合并前和去重后都可见，不误报联网失败', () => {
+  const state = { mode: 'pack', label: '本地增量', token: 'ready',
+    import_notice: { message: '手动导入只接收文档和事实。已跳过排期 15 项。<test>' } };
+  const { run } = page({ state });
+  for (const token of ['ready', '']) {
+    state.token = token;
+    const html = run('renderProposal(services.state)');
+    assert.match(html, /已跳过排期 15 项。&lt;test&gt;/);
+    assert.doesNotMatch(html, /部分来源未能读取/);
+    assert.equal(html.includes('确认合并'), !!token);
+  }
+  delete state.import_notice;
+  assert.doesNotMatch(run('renderProposal(services.state)'), /已跳过/);
+});
 
 test('输入法确认候选词、普通回车、Shift+Enter', () => {
   let sent = 0;

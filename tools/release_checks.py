@@ -1,4 +1,4 @@
-"""核对 Windows 发行环境、同一批附件的校验清单和 ZIP 内容。"""
+"""核对首页发行信息、Windows 发行环境、同一批附件的校验清单和 ZIP 内容。"""
 
 import argparse
 import hashlib
@@ -9,12 +9,62 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from contextlib import closing
 from importlib import metadata
 from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ("NTE-RAG.exe", "NTE-RAG-onedir.zip")
 MANIFEST = "SHA256SUMS.txt"
+
+
+def check_homepage_metadata(html, kb):
+    """仅检查首页向玩家展示的批次信息，避免图标版本、注释或其它区域的旧值误通过。"""
+    from bs4 import BeautifulSoup
+    from app import __version__
+
+    blocks = BeautifulSoup(html, "html.parser").select(".hero-freshness")
+    if len(blocks) != 1:
+        raise ValueError("index.html 需要唯一的 .hero-freshness 资料区")
+    block = blocks[0]
+    text = block.get_text(" ", strip=True)
+    edition = kb.get_meta("data_edition")
+    if not edition:
+        raise ValueError("发行资料缺少内置批次号")
+    as_of = kb.get_meta("data_as_of")
+    cutoff = kb.latest_notice_date()
+    if not cutoff or cutoff != as_of:
+        raise ValueError(f"内置批次 {edition} 的 as_of={as_of} 与最新有效公告 {cutoff} 不一致")
+    stats = kb.stats()
+    fields = {
+        "版本": (f"v{__version__}", [tag.get_text(strip=True) for tag in block.select(".freshness-ver")]),
+        "批次": (edition, [tag.get_text(strip=True) for tag in block.select("code")]),
+        "公告截止日": (cutoff, re.findall(r"公告至\s*([^\s）)]+)", text)),
+        "文档数": (str(stats["documents"]), re.findall(r"(\S+)\s*篇资料", text)),
+        "事实数": (str(stats["facts"]), re.findall(r"(\S+)\s*条(?:有效)?事实", text)),
+    }
+    errors = [f"{label}应为 {expected}，实际为 {values}" for label, (expected, values) in fields.items()
+              if values != [expected]]
+    if errors:
+        raise ValueError("index.html 首页资料与发行数据不一致\n" + "\n".join(errors))
+    return " · ".join(f"{label} {expected}" for label, (expected, _) in fields.items())
+
+
+def check_metadata():
+    # 以发行包全新装库为准。归档中的暂停来源、重复和已撤回记录不能直接计数。
+    from app.config import Config
+    from app.core.ingest import load_seed
+    from app.core.store import KnowledgeBase
+    from tools.release_seed import write_release_seed
+
+    with tempfile.TemporaryDirectory(prefix="nte-metadata-") as folder:
+        work = Path(folder)
+        seed = write_release_seed(ROOT / "seed" / "seed_kb.json", work / "release.json")
+        with closing(KnowledgeBase(work / "knowledge.db")) as kb:
+            report = load_seed(kb, Config(path=work / "config.json"), seed)
+            if report["failed"] or report["skipped"]:
+                raise ValueError("发行资料未完整载入，无法核对首页数据")
+            return check_homepage_metadata((ROOT / "index.html").read_text(encoding="utf-8"), kb)
 
 
 def check_environment():
@@ -123,6 +173,7 @@ def check_batch(batch, extract_to=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("metadata", help="在临时库核对首页版本、内置批次、公告截止日和有效资料数")
     commands.add_parser("environment")
     commands.add_parser("manifest").add_argument("batch", type=Path)
     check = commands.add_parser("check")
@@ -132,7 +183,10 @@ def main():
     verify.add_argument("--port", type=int, required=True)
     verify.add_argument("--keep", action="store_true")
     args = parser.parse_args()
-    if args.action == "environment":
+    if args.action == "metadata":
+        sys.path.insert(0, str(ROOT))
+        print(check_metadata())
+    elif args.action == "environment":
         check_environment()
     elif args.action == "manifest":
         (args.batch / MANIFEST).write_text(manifest_text(args.batch), encoding="ascii", newline="\n")

@@ -24,15 +24,19 @@ const themeToggle = document.getElementById("theme-toggle");
 
 function loadCover(src) {
   if (preloaded.has(src)) return preloaded.get(src);
-  const promise = new Promise(resolve => {
+  const promise = new Promise((resolve, reject) => {
     const img = new Image();
-    img.src = src;
     if (typeof img.decode === "function") {
-      img.decode().then(() => resolve(true), () => resolve(false));
+      img.src = src;
+      img.decode().then(() => resolve(true), reject);
     } else {
       img.onload = () => resolve(true);
-      img.onerror = () => resolve(false);
+      img.onerror = reject;
+      img.src = src;
     }
+  }).catch(() => {
+    preloaded.delete(src);
+    return false;
   });
   preloaded.set(src, promise);
   return promise;
@@ -44,46 +48,44 @@ function setCoverPressed(key) {
   });
 }
 
-function applyCover(key, fromUser = false, instant = false) {
+async function applyCover(key, fromUser = false, instant = false) {
   if (!Object.hasOwn(COVERS, key)) return;
   const info = COVERS[key];
   if (fromUser) manualCover = true;
-  setCoverPressed(key);
+  // 重选当前封面也要取消正在解码或等待下一帧的切换。
+  const seq = ++coverSeq;
   if (key === currentCover && layers[activeLayer].getAttribute("src") === info.src) {
-    root.dataset.scene = key;
-    heroCredit.textContent = info.label;
+    setCoverPressed(currentCover);
     return;
   }
-  const seq = ++coverSeq;
-  const finish = () => {
+  const loaded = await loadCover(info.src);
+  if (seq !== coverSeq) return;
+  if (!loaded) {
+    setCoverPressed(currentCover);
+    return;
+  }
+  const outgoing = layers[activeLayer];
+  const nextIndex = activeLayer === 0 ? 1 : 0;
+  const incoming = layers[nextIndex];
+  incoming.className = info.cls ? "hero-layer " + info.cls : "hero-layer";
+  incoming.src = info.src;
+  incoming.alt = info.label;
+  const swap = () => {
     if (seq !== coverSeq) return;
-    const outgoing = layers[activeLayer];
-    const nextIndex = activeLayer === 0 ? 1 : 0;
-    const incoming = layers[nextIndex];
-    incoming.className = info.cls ? "hero-layer " + info.cls : "hero-layer";
-    incoming.src = info.src;
-    incoming.alt = info.label;
+    outgoing.classList.remove("is-active");
+    outgoing.setAttribute("aria-hidden", "true");
     incoming.removeAttribute("aria-hidden");
-    const swap = () => {
-      if (seq !== coverSeq) return;
-      outgoing.classList.remove("is-active");
-      outgoing.setAttribute("aria-hidden", "true");
-      incoming.classList.add("is-active");
-      activeLayer = nextIndex;
-      currentCover = key;
-      root.dataset.scene = key;
-      heroCredit.textContent = info.label;
-    };
-    if (instant) {
-      swap();
-    } else {
-      requestAnimationFrame(() => requestAnimationFrame(swap));
-    }
+    incoming.classList.add("is-active");
+    activeLayer = nextIndex;
+    currentCover = key;
+    root.dataset.scene = key;
+    heroCredit.textContent = info.label;
+    setCoverPressed(key);
   };
   if (instant) {
-    finish();
+    swap();
   } else {
-    loadCover(info.src).then(finish);
+    requestAnimationFrame(() => requestAnimationFrame(swap));
   }
 }
 

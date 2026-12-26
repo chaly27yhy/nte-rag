@@ -103,6 +103,7 @@ function renderProposal(state) {
     (state.errors?.length ? '检查结束，部分来源未能读取' : '检查结束，无需写入');
   return '<article class="sheet proposal"><div class="desk-heading"><h3>' + label + '</h3>'
     + '<span class="mini-label">' + (state.scheduled ? '定期检查 · ' : '') + esc(state.label) + '</span></div>'
+    + (state.import_notice ? '<p class="weak" role="status">' + esc(state.import_notice.message) + '</p>' : '')
     + countLine(state.after, state.before) + renderDifference(state)
     + (state.token ? '<div class="action-strip"><button data-proposal="commit" class="primary">'
       + (record ? '确认恢复' : '确认合并') + '</button><button data-proposal="cancel">取消预览</button>'

@@ -30,13 +30,15 @@ More screenshots: [Multi-source citations](docs/screenshots/v2/multisource.png) 
 
 ## Decoupled Client vs. Data Packs
 
-Version 2.0 separates the app binary, curated data editions, and personal data:
+Version 2.0 keeps the app, the bundled data edition, and your personal data separate. You can sync recent official announcements or share selected records offline without downloading the app again.
 
 | Component | Location / Format | How it updates |
 | --- | --- | --- |
-| **Client app** | `NTE-RAG.exe` + `_internal\` | Replace only when upgrading app features; keep your `data\` folder intact. |
-| **Data edition / patch pack** | `seed/updates/cn-YYYYMMDD.N.json` (`nte-rag-data/1`) | Curated announcements, rules, and hash-bound review confirmations. Import inside Maintenance without re-downloading the EXE. |
-| **Personal `data\` folder** | `knowledge.db`, `config.json`, `chat_history.json`, `snapshots/`, `artwork/` | Stays on your computer. Back up before major upgrades; never share publicly. |
+| **Client app** | `NTE-RAG.exe` + `_internal\` | Extract the new release into an empty directory and keep your `data\` folder intact. |
+| **Bundled mainland China edition** | Built from the base library and reviewed files in `seed/updates/` | First launch merges the bundled documents, facts, structured schedules, and review decisions that match the source content. To check the installed edition offline, use **资料维护 → 更新预览 → 核对内置资料**. |
+| **Personal `data\` folder** | `knowledge.db`, `config.json`, `chat_history.json`, `snapshots/`, `artwork/` | Stays on your computer. Back up before major upgrades and keep it private. |
+
+**Manual JSON import accepts documents and facts only.** This applies even to a `cn-*.json` file from the repository. The preview counts skipped schedules, review decisions, and per-record review flags. New records await local review, even if the URL points to the official site. Importing a file cannot grant official status, change the bundled edition, or refresh the last official check.
 
 ---
 
@@ -53,9 +55,9 @@ Version 2.0 separates the app binary, curated data editions, and personal data:
 
 | What changed | How to update | Re-download EXE? |
 | --- | --- | --- |
-| **New game patch / banner / maintenance notice** | Enable **自动跟进官网** (checks every 6 hours while running) or click **立即同步**. No model or API key required. | **No** |
-| **Curated data pack / cross-PC sync** | Go to **资料维护 → 更新预览 → 导入增量包**, pick a `cn-*.json` pack, inspect the diff, and confirm. Auto-snapshots before merging. | **No** |
-| **App feature release (2.0.x → 2.1)** | Close the app, replace `NTE-RAG.exe` and `_internal\`, and **keep `data\` untouched**. | App files only |
+| **Recent official announcements and schedule changes** | Under **联网更新 → 国服官网公告**, enable **自动跟进** (every 6 hours by default while running) or click **立即同步**. The app reads new and revised posts and extracts supported dates. This needs no model or API key and leaves the edition ID unchanged. | **No** |
+| **Selected records from another PC** | Export selected documents and facts in the `nte-rag-data/1` format from **资料维护 → 资料库**. On the other PC, use **资料维护 → 更新预览 → 导入增量包**. Check the changes and skipped items, confirm the merge, then review sources under **待复核**. | **No** |
+| **New app features or a newer bundled edition** | Back up and migrate `data\` as described above. Check the edition ID after launch. **核对内置资料** only checks the data shipped with the installed version. | **Yes**, for a newer release |
 
 ---
 
