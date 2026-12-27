@@ -16,7 +16,7 @@ from tools import secret_scan, spec_common
 
 class SecretScanTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.key = "sk-" + "S" * 30
         self.secret = "synthetic-" + "v" * 24
         self.env_name = "PRIVATE_FIXTURE_KEY"
@@ -146,7 +146,7 @@ class SecretScanTests(unittest.TestCase):
 
 class SpecTests(unittest.TestCase):
     def test_both_specs_keep_exe_resources_and_collect_only_portable_dependencies(self):
-        root = Path(self.enterContext(TemporaryDirectory()))
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
         version = root / "assets" / "version_info.txt"
         version.parent.mkdir()
         version.touch()

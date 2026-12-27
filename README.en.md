@@ -4,7 +4,7 @@ Ask about characters, equipment (弧盘), and mainland China server announcement
 
 **[Download portable Windows ZIP](https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip)** · [Release notes & single-file EXE](https://github.com/chaly27yhy/nte-rag/releases/latest) · [Project homepage (Chinese)](https://chaly27yhy.github.io/nte-rag/) · [中文主文档](README.md)
 
-Requires Windows 10 / 11 with no separate Python install. The latest release is [v2.0.0](https://github.com/chaly27yhy/nte-rag/releases/tag/v2.0.0) (December 22, 2026) shipping data edition `cn-20261222.2`. Previous release: [v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4).
+Requires Windows 10 / 11 with no separate Python install. The latest release is [v2.0.1](https://github.com/chaly27yhy/nte-rag/releases/tag/v2.0.1) (December 27, 2026) shipping data edition `cn-20261222.2`. Previous releases: [v2.0.0](https://github.com/chaly27yhy/nte-rag/releases/tag/v2.0.0), [v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4).
 
 > **Upgrading from v1.2.4?** Back up your entire data directory and follow [Upgrading & Migration](#upgrading--migration) below.
 

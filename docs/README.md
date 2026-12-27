@@ -1,6 +1,6 @@
 # 文档索引（docs/）
 
-先在「关于」确认程序版本。当前正式版为 **2.0.0**（批次 `cn-20261222.2`）。历史版本 [v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4) 保留有独立的操作说明、截图和验收记录。
+先在「关于」确认程序版本。当前正式版为 **2.0.1**（批次 `cn-20261222.2`）。历史版本 [v2.0.0](https://github.com/chaly27yhy/nte-rag/releases/tag/v2.0.0) 与 [v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4) 保留有独立的操作说明、截图和验收记录。
 
 ## 常用入口
 

@@ -4,7 +4,7 @@
 
 **[下载 Windows 便携版（ZIP）](https://github.com/chaly27yhy/nte-rag/releases/latest/download/NTE-RAG-onedir.zip)** · [发行说明与单文件版](https://github.com/chaly27yhy/nte-rag/releases/latest) · [项目主页](https://chaly27yhy.github.io/nte-rag/) · [English](README.en.md)
 
-适用于 Windows 10 / 11，无需另装 Python。当前正式版为 [v2.0.0](https://github.com/chaly27yhy/nte-rag/releases/tag/v2.0.0)（2026-12-22），内置国服资料批次 `cn-20261222.2`；历史版本见 [v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4)。
+适用于 Windows 10 / 11，无需另装 Python。当前正式版为 [v2.0.1](https://github.com/chaly27yhy/nte-rag/releases/tag/v2.0.1)（2026-12-27），内置国服资料批次 `cn-20261222.2`；历史版本见 [v2.0.0](https://github.com/chaly27yhy/nte-rag/releases/tag/v2.0.0) 与 [v1.2.4](https://github.com/chaly27yhy/nte-rag/releases/tag/v1.2.4)。
 
 > **准备从 v1.2.4 升级到 2.0？** 先看 [这次怎么升级（v1.2.4 → 2.0.0）](#升级与资料迁移)。已经打开新版却找不到旧资料？见 [恢复步骤](docs/troubleshooting.md#升级后看不到原来的资料)。
 
@@ -72,7 +72,7 @@
      ~~~
    - **账户目录（`%APPDATA%\NTE-RAG`）**：设 `NTE_RAG_PORTABLE=0` 可继续沿用原目录；也可将原目录全部内容复制到新版 `data\` 改用便携模式。详见 [继续使用原来的数据目录](docs/troubleshooting.md#继续使用原来的数据目录)。
    - **自定义目录（`NTE_RAG_DATA_DIR`）**：沿用原来的环境变量指向直接包含 `knowledge.db` 的文件夹（优先级高于便携模式）。
-4. **启动并核对。** 首次启动 2.0 时，程序会先在副本上补齐 `cn-20261222.2`（非空库自动创建快照），保留全部旧手写记录与偏好。打开「关于」核对版本 `2.0.0` 与数据路径，打开「资料维护」核对批次 `cn-20261222.2` 并检索一条旧版独有条目。
+4. **启动并核对。** 首次启动 2.0 时，程序会先在副本上补齐 `cn-20261222.2`（非空库自动创建快照），保留全部旧手写记录与偏好。打开「关于」核对版本 `2.0.1` 与数据路径，打开「资料维护」核对批次 `cn-20261222.2` 并检索一条旧版独有条目。
 
 ### 后续怎么升级（三轨解耦）
 
