@@ -17,7 +17,12 @@ BIRTHDAY_RE = re.compile(r"(\d{1,2})\s*月\s*(\d{1,2})\s*日")
 ROW_RE = re.compile(r"^\s*\|\s*([^|\n]{1,16}?)\s*\|\s*([^|\n]+?)\s*\|\s*$")
 KV_RE = re.compile(r"^\s*([^：:\n]{1,16}?)\s*[：:]\s*(.+?)\s*$")
 LEVEL_80_RE = re.compile(r"^\s*\|\s*80\s*\|\s*(\d{1,6})\s*\|\s*([0-9.]+%?)\s*\|\s*$", re.MULTILINE)
-ARC_EFFECT_RE = re.compile(r"弧盘效果\s*[|｜\n]\s*(.+?)(?=\s*(?:突破材料|获取途径|角色介绍|相关|$))", re.S)
+# “相关”也常见于效果描述，只在独立的分节标题或表格栏位处结束。
+ARC_EFFECT_RE = re.compile(
+    r"弧盘效果\s*[|｜\n]\s*(.+?)"
+    r"(?=(?:\n|[|｜])[ \t|｜]*(?:突破材料|获取途径|角色介绍|相关(?:角色|弧盘|链接|推荐|条目|信息)?)"
+    r"[ \t]*(?:[|｜:：\r\n]|\Z)|\Z)", re.S,
+)
 
 CHARACTER_FIELDS: Sequence[Tuple[str, str]] = (
     ("中文配音", "中文配音"),
@@ -109,7 +114,7 @@ def parse_arc(text: str, name: str = "") -> List[Tuple[str, str]]:
         pairs.append(("80级基础属性", f"攻击力 {lvl80.group(1)}，副属性 {lvl80.group(2)}"))
     effect = ARC_EFFECT_RE.search(body)
     if effect:
-        desc = _clean(effect.group(1)).strip("|").strip()
+        desc = _clean(effect.group(1)).strip("|｜").strip()
         if len(desc) >= 8:
             pairs.append(("弧盘效果", desc[:400]))
     return pairs

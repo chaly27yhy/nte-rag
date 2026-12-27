@@ -14,7 +14,9 @@ import hashlib
 import json
 import logging
 import re
+import threading
 from collections import deque
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -57,7 +59,7 @@ def source_tier(source_type: str) -> int:
 # 第二个独立来源确认同一件事时，按「一致性因子」的差额给既有条目加分：
 # W_CONSISTENCY × (多源 1.0 − 单源 0.6) = 0.20 × 0.4 = 0.08。
 MULTI_SOURCE_BONUS = round(trust.W_CONSISTENCY * (1.0 - 0.6), 4)
-MULTI_SOURCE_TAG = "多源确认"
+MULTI_SOURCE_TAG = provenance.MULTI_SOURCE_TAG
 
 
 def _page_key(url: str) -> str:
@@ -92,19 +94,8 @@ def _credit_multi_source(kb: KnowledgeBase, existing: Dict[str, Any], url: str,
     before, after = consistency.domain_of(old_url), consistency.domain_of(url)
     if not before or not after or before == after:
         return False
-    if not provenance.corroboration(kb, existing, url, candidate):
-        return False
-    tags = str(existing.get("tags") or "")
-    if MULTI_SOURCE_TAG in tags:
-        return False
-    old_conf = float(existing.get("confidence") or 0.6)
-    new_conf = round(min(1.0, old_conf + MULTI_SOURCE_BONUS), 4)
-    merged_tags = f"{tags} | {MULTI_SOURCE_TAG}".strip(" |")
-    try:
-        kb.update_fact(int(existing["id"]), confidence=new_conf, tags=merged_tags)
-    except Exception:  # noqa: BLE001
-        return False
-    return True
+    return provenance.corroboration(kb, existing, url, candidate, grant=True)
+
 
 EXTRACT_SYSTEM = """你是《异环》（Neverness to Everness）资料库的结构化助手。
 
@@ -193,6 +184,7 @@ def store_page(
     published: str = "",
     meta: Optional[Dict[str, Any]] = None,
     validate: bool = True,
+    cancel_event: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """质量校验 → 切块入库。返回 {doc_id, changed, chunks, rejected, ...}。
 
@@ -249,7 +241,18 @@ def store_page(
         size=config.get("kb", "chunk_size", 700),
         overlap=config.get("kb", "chunk_overlap", 100),
     )
-    with kb.page_lock(url):
+    # 同页的抽取可能长时间持锁。聊天取消后不能排队等它结束再写入正文。
+    with ExitStack() as locks:
+        for lock in (kb.page_lock(url), kb._lock):
+            if cancel_event is None:
+                locks.enter_context(lock)
+            else:
+                while not lock.acquire(timeout=0.1):
+                    if cancel_event.is_set():
+                        return {**rejected, "rejected": "本次补查已取消"}
+                locks.callback(lock.release)
+        if cancel_event is not None and cancel_event.is_set():
+            return {**rejected, "rejected": "本次补查已取消"}
         doc_id, changed = kb.upsert_document(
             url=url,
             title=title or url,

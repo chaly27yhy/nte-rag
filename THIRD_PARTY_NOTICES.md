@@ -71,6 +71,7 @@
 | [lxml](https://lxml.de/) | BSD-3-Clause | 解析后端 |
 | [trafilatura](https://github.com/adbar/trafilatura) | Apache-2.0 | 正文抽取（随包 `charset-normalizer` MIT、`courlan` Apache-2.0、`htmldate` Apache-2.0、`dateparser` BSD-3-Clause） |
 | [ddgs](https://github.com/deedy5/ddgs) | MIT | 联网检索 |
+| [Pillow](https://python-pillow.org/) | MIT-CMU | 本机上传壁纸的格式与解码校验，开发时也用于图标与截图 |
 | [pydantic](https://docs.pydantic.dev/) | MIT | 接口请求体校验（`app/server/api.py` 直接 import） |
 | [starlette](https://www.starlette.io/) | BSD-3-Clause | FastAPI 的底层 ASGI 框架（`app/server/api.py` 直接 import） |
 | [regex](https://github.com/mrabarnett/mrab-regex) | Apache-2.0 AND CNRI-Python | 文本抽取及安全版本约束；发行包内附上游 `LICENSE.txt` |
@@ -81,7 +82,6 @@
 | 依赖 | 许可证 | 说明 |
 |---|---|---|
 | [PyInstaller](https://pyinstaller.org/) | GPL-2.0-or-later，**附打包例外条款** | 仅用于生成 exe；其例外条款允许以任何许可证分发打包产物，故 MIT 应用可正常分发 |
-| [Pillow](https://python-pillow.org/) | MIT-CMU | 仅 `tools/make_icon.py` / 截图脚本使用 |
 | [pythonnet](https://github.com/pythonnet/pythonnet) + [clr_loader](https://github.com/pythonnet/clr-loader) | MIT | pywebview 的 Windows 后端 |
 
 其它组件：

@@ -8,9 +8,9 @@ const COVERS = {
 };
 
 let manualCover = false;
-let currentCover = "nitsa";
+let currentCover = "";
 let coverSeq = 0;
-let activeLayer = 0;
+let activeLayer = 1;
 const preloaded = new Map();
 
 const root = document.documentElement;
@@ -51,7 +51,6 @@ function setCoverPressed(key) {
 async function applyCover(key, fromUser = false, instant = false) {
   if (!Object.hasOwn(COVERS, key)) return;
   const info = COVERS[key];
-  if (fromUser) manualCover = true;
   // 重选当前封面也要取消正在解码或等待下一帧的切换。
   const seq = ++coverSeq;
   if (key === currentCover && layers[activeLayer].getAttribute("src") === info.src) {
@@ -62,6 +61,12 @@ async function applyCover(key, fromUser = false, instant = false) {
   if (seq !== coverSeq) return;
   if (!loaded) {
     setCoverPressed(currentCover);
+    // 首屏尚无可见图片时，先恢复被打断的主题图。浅色图确实失败才加载备用图。
+    if (!currentCover) {
+      const preferred = root.dataset.theme === "light" ? "yiluoyi" : "nitsa";
+      if (fromUser && key !== preferred) return applyCover(preferred, false, true);
+      if (key !== "nitsa") return applyCover("nitsa", false, true);
+    }
     return;
   }
   const outgoing = layers[activeLayer];
@@ -78,6 +83,7 @@ async function applyCover(key, fromUser = false, instant = false) {
     incoming.classList.add("is-active");
     activeLayer = nextIndex;
     currentCover = key;
+    if (fromUser) manualCover = true;
     root.dataset.scene = key;
     heroCredit.textContent = info.label;
     setCoverPressed(key);
@@ -116,6 +122,8 @@ if (themeToggle) {
 }
 
 applyTheme(root.dataset.theme === "light" ? "light" : "dark", false);
+if (themeToggle) themeToggle.hidden = false;
+document.getElementById("hero-covers").hidden = false;
 
 /* 界面预览 6 页签切换（保持无障碍与 hash 同步） */
 const viewList = document.querySelector(".view-list");
@@ -180,14 +188,10 @@ restoreFragment();
 window.addEventListener("hashchange", restoreFragment);
 
 /* 截图点击放大灯箱 */
-const LIGHTBOX_SHOTS = {
-  "./docs/screenshots/v2/home.png": "./docs/screenshots/v2/home.png",
-  "./docs/screenshots/v2/compare.png": "./docs/screenshots/v2/compare.png",
-  "./docs/screenshots/v2/timeline.png": "./docs/screenshots/v2/timeline.png",
-  "./docs/screenshots/v2/library.png": "./docs/screenshots/v2/library.png",
-  "./docs/screenshots/v2/health.png": "./docs/screenshots/v2/health.png",
-  "./docs/screenshots/v2/appearance.png": "./docs/screenshots/v2/appearance.png"
-};
+const LIGHTBOX_SHOTS = new Set([
+  "home", "compare", "timeline", "library", "health", "appearance",
+  "day", "multisource", "arcs", "delay", "update", "mintcat"
+].map(name => "./docs/screenshots/v2/" + name + ".png"));
 const lightbox = document.getElementById("lightbox");
 const lbImg = document.getElementById("lightbox-img");
 const lbCaption = document.getElementById("lightbox-caption");
@@ -195,18 +199,22 @@ const lbRaw = document.getElementById("lightbox-raw");
 const lbClose = document.getElementById("lightbox-close");
 
 if (lightbox && typeof lightbox.showModal === "function") {
-  document.querySelectorAll("[data-lightbox]").forEach(link => {
+  document.querySelectorAll("[data-lightbox], .panel-links a").forEach(link => {
     link.addEventListener("click", event => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-      const key = link.getAttribute("data-lightbox");
-      if (!key || !Object.hasOwn(LIGHTBOX_SHOTS, key)) return;
+      const src = link.getAttribute("data-lightbox") || link.getAttribute("href");
+      if (!LIGHTBOX_SHOTS.has(src)) return;
       event.preventDefault();
-      const safeSrc = LIGHTBOX_SHOTS[key];
-      const thumb = link.querySelector("img");
-      lbImg.src = safeSrc;
-      lbImg.alt = thumb ? thumb.alt : "";
-      lbCaption.textContent = link.getAttribute("data-caption") || "界面实拍";
-      lbRaw.href = safeSrc;
+      const thumb = link.querySelector(".screen-stage img");
+      const label = link.getAttribute("data-caption") || link.textContent.trim() || "界面实拍";
+      lbImg.hidden = true;
+      lbImg.removeAttribute("src");
+      lbImg.alt = thumb?.alt || label;
+      lbCaption.textContent = label;
+      lbRaw.href = src;
+      lbImg.onload = () => { lbImg.hidden = false; };
+      lbImg.onerror = () => { lbCaption.textContent = label + " · 预览加载失败，请尝试打开原图"; };
+      lbImg.src = src;
       lightbox.showModal();
     });
   });

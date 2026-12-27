@@ -13,6 +13,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
+from contextlib import closing, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Deque, Dict, List, Optional, Sequence
@@ -75,18 +76,18 @@ class UpdateManager:
             self._scheduler = threading.Thread(target=self._scheduler_loop, name="nte-rag-scheduler", daemon=True)
             self._scheduler.start()
 
-    def stop(self, wait: float = 5.0) -> None:
-        """停掉调度线程，并请求正在跑的那轮更新在主题之间收尾。
-
-        以前这里只 `self._stop.set()`：那只让 scheduler 线程退出，工作线程
-        （name="nte-rag-update"）接着跑完所有主题，界面却已经显示「已停止」。
-        现在额外置 `_cancel`，并给工作线程一点时间把当前主题做完。
-        """
-        self._stop.set()
-        self._cancel.set()
-        thread = self._thread
-        if thread and thread.is_alive() and thread is not threading.current_thread():
-            thread.join(timeout=max(0.0, float(wait)))
+    def stop(self, wait: float = 5.0) -> bool:
+        """先阻止调度和新任务，再在锁外等调度线程及当前工作线程退出。"""
+        with self._lock:
+            self._stop.set()
+            self._cancel.set()
+            threads = [thread for thread in (self._scheduler, self._thread)
+                       if thread and thread is not threading.current_thread()]
+        deadline = time.monotonic() + max(0.0, float(wait))
+        for thread in threads:
+            if thread.is_alive():
+                thread.join(timeout=max(0.0, deadline - time.monotonic()))
+        return not any(thread.is_alive() for thread in threads)
 
     @property
     def cancelled(self) -> bool:
@@ -248,89 +249,91 @@ class UpdateManager:
             self._log(f"本轮候选主题（{len(topic_list)}）：{'、'.join(entry.name for entry in topic_list)}"
                       f"｜整轮最多 {page_budget} 页")
             search = build_search(self.config)
-            fetcher = build_fetcher(self.config)
-            llm = build_llm(self.config) if model_ready else None
-            if llm is None:
-                self._log("本轮没有启用模型，仍更新正文和表格。")
+            with (
+                closing(build_fetcher(self.config, cancel_event=self._cancel)) as fetcher,
+                (closing(build_llm(self.config)) if model_ready else nullcontext()) as llm,
+            ):
+                if llm is None:
+                    self._log("本轮没有启用模型，仍更新正文和表格。")
 
-            for i, entry in enumerate(topic_list):
-                if self._cancel.is_set():
-                    self._cancelled = True
-                    self._log("已收到停止请求：本轮在主题之间收尾")
-                    break
-                remaining = page_budget - totals["attempted"]
-                if remaining <= 0:
-                    self._log("已用完本轮抓取预算，其余主题留到下一轮")
-                    break
-                if entry.queue_id is not None:
-                    queued = self.kb.queued_topic(entry.queue_id)
-                    if queued is None or queued["last_run"] or queued["next_retry_at"] > time.time():
+                for i, entry in enumerate(topic_list):
+                    if self._cancel.is_set():
+                        self._cancelled = True
+                        self._log("已收到停止请求：本轮在主题之间收尾")
+                        break
+                    remaining = page_budget - totals["attempted"]
+                    if remaining <= 0:
+                        self._log("已用完本轮抓取预算，其余主题留到下一轮")
+                        break
+                    if entry.queue_id is not None:
+                        queued = self.kb.queued_topic(entry.queue_id)
+                        if queued is None or queued["last_run"] or queued["next_retry_at"] > time.time():
+                            continue
+                        if queued["origin"] == "chat" and not self._include_chat_topics():
+                            continue
+                    elif entry.lane == "configured" and entry.name not in self._configured_topics():
                         continue
-                    if queued["origin"] == "chat" and not self._include_chat_topics():
+                    topic = entry.name
+                    if not retry_only and entry.lane != "manual":
+                        self.kb.set_meta("update_last_topic_lane", entry.lane)
+                        if entry.lane == "configured":
+                            self.kb.set_meta("update_last_configured_topic", topic)
+                    # 按剩余主题平分预算，少于分配上限的候选不会占用后续主题的预算。
+                    per_topic = max(1, remaining // (len(topic_list) - i))
+                    with self._lock:
+                        self._current_topic = topic
+                    self._log(f"开始主题：{topic}")
+                    try:
+                        stats = update_topic(
+                            self.kb,
+                            self.config,
+                            topic,
+                            search,
+                            fetcher,
+                            llm=llm,
+                            max_pages=per_topic,
+                            max_facts_per_page=4,
+                            on_progress=self._log,
+                            on_attempt=count_attempt,
+                            retry_only=retry_only,
+                            queue_id=entry.queue_id,
+                        )
+                    except Exception as error:  # noqa: BLE001
+                        self._log(f"主题失败：{secrets.scrub(str(error))[:160]}")
+                        totals["errors"].append(secrets.scrub(str(error))[:200])
+                        if retryable_search_error(error) and self._defer(entry) is not None:
+                            totals["retries_scheduled"] += 1
                         continue
-                elif entry.lane == "configured" and entry.name not in self._configured_topics():
-                    continue
-                topic = entry.name
-                if not retry_only and entry.lane != "manual":
-                    self.kb.set_meta("update_last_topic_lane", entry.lane)
-                    if entry.lane == "configured":
-                        self.kb.set_meta("update_last_configured_topic", topic)
-                # 按剩余主题平分预算，少于分配上限的候选不会占用后续主题的预算。
-                per_topic = max(1, remaining // (len(topic_list) - i))
-                with self._lock:
-                    self._current_topic = topic
-                self._log(f"开始主题：{topic}")
-                try:
-                    stats = update_topic(
-                        self.kb,
-                        self.config,
-                        topic,
-                        search,
-                        fetcher,
-                        llm=llm,
-                        max_pages=per_topic,
-                        max_facts_per_page=4,
-                        on_progress=self._log,
-                        on_attempt=count_attempt,
-                        retry_only=retry_only,
-                        queue_id=entry.queue_id,
+                    totals["fetched"] += stats.get("fetched", 0)
+                    totals["pages"] += stats.get("pages", 0)
+                    totals["skipped"] += stats.get("skipped", 0)
+                    totals["skipped_by_policy"] += stats.get("skipped_by_policy", 0)
+                    totals["failed"] += stats.get("failed", 0)
+                    totals["extraction_failed"] += stats.get("extraction_failed", 0)
+                    totals["extraction_paused"] += stats.get("extraction_paused", 0)
+                    totals["chunks"] += stats.get("chunks", 0)
+                    totals["facts_added"] += stats.get("facts_added", 0)
+                    totals["facts_updated"] += stats.get("facts_updated", 0)
+                    totals["table_facts_added"] += stats.get("table_facts_added", 0)
+                    totals["api_facts_added"] += stats.get("api_facts_added", 0)
+                    totals["confirmed"] += stats.get("confirmed", 0)
+                    totals["duplicates"] += stats.get("duplicates", 0)
+                    totals["conflicts"] += stats.get("conflicts", 0)
+                    totals["filtered"] += stats.get("filtered", 0)
+                    # 收集时不过滤：错误总数要如实反映，展示时才截前几条
+                    totals["errors"].extend(stats.get("errors", []))
+                    if stats.get("retry_required"):
+                        if self._defer(entry, minimum_delay=stats.get("retry_after", 0)) is not None:
+                            totals["retries_scheduled"] += 1
+                    else:
+                        self.kb.mark_topic_run(topic, queue_id=entry.queue_id)
+                    self._log(
+                        f"主题完成：{topic}｜新页面 {stats.get('pages', 0)}｜"
+                        f"内容未变 {stats.get('skipped', 0)}｜新增条目 {stats.get('facts_added', 0)}"
+                        f"｜过滤 {stats.get('filtered', 0)}"
+                        f"｜按规则跳过 {stats.get('skipped_by_policy', 0)}"
+                        f"｜冲突 {stats.get('conflicts', 0)}"
                     )
-                except Exception as error:  # noqa: BLE001
-                    self._log(f"主题失败：{secrets.scrub(str(error))[:160]}")
-                    totals["errors"].append(secrets.scrub(str(error))[:200])
-                    if retryable_search_error(error) and self._defer(entry) is not None:
-                        totals["retries_scheduled"] += 1
-                    continue
-                totals["fetched"] += stats.get("fetched", 0)
-                totals["pages"] += stats.get("pages", 0)
-                totals["skipped"] += stats.get("skipped", 0)
-                totals["skipped_by_policy"] += stats.get("skipped_by_policy", 0)
-                totals["failed"] += stats.get("failed", 0)
-                totals["extraction_failed"] += stats.get("extraction_failed", 0)
-                totals["extraction_paused"] += stats.get("extraction_paused", 0)
-                totals["chunks"] += stats.get("chunks", 0)
-                totals["facts_added"] += stats.get("facts_added", 0)
-                totals["facts_updated"] += stats.get("facts_updated", 0)
-                totals["table_facts_added"] += stats.get("table_facts_added", 0)
-                totals["api_facts_added"] += stats.get("api_facts_added", 0)
-                totals["confirmed"] += stats.get("confirmed", 0)
-                totals["duplicates"] += stats.get("duplicates", 0)
-                totals["conflicts"] += stats.get("conflicts", 0)
-                totals["filtered"] += stats.get("filtered", 0)
-                # 收集时不过滤：错误总数要如实反映，展示时才截前几条
-                totals["errors"].extend(stats.get("errors", []))
-                if stats.get("retry_required"):
-                    if self._defer(entry, minimum_delay=stats.get("retry_after", 0)) is not None:
-                        totals["retries_scheduled"] += 1
-                else:
-                    self.kb.mark_topic_run(topic, queue_id=entry.queue_id)
-                self._log(
-                    f"主题完成：{topic}｜新页面 {stats.get('pages', 0)}｜"
-                    f"内容未变 {stats.get('skipped', 0)}｜新增条目 {stats.get('facts_added', 0)}"
-                    f"｜过滤 {stats.get('filtered', 0)}"
-                    f"｜按规则跳过 {stats.get('skipped_by_policy', 0)}"
-                    f"｜冲突 {stats.get('conflicts', 0)}"
-                )
 
             message = f"完成：取到正文 {totals['fetched']} 页（新页面 {totals['pages']} 页"
             if totals["skipped"]:

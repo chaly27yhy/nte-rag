@@ -14,14 +14,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
 import os
+import re
 import secrets as pysecrets
 import threading
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
@@ -29,21 +31,21 @@ from urllib.parse import urlsplit
 from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 
 from .. import APP_TITLE, __version__
-from ..config import DEFAULT_CONFIG, Config
+from ..config import DEFAULT_CONFIG, HEADER_MASK, Config, sensitive_header
 from ..core import env as env_mod
 from ..core import chat_history, curation
 from ..core import freshness, paths, providers, secrets
 from ..core.autoupdate import UpdateManager
-from ..core.fetch import Fetcher
 from ..core.ingest import load_seed, seed_fingerprint
 from ..core.library import Library
-from .artwork import register_artwork
+from .artwork import register_artwork, save_image, validate_wallpaper
 from .library_api import register_library
-from ..core.llm import DEFAULT_BASE_URLS, LLMError, build_embedder, build_llm, resolve_llm_endpoint
+from ..core.llm import DEFAULT_BASE_URLS, LLMError, build_llm, local_default, resolve_llm_endpoint
 from ..core.rag import RagEngine
 from ..core.search import build_search
 from ..core.sources import get_sources
@@ -77,21 +79,53 @@ KB_ANSWER_MAX_CHARS = 200_000
 class AppContext:
     """进程内共享的运行时上下文。"""
 
-    def __init__(self) -> None:
+    def __init__(self, *, selftest: bool = False) -> None:
+        self.selftest = selftest
+        self.browser_mode = False
+        self.exit_requested = threading.Event()
+        self._close_lock = threading.Lock()
+        self._closed = False
         self.config = Config()
-        self.config.apply_dev_env()
+        if selftest:
+            self.config.update_section("auto_update", {
+                "enabled": False, "official_sync": False, "official_watch": False, "on_startup": False,
+            }, autosave=False)
+            self.config.set("answer", "auto_web", False, autosave=False)
+        else:
+            self.config.apply_dev_env()
         self.kb = KnowledgeBase()
         self.updater = UpdateManager(self.config, self.kb)
         self.library = Library(self.kb, self.config)
         self.updater.official_probe = self.library.periodic
         self.updater.before_update = self.library.before_update
         self.updater.update_blocked = self.library.update_blocked
-        self.rag = RagEngine(self.config, self.kb)
+        self.rag = RagEngine(self.config, self.kb, allow_model=not selftest)
+        self.offline_rag = RagEngine(self.config, self.kb, allow_model=False)
         self.token = pysecrets.token_urlsafe(24)
         self.started_at = time.time()
         self._seed_checked = False
         self._seed_lock = threading.Lock()
         self._seed_status: Dict[str, Any] = {"status": "pending"}
+
+    def request_stop(self) -> None:
+        """先广播取消，不等待网络返回，避免关库和在途任务竞跑。"""
+        self.exit_requested.set()
+        self.updater.stop(wait=0)
+        self.library.cancel_official()
+        self.rag.close(wait=0)
+        self.offline_rag.close(wait=0)
+
+    def close(self) -> None:
+        """所有入口共用。分段等待仍在使用 SQLite 的线程，不能超时后强行关库。"""
+        with self._close_lock:
+            if self._closed:
+                return
+            self.request_stop()
+            for stop in (self.library.close, self.updater.stop, self.rag.close, self.offline_rag.close):
+                while stop() is False:
+                    _LOGGER.info("正在等待后台任务结束：%s", stop.__qualname__)
+            self.kb.close()
+            self._closed = True
 
     def ensure_curation(self) -> None:
         """把「已证伪来源的撤回」补做到已有库上（幂等，名单见 app/core/curation.py）。
@@ -103,7 +137,7 @@ class AppContext:
         if self.kb.get_meta(curation.FINGERPRINT_META_KEY) != curation.registry_fingerprint():
             with self.kb._lock:
                 if self.kb._conn.execute("SELECT 1 FROM documents UNION ALL SELECT 1 FROM facts LIMIT 1").fetchone():
-                    self.library.backups.create("撤回已证伪资料前")
+                    self.library.backups.create("撤回已证伪资料前", automatic=True)
         try:
             report = curation.apply_revocations(self.kb)
         except Exception:
@@ -159,6 +193,7 @@ class AppContext:
             "version": __version__,
             "title": APP_TITLE,
             "uptime_s": round(time.time() - self.started_at, 1),
+            "browser_mode": self.browser_mode,
             "llm_ready": self.rag.llm_ready(),
             "update": self.updater.status(),
             "stats": stats,
@@ -224,6 +259,20 @@ def _host_name(value: str) -> str:
 ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
 
 
+def _local_origin(value: str) -> Optional[tuple[str, str, int]]:
+    """只接受序列化的本地源，拒绝用户信息、路径、列表以及畸形端口。"""
+    match = re.fullmatch(
+        r"(https?)://(localhost\.?|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?",
+        value, re.IGNORECASE | re.ASCII,
+    )
+    if not match:
+        return None
+    scheme, host, raw_port = match.groups()
+    scheme = scheme.lower()
+    port = int(raw_port) if raw_port else (443 if scheme == "https" else 80)
+    return (scheme, host.lower(), port) if 0 < port <= 65535 else None
+
+
 class _LocalHostGuard(BaseHTTPMiddleware):
     """拒绝 Host 头不是本机回环地址的请求（防 DNS rebinding）。
 
@@ -235,11 +284,24 @@ class _LocalHostGuard(BaseHTTPMiddleware):
         super().__init__(app)
 
     async def dispatch(self, request: Request, call_next):
-        if _host_name(request.headers.get("host", "")) not in ALLOWED_HOSTS:
+        hosts = request.headers.getlist("host")
+        target = _local_origin(f"{request.scope['scheme']}://{hosts[0]}") if len(hosts) == 1 else None
+        if target is None:
             return PlainTextResponse(
                 "拒绝访问：本服务只接受来自本机回环地址的请求。",
                 status_code=403,
             )
+        if request.scope["path"].startswith("/api/"):
+            origins = request.headers.getlist("origin")
+            sites = request.headers.getlist("sec-fetch-site")
+            if (origins and (len(origins) != 1 or _local_origin(origins[0]) != target)
+                    or sites and (len(sites) != 1 or sites[0] not in ("same-origin", "none"))):
+                return JSONResponse({"detail": "拒绝跨源访问本地接口"}, status_code=403)
+            # Cookie 在回环地址的不同端口之间共享。写入前须有同源证明，
+            # 或由接口的 _check 另行验证本地非浏览器客户端提供的令牌。
+            if (request.method not in ("GET", "HEAD") and not origins and sites != ["same-origin"]
+                    and not request.headers.get(TOKEN_HEADER) and not AUTH_DISABLED):
+                return JSONResponse({"detail": "缺少同源证明或本地会话令牌"}, status_code=403)
         return await call_next(request)
 
 
@@ -274,19 +336,38 @@ class _SecurityHeaders(BaseHTTPMiddleware):
         return response
 
 
+class _ChatStream(StreamingResponse):
+    """ASGI 断开时唤醒检索线程，即使同步迭代器仍在等下一条状态。"""
+
+    def __init__(self, events, cancelled: threading.Event, **kwargs):
+        super().__init__(events, **kwargs)
+        self.events = events
+        self.cancelled = cancelled
+
+    async def listen_for_disconnect(self, receive):
+        await super().listen_for_disconnect(receive)
+        self.cancelled.set()
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.cancelled.set()
+            self.events.close()
+
+
 def create_app(context: Optional[AppContext] = None) -> FastAPI:
     ctx = context or AppContext()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        ctx.ensure_seed()
-        ctx.updater.start()
         try:
+            ctx.ensure_seed()
+            if not ctx.selftest:
+                ctx.updater.start()
             yield
         finally:
-            ctx.updater.stop()
-            ctx.library.close()
-            ctx.kb.close()
+            await run_in_threadpool(ctx.close)
 
     app = FastAPI(
         title=APP_TITLE,
@@ -390,35 +471,61 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     # 应用壁纸由用户自备；这里只负责把用户自己导入的图片
     # 存在数据目录并回传。接口不接受任意路径，只认数据目录下 wallpaper.<ext>。
 
-    def _wallpaper_target() -> Optional[Path]:
-        name = str(ctx.config.get("ui", "wallpaper_file", "") or "").strip()
-        if not name:
-            return None
-        root = paths.data_dir()
-        target = root / Path(name).name
-        if not target.exists() or target.suffix.lower() not in WALLPAPER_SUFFIX:
-            return None
+    wallpaper_lock = threading.Lock()
+
+    def _wallpaper_path(suffix: str) -> Path:
+        target = paths.data_dir() / f"wallpaper{suffix}"
+        if target.is_symlink():
+            raise HTTPException(status_code=400, detail="壁纸不能是符号链接")
         return target
 
     def _drop_wallpapers(keep: str = "") -> None:
         for suffix in WALLPAPER_SUFFIX:
             if suffix == keep:
                 continue
+            target = paths.data_dir() / f"wallpaper{suffix}"
             try:
-                (paths.data_dir() / f"wallpaper{suffix}").unlink()
-            except Exception:
-                pass
+                if not target.is_symlink():
+                    target.unlink(missing_ok=True)
+            except OSError:
+                _LOGGER.warning("旧壁纸 %s 暂时无法清理", target.name)
 
     @app.get("/api/ui/wallpaper")
     def get_wallpaper(request: Request) -> Response:
-        """回传用户自备壁纸；未设置时 404，前端据此保持纯 CSS 背景。"""
+        """只读取由本机上传接口命名的壁纸，不接受配置中的任意文件名。"""
         _check(request)
-        target = _wallpaper_target()
-        if target is None:
-            raise HTTPException(status_code=404, detail="未设置壁纸")
-        response = FileResponse(target, media_type=WALLPAPER_SUFFIX[target.suffix.lower()])
-        response.headers["Cache-Control"] = "no-store"
-        return response
+        with wallpaper_lock:
+            name = ctx.config.get("ui", "wallpaper_file", "")
+            suffix = next((s for s in WALLPAPER_SUFFIX if name == f"wallpaper{s}"), None)
+            if not suffix:
+                raise HTTPException(status_code=404, detail="未设置壁纸")
+            target = _wallpaper_path(suffix)
+            if not target.is_file() or target.stat().st_size > WALLPAPER_MAX_BYTES:
+                raise HTTPException(status_code=404, detail="未设置壁纸或文件超限")
+            return Response(target.read_bytes(), media_type=WALLPAPER_SUFFIX[suffix],
+                            headers={"Cache-Control": "no-store"})
+
+    def _save_wallpaper(data: bytes, suffix: str) -> str:
+        with wallpaper_lock:
+            target = _wallpaper_path(suffix)
+            validate_wallpaper(data, suffix)
+            try:
+                if target.exists() and target.stat().st_size > WALLPAPER_MAX_BYTES:
+                    raise HTTPException(400, "已有壁纸超限，请先检查本机文件")
+                previous = target.read_bytes() if target.exists() else None
+                save_image(target, data)
+                try:
+                    _apply_config(ctx.config, {"ui": {"wallpaper_file": target.name, "wallpaper_enabled": True}})
+                except Exception:
+                    if previous is None:
+                        target.unlink(missing_ok=True)
+                    else:
+                        save_image(target, previous)
+                    raise
+                _drop_wallpapers(keep=suffix)
+                return target.name
+            except OSError as error:
+                raise HTTPException(500, "无法保存壁纸，请检查数据目录权限和可用空间") from error
 
     @app.post("/api/ui/wallpaper")
     async def upload_wallpaper(request: Request) -> Dict[str, Any]:
@@ -432,26 +539,30 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         # 一个 2 GB 的上传会把进程内存先吃掉，限制形同虚设。
         buffer = bytearray()
         async for chunk in request.stream():
-            buffer.extend(chunk)
-            if len(buffer) > WALLPAPER_MAX_BYTES:
+            if len(buffer) + len(chunk) > WALLPAPER_MAX_BYTES:
                 raise HTTPException(status_code=400, detail="图片太大（上限 12 MB），请先压缩后再试")
+            buffer.extend(chunk)
         data = bytes(buffer)
         if not data:
             raise HTTPException(status_code=400, detail="没有收到图片数据")
-        _drop_wallpapers(keep=suffix)
-        name = f"wallpaper{suffix}"
-        target = paths.data_dir() / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-        ctx.config.update_section("ui", {"wallpaper_file": name, "wallpaper_enabled": True})
+        name = await run_in_threadpool(_save_wallpaper, data, suffix)
         return {"ok": True, "file": name, "bytes": len(data), "config": ctx.config.masked_summary()}
 
     @app.delete("/api/ui/wallpaper")
     def clear_wallpaper(request: Request) -> Dict[str, Any]:
         _check(request)
-        _drop_wallpapers()
-        ctx.config.update_section("ui", {"wallpaper_file": "", "wallpaper_enabled": False})
+        with wallpaper_lock:
+            _apply_config(ctx.config, {"ui": {"wallpaper_file": "", "wallpaper_enabled": False}})
+            _drop_wallpapers()
         return {"ok": True, "config": ctx.config.masked_summary()}
+
+    @app.post("/api/shutdown")
+    def shutdown(request: Request) -> Dict[str, Any]:
+        _check(request)
+        if not ctx.browser_mode:
+            raise HTTPException(status_code=409, detail="仅浏览器模式可通过此入口退出")
+        ctx.exit_requested.set()
+        return {"ok": True}
 
     @app.get("/api/health")
     def health() -> Dict[str, Any]:
@@ -492,7 +603,10 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     def save_config(request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
         _check(request)
         previous = ctx.config.get("auto_update", "official_sync", False)
-        _apply_config(ctx.config, payload)
+        try:
+            _apply_config(ctx.config, payload)
+        except OSError as error:
+            raise HTTPException(status_code=500, detail="无法写入设置，请检查目录权限和可用空间。原设置已保留") from error
         enabled = ctx.config.get("auto_update", "official_sync", False)
         if previous and not enabled:
             ctx.library.cancel_official()
@@ -511,7 +625,8 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     def test_llm(request: Request, payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
         _check(request)
         probe = _probe_config(ctx.config, "llm", payload) if payload else ctx.config
-        return _scrub_any(build_llm(probe).test_connection())
+        with closing(build_llm(probe)) as client:
+            return _scrub_any(client.test_connection())
 
     @app.get("/api/providers")
     def list_providers(request: Request) -> Dict[str, Any]:
@@ -527,26 +642,25 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     def list_models(request: Request, payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
         """向服务商拉取当前可用模型列表，避免界面里写死的模型名过时。"""
         _check(request)
-        client = build_llm(_probe_config(ctx.config, "llm", payload) if payload else ctx.config)
-        try:
-            # 列表查询用短超时：默认 120 秒会让界面在服务商无响应时长时间卡住
-            names = client.list_models(timeout=20)
-        except LLMError as error:
-            return {
-                "ok": False,
-                "endpoint": client._models_url(),
-                "error": secrets.scrub(str(error)),
-                "models": [],
-            }
-        return _scrub_any({"ok": bool(names), "endpoint": client._models_url(), "models": names})
+        probe = _probe_config(ctx.config, "llm", payload) if payload else ctx.config
+        with closing(build_llm(probe)) as client:
+            try:
+                # 列表查询用短超时：默认 120 秒会让界面在服务商无响应时长时间卡住
+                names = client.list_models(timeout=20)
+            except LLMError as error:
+                return {
+                    "ok": False,
+                    "endpoint": client._models_url(),
+                    "error": secrets.scrub(str(error)),
+                    "models": [],
+                }
+            return _scrub_any({"ok": bool(names), "endpoint": client._models_url(), "models": names})
 
     @app.post("/api/config/test-embedding")
-    def test_embedding(request: Request, payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
+    def test_embedding(request: Request) -> None:
+        # 保留旧路由以给出明确原因。即使客户端提交了地址和密钥，也不会访问模型服务。
         _check(request)
-        embedder = build_embedder(_probe_config(ctx.config, "embedding", payload) if payload else ctx.config)
-        if embedder is None:
-            return {"ok": False, "error": "向量模型未启用"}
-        return _scrub_any(embedder.test_connection())
+        raise HTTPException(status_code=501, detail="向量检索尚未接入主检索流程")
 
     @app.post("/api/config/test-search")
     def test_search(request: Request, payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
@@ -566,7 +680,7 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
 
     def chat_engine(body: ChatRequest) -> RagEngine:
         # 每次请求独立选择，不能修改相邻标签页使用的全局引擎或覆盖用户的模型配置。
-        return ctx.rag if body.allow_model else RagEngine(ctx.config, ctx.kb, allow_model=False)
+        return ctx.rag if body.allow_model else ctx.offline_rag
 
     @app.post("/api/chat")
     def chat(request: Request, body: ChatRequest) -> Dict[str, Any]:
@@ -592,24 +706,28 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         _check(request)
         allow_web, remember_gap = chat_web_policy(body)
 
+        cancelled = threading.Event()
+
         def generate():
             try:
-                for event in chat_engine(body).stream_answer(
-                    body.question,
-                    history=body.history,
-                    allow_web=allow_web,
-                    top_k=body.top_k,
-                ):
-                    if remember_gap and event.get("type") == "done":
-                        _remember_gap(ctx, body.question, event.get("retrieval") or {})
-                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+                events = chat_engine(body).stream_answer(
+                    body.question, history=body.history, allow_web=allow_web, top_k=body.top_k,
+                    cancel_event=cancelled,
+                )
+                with closing(events):
+                    for event in events:
+                        if cancelled.is_set():
+                            return
+                        if remember_gap and event.get("type") == "done":
+                            _remember_gap(ctx, body.question, event.get("retrieval") or {})
+                        yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
             except Exception as error:  # noqa: BLE001
                 payload = {"type": "error", "message": secrets.scrub(str(error))}
                 yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
             yield "data: {\"type\": \"end\"}\n\n"
 
-        return StreamingResponse(
-            generate(),
+        return _ChatStream(
+            generate(), cancelled,
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
@@ -617,6 +735,10 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     # ------------------------------------------------------------------
     # 本机轻量对话历史（独立 JSON 文件，不进 SQLite 资料库或导出包）
     # ------------------------------------------------------------------
+
+    @app.exception_handler(chat_history.HistoryError)
+    async def history_error(request: Request, error: chat_history.HistoryError) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=409)
 
     @app.get("/api/chat/sessions")
     def list_chat_sessions(request: Request) -> Dict[str, Any]:
@@ -677,9 +799,9 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         with ctx.kb._lock:
             page = ctx.kb.facts_page(limit=limit, offset=offset, keyword=keyword, status=status)
             for row in page["items"]:
+                row["reading"] = _record_reading(row)
                 row["supporting_urls"] = provenance.links(ctx.kb, row)
                 row["basis"] = provenance.label(row)
-                row["reading"] = provenance.fingerprint(row)
                 row["export_key"] = transfer.export_key("fact", row)
             return page
 
@@ -696,25 +818,26 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
                 detail=f"内容过长（上限 {KB_ANSWER_MAX_CHARS} 字），请拆分后再添加",
             )
         _manual_fields(payload)
-        fact_id = ctx.kb.add_fact(
-            title=title,
-            answer=answer,
-            topic=str(payload.get("topic") or "手动添加"),
-            tags=str(payload.get("tags") or ""),
-            source_url=str(payload.get("source_url") or ""),
-            source_type="manual",
-            # 用户手写的条目按「manual 提取方式」给最高档可信度（0.95），
-            # 不再沿用界面里的 confidence 字段（该字段已从表单移除）。
-            confidence=trust_mod.compute_trust(
-                source_type="manual",
-                extraction="manual",
-                published_at="",
+        with ctx.kb._lock:
+            fact_id = ctx.kb.add_fact(
                 title=title,
                 answer=answer,
-            ),
-            extraction="manual",
-        )
-        return {"ok": True, "id": fact_id}
+                topic=str(payload.get("topic") or "手动添加"),
+                tags=str(payload.get("tags") or ""),
+                source_url=str(payload.get("source_url") or ""),
+                source_type="manual",
+                # 用户手写的条目按「manual 提取方式」给最高档可信度（0.95），
+                # 不再沿用界面里的 confidence 字段（该字段已从表单移除）。
+                confidence=trust_mod.compute_trust(
+                    source_type="manual",
+                    extraction="manual",
+                    published_at="",
+                    title=title,
+                    answer=answer,
+                ),
+                extraction="manual",
+            )
+            return _saved_fact(ctx.kb.get_fact(fact_id))
 
     @app.put("/api/kb/facts/{fact_id}")
     def kb_update_fact(request: Request, fact_id: int, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
@@ -726,11 +849,8 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
                 raise HTTPException(status_code=404, detail="条目已不存在")
             if row["status"] != "active":
                 raise HTTPException(status_code=409, detail="请先使用待复核处理分歧，仅生效条目可编辑")
-            from ..core import provenance
-            if ((payload.get("updated_at") and payload["updated_at"] != row["updated_at"])
-                    or (payload.get("reading") and payload["reading"] != provenance.fingerprint(row))):
-                raise HTTPException(status_code=409, detail="条目已变动，请刷新后重新编辑")
-            backup = ctx.library.backups.create("手动编辑前")
+            _check_revision(row, payload.get("reading"), payload.get("updated_at"))
+            backup = ctx.library.backups.create("手动编辑前", automatic=True)
             fields.update(source_type="manual", extraction="manual")
             if any(k in fields and fields[k] != row[k] for k in ("answer", "title", "source_url")):
                 fields.update(confidence=trust_mod.compute_trust(
@@ -738,15 +858,17 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
                     title=fields.get("title", row["title"]), answer=fields.get("answer", row["answer"])))
                 fields.update(version="", effective_from="", date_kind="")
             ctx.kb.update_fact(fact_id, **fields)
-        return {"ok": True, "backup": backup}
+            return {**_saved_fact(ctx.kb.get_fact(fact_id)), "backup": backup}
 
     @app.delete("/api/kb/facts/{fact_id}")
-    def kb_delete_fact(request: Request, fact_id: int) -> Dict[str, Any]:
+    def kb_delete_fact(request: Request, fact_id: int, reading: str = "", updated_at: str = "") -> Dict[str, Any]:
         _check(request)
         with ctx.kb._lock:
-            if ctx.kb.get_fact(fact_id) is None:
+            row = ctx.kb.get_fact(fact_id)
+            if row is None:
                 raise HTTPException(status_code=404, detail="条目已不存在")
-            snapshot = ctx.library.backups.create("删除条目前")
+            _check_revision(row, reading, updated_at, deleting=True)
+            snapshot = ctx.library.backups.create("删除条目前", automatic=True)
             ctx.kb.delete_fact(fact_id)
         return {"ok": True, "backup": snapshot}
 
@@ -762,6 +884,7 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         from ..core import transfer
         page = ctx.kb.documents_page(limit=limit, offset=offset, keyword=keyword, source_type=source_type)
         for row in page["items"]:
+            row["reading"] = _record_reading(row)
             row["export_key"] = transfer.export_key("document", row)
         return page
 
@@ -775,12 +898,14 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
             return {"items": ctx.kb.list_chunks(doc_id)}
 
     @app.delete("/api/kb/documents/{doc_id}")
-    def kb_delete_document(request: Request, doc_id: int) -> Dict[str, Any]:
+    def kb_delete_document(request: Request, doc_id: int, reading: str = "", updated_at: str = "") -> Dict[str, Any]:
         _check(request)
         with ctx.kb._lock:
-            if ctx.kb.get_document(doc_id) is None:
+            row = ctx.kb.get_document(doc_id)
+            if row is None:
                 raise HTTPException(status_code=404, detail="文档已不存在")
-            snapshot = ctx.library.backups.create("删除文档前")
+            _check_revision(row, reading, updated_at, deleting=True)
+            snapshot = ctx.library.backups.create("删除文档前", automatic=True)
             ctx.kb.delete_document(doc_id)
         return {"ok": True, "backup": snapshot}
 
@@ -841,6 +966,16 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         topics = payload.get("topics")
         if isinstance(topics, str):
             topics = [topics]
+        if topics is not None:
+            if not isinstance(topics, list) or len(topics) > _MAX_LIST:
+                raise HTTPException(status_code=400, detail=f"更新主题需要是最多 {_MAX_LIST} 项的列表")
+            topics = [_checked_topic(topic) for topic in topics]
+        for key in ("max_pages", "max_topics"):
+            if key in payload:
+                low, high = _NUMERIC_LIMITS["auto_update"][key + "_per_run"]
+                value = payload[key]
+                if type(value) is not int or not low <= value <= high:
+                    raise HTTPException(status_code=400, detail=f"{key} 必须是 {low} 至 {high} 的整数")
         result = ctx.updater.trigger(
             topics=topics,
             trigger=str(payload.get("trigger") or "manual"),
@@ -855,7 +990,7 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
         return ctx.updater.status()
 
     @app.get("/api/update/logs")
-    def update_logs(request: Request, limit: int = 30) -> Dict[str, Any]:
+    def update_logs(request: Request, limit: int = Query(30, ge=1, le=500)) -> Dict[str, Any]:
         _check(request)
         return {"items": ctx.kb.list_update_logs(limit=limit)}
 
@@ -887,22 +1022,31 @@ def create_app(context: Optional[AppContext] = None) -> FastAPI:
     @app.post("/api/topics")
     def add_topic(request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
         _check(request)
-        topic = str(payload.get("topic") or "").strip()
-        if not topic:
-            raise HTTPException(status_code=400, detail="主题不能为空")
-        current = list(ctx.config.get("auto_update", "topics") or [])
-        if topic not in current:
-            current.append(topic)
-        ctx.config.set("auto_update", "topics", current)
+        topic = _checked_topic(payload.get("topic"))
+        with ctx.config.staged(persist=True) as candidate:
+            current = list(candidate.get("auto_update", "topics") or [])
+            if topic not in current:
+                if len(current) >= _MAX_LIST:
+                    raise HTTPException(status_code=400, detail=f"更新主题最多 {_MAX_LIST} 条")
+                current.append(topic)
+                candidate.set("auto_update", "topics", current, autosave=False)
         return {"ok": True, "configured": current}
 
     @app.delete("/api/topics")
     def remove_topic(request: Request, topic: str = Query(...)) -> Dict[str, Any]:
         _check(request)
-        current = [t for t in (ctx.config.get("auto_update", "topics") or []) if t != topic]
-        ctx.config.set("auto_update", "topics", current)
+        with ctx.config.staged(persist=True) as candidate:
+            current = [t for t in (candidate.get("auto_update", "topics") or []) if t != topic]
+            candidate.set("auto_update", "topics", current, autosave=False)
         ctx.kb.remove_topic(topic)
         return {"ok": True, "configured": current}
+
+    @app.delete("/api/topics/queue/{queue_id}")
+    def remove_queued_topic(request: Request, queue_id: int) -> Dict[str, Any]:
+        _check(request)
+        if not ctx.kb.remove_queued_topic(queue_id):
+            raise HTTPException(status_code=404, detail="补查任务已不存在")
+        return {"ok": True}
 
     # ------------------------------------------------------------------
 
@@ -956,6 +1100,13 @@ _NUMERIC_LIMITS: Dict[str, Dict[str, Any]] = {
 }
 _MAX_STR = 4000
 _MAX_LIST = 200
+_MAX_LIST_ITEM = 200
+
+
+def _checked_topic(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value.strip()) > _MAX_LIST_ITEM or "\0" in value:
+        raise HTTPException(status_code=400, detail=f"主题须为 1 至 {_MAX_LIST_ITEM} 个字符的非空文本")
+    return value.strip()
 
 
 def _as_number(value: Any) -> Optional[float]:
@@ -989,10 +1140,23 @@ def _coerce(value: Any, default: Any) -> Any:
     if isinstance(default, list):
         if not isinstance(value, list):
             return None
-        return [str(item)[:200] for item in value[:_MAX_LIST] if isinstance(item, (str, int, float))]
+        return [str(item)[:_MAX_LIST_ITEM] for item in value[:_MAX_LIST] if isinstance(item, (str, int, float))]
     if isinstance(default, dict):
         return value if isinstance(value, dict) and len(value) <= 64 else None
     return None
+
+
+def _extra_headers(value: Any) -> Dict[str, str]:
+    if not isinstance(value, dict) or len(value) > 64:
+        raise HTTPException(status_code=400, detail="自定义请求头必须为最多 64 项的对象")
+    seen = {"host", "content-length", "transfer-encoding"}
+    for name, content in value.items():
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_\x60|~-]{1,256}", name)
+                or name.lower() in seen or not isinstance(content, str) or len(content) > _MAX_STR
+                or not re.fullmatch(r"[\x20-\x7e]*", content) or content != content.strip()):
+            raise HTTPException(status_code=400, detail="自定义请求头格式不正确，或包含重复、禁止覆盖的字段")
+        seen.add(name.lower())
+    return dict(value)
 
 
 def _sanitize_section(section: str, values: Dict[str, Any]) -> Dict[str, Any]:
@@ -1002,12 +1166,18 @@ def _sanitize_section(section: str, values: Dict[str, Any]) -> Dict[str, Any]:
     clean: Dict[str, Any] = {}
     for key, value in values.items():
         if key in (_SECRET_FIELDS.get(section) or {}):
-            # 密钥字段不在 DEFAULT_CONFIG 里，由调用方单独走 set_secret；这里只透传
-            clean[key] = value
+            if not isinstance(value, str):
+                raise HTTPException(status_code=400, detail="密钥必须为字符串，清除时请传入空字符串")
+            clean[key] = value.strip()
+            continue
+        if section == "llm" and key == "extra_headers":
+            clean[key] = _extra_headers(value)
             continue
         if key not in defaults:
             _LOGGER.warning("[api] 配置 %s.%s 不是已知字段，已忽略", section, key)
             continue
+        if section == "llm" and key == "local_no_key" and not isinstance(value, bool):
+            raise HTTPException(status_code=400, detail="本机免密选项必须为布尔值")
         if section == "auto_update" and key == "official_hours":
             low, high = limits[key]
             if type(value) is not int or not low <= value <= high:
@@ -1033,16 +1203,22 @@ def _service_origin(section: str, values: Dict[str, Any]) -> tuple[str, str, Opt
         url = resolve_llm_endpoint(values)[1] if section == "llm" else DEFAULT_BASE_URLS["openai"]
     try:
         parsed = urlsplit(url)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname or any(c.isspace() for c in parsed.netloc):
+        if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None
+                or "\\" in parsed.netloc or any(c.isspace() for c in parsed.netloc)):
             raise ValueError("invalid model endpoint")
         # 访问 port 时也会检查端口号的合法性。
-        return parsed.scheme.lower(), parsed.hostname, parsed.port
+        return parsed.scheme.lower(), parsed.hostname, parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="模型服务地址格式不正确，请填写完整的 HTTP 或 HTTPS 地址") from exc
 
 
 def _apply_config(config: Config, payload: Dict[str, Any], persist: bool = True) -> None:
-    """先验证全部改动，再写入各节。保存和连接测试共用密钥与地址检查。"""
+    """保存和连接测试共用同一套检查，只发布完整的配置。"""
+    with config.staged(persist=persist) as candidate:
+        _prepare_config(candidate, payload)
+
+
+def _prepare_config(config: Config, payload: Dict[str, Any]) -> None:
     changes = {
         section: _sanitize_section(section, values)
         for section, values in payload.items()
@@ -1057,9 +1233,14 @@ def _apply_config(config: Config, payload: Dict[str, Any], persist: bool = True)
         update["official_sync"] = False
     for section in ("llm", "embedding"):
         submitted = changes.get(section, {})
-        if not {"base_url", "provider", "preset", "api_key"}.intersection(submitted):
+        if not {"base_url", "provider", "preset", "api_key", "local_no_key", "extra_headers"}.intersection(submitted):
             continue
         saved = config.section(section)
+        # 单独清除密钥也须适用于旧版残缺的自定义配置。
+        if submitted == {"api_key": ""}:
+            if section == "llm" and local_default(saved.get("preset"), *resolve_llm_endpoint(saved)):
+                submitted["local_no_key"] = True
+            continue
         if section == "llm":
             # 探针和保存共用同一目标。只指定新预设时不沿用上一个服务的地址。
             if "preset" in submitted:
@@ -1070,13 +1251,41 @@ def _apply_config(config: Config, payload: Dict[str, Any], persist: bool = True)
             target = {**saved, **submitted}
             if not str(target.get("base_url") or "").strip() and not providers.default_base_url(str(target.get("preset") or "")):
                 raise HTTPException(status_code=400, detail="请填写自定义模型服务的完整地址")
+            local = local_default(target.get("preset"), *resolve_llm_endpoint(target))
+            if submitted.get("local_no_key") is True and local:
+                if submitted.get("api_key"):
+                    raise HTTPException(status_code=400, detail="启用本机免密时请留空 API Key")
+                submitted["api_key"] = ""
+            elif not local or submitted.get("api_key"):
+                submitted["local_no_key"] = False
+            elif submitted.get("api_key") == "":
+                submitted.setdefault("local_no_key", True)
         wanted = _service_origin(section, {**saved, **submitted})
-        if not config.has_secret("key_enc", section):
+        try:
+            changed = wanted != _service_origin(section, saved)
+        except HTTPException:
+            # 仍可用新地址和新凭据修复磁盘中已有的错误地址。
+            changed = True
+        if section == "llm":
+            # 自定义头也可能携带凭据。切换源时仅发送本次显式提供的值。
+            previous = saved.get("extra_headers", {})
+            if changed:
+                submitted.setdefault("extra_headers", {})
+            if "extra_headers" in submitted:
+                headers = submitted["extra_headers"]
+                for name in list(headers):
+                    if sensitive_header(name) and headers[name] == HEADER_MASK:
+                        if changed or not isinstance(previous, dict) or name not in previous:
+                            raise HTTPException(status_code=400, detail="请为所选模型服务重新填写自定义认证头")
+                        headers[name] = previous[name]
+                _extra_headers(headers)
+        if not changed or not config.has_secret("key_enc", section):
             continue
-        submitted_key = str(submitted.get("api_key") or "").strip()
+        submitted_key = submitted.get("api_key")
         stored_key = _section_key(config, section)
         brings_key = bool(submitted_key) and not secrets.is_mask_value(submitted_key, stored_key)
-        if not brings_key and wanted != _service_origin(section, saved):
+        clears_key = submitted_key == ""
+        if not brings_key and not clears_key:
             raise HTTPException(
                 status_code=400,
                 detail="更换模型服务地址后需要重新填写 API Key（避免把已保存的密钥发送到新的地址）",
@@ -1089,8 +1298,6 @@ def _apply_config(config: Config, payload: Dict[str, Any], persist: bool = True)
         for field, enc_field in secret_fields.items():
             if field in values:
                 config.set_secret(enc_field, str(values[field] or ""), section=section, autosave=False)
-    if persist:
-        config.save()
 
 
 def _section_key(config: Config, section: str) -> str:
@@ -1122,7 +1329,7 @@ def _probe_config(config: Config, section: str, payload: Dict[str, Any]) -> Conf
     - 其余情况（没有已存密钥可泄、或主机没变）用本次请求的地址，没有就用服务端的
       预设表（这部分数据不来自请求方），最后才是已存地址。
 
-    请求体两种形态都认：四个探针接口各自只服务一个 section，界面发的就是该 section
+    请求体两种形态都认：每个已启用的探针接口只服务一个 section，界面发的就是该 section
     自己的字段（`llmPayload()` 直接是 `{preset, base_url, api_key…}`），而保存接口
     发的是套了一层的 `{llm: {…}}`。这里两种都接受，免得探针整份请求体都读不到、
     变成「拿旧配置探测」还报出旧地址的错。
@@ -1165,6 +1372,23 @@ def _remember_gap(ctx: AppContext, question: str, retrieval: Dict[str, Any]) -> 
             ctx.kb.enqueue_topic((gap or question.strip())[:60], origin="chat", priority=3)
     except Exception:
         pass
+
+
+def _record_reading(row: dict) -> str:
+    """列表和写操作都取持久化字段。时间只有秒精度，同秒修改也要拦截。"""
+    fields = {key: value for key, value in row.items() if key != "chunk_count"}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _saved_fact(row: dict) -> dict:
+    """返回与此次写入对应的指纹，供保存期间仍在编辑的草稿继续提交。"""
+    return {"ok": True, "id": row["id"], "updated_at": row["updated_at"], "reading": _record_reading(row)}
+
+
+def _check_revision(row: dict, reading: str | None, updated_at: str | None, *, deleting: bool = False) -> None:
+    if ((deleting and not reading) or (reading and reading != _record_reading(row))
+            or (updated_at and updated_at != row["updated_at"])):
+        raise HTTPException(status_code=409, detail="记录已变动或缺少版本指纹，请刷新列表后重试")
 
 
 def _manual_fields(data: dict) -> dict:

@@ -20,12 +20,14 @@ import os
 import re
 import socket
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
+from contextlib import ExitStack
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from . import APP_TITLE, __version__
 from .core import env as env_mod
@@ -200,7 +202,7 @@ def find_free_port(preferred: int = 0) -> int:
 # ----------------------------------------------------------------------
 
 
-def start_server(port: int):
+def start_server(port: int, *, selftest: bool = False):
     """在后台线程里启动 uvicorn，返回 (server, thread, app_context)。
 
     关于 log_config=None
@@ -218,7 +220,7 @@ def start_server(port: int):
 
     from .server.api import AppContext, create_app
 
-    ctx = AppContext()
+    ctx = AppContext(selftest=selftest)
     app = create_app(ctx)
     config = uvicorn.Config(
         app,
@@ -235,6 +237,17 @@ def start_server(port: int):
     return server, thread, ctx
 
 
+def stop_server(server, thread: threading.Thread, ctx) -> None:
+    """所有退出路径都等服务生命周期收尾，避免释放目录锁时仍有后台写入。"""
+    server.should_exit = True
+    ctx.request_stop()
+    while thread.is_alive():
+        thread.join(timeout=5)
+        if thread.is_alive():
+            LOGGER.info("正在等待本机服务结束在途请求")
+    ctx.close()  # 启动中途失败时可能没有进入 lifespan，正常关闭时幂等。
+
+
 def wait_ready(port: int, timeout: float = 20.0) -> bool:
     """轮询健康检查，确认服务真的起来了（而不是端口占用/启动异常）。
 
@@ -248,7 +261,7 @@ def wait_ready(port: int, timeout: float = 20.0) -> bool:
     last_status: Any = "（尚未收到响应）"
     while time.time() < deadline:
         try:
-            response = httpx.get(url, timeout=1.5)
+            response = httpx.get(url, timeout=1.5, trust_env=False)
             last_status = response.status_code
             if response.status_code == 200:
                 return True
@@ -471,11 +484,7 @@ def window_smoke_test(port: int, seconds: float = 4.0) -> int:
             _say(json.dumps(report, ensure_ascii=False, indent=2))
             return 1
     finally:
-        try:
-            server.should_exit = True
-            time.sleep(0.5)
-        except Exception:
-            pass
+        stop_server(server, _thread, _ctx)
 
 
 # ----------------------------------------------------------------------
@@ -483,228 +492,226 @@ def window_smoke_test(port: int, seconds: float = 4.0) -> int:
 # ----------------------------------------------------------------------
 
 
-def run_selftest(port: int) -> int:
-    """不依赖界面地验证：服务能起、鉴权生效、接口能通、知识库可写。"""
-    import httpx
+REQUIRED_SELFTEST_CHECKS = frozenset({
+    "health", "static_assets", "player_catalog", "local_artwork", "library_status", "cookie_issued",
+    "auth_enforced", "no_secret_in_config", "ui_markup", "wallpaper_roundtrip", "starter_asks",
+    "kb_write_read", "seed_loaded", "chat_endpoint", "chat_stream", "isolated_offline",
+})
 
-    from .server.api import TOKEN_COOKIE, TOKEN_HEADER, AUTH_DISABLED
 
-    server, _thread, ctx = start_server(port)
-    report: dict = {"port": port, "version": __version__, "auth_disabled": AUTH_DISABLED}
+def _stream_ok(types: Any) -> bool:
+    return (isinstance(types, list) and all(t in ("status", "sources", "token", "done", "end") for t in types)
+            and "token" in types and types.count("done") == 1 and types.count("end") == 1
+            and types[-2:] == ["done", "end"])
+
+
+def selftest_passed(report: dict) -> bool:
+    """启动器和两个发行脚本使用同一个严格的报告契约。"""
+    if not isinstance(report, dict) or "error" in report:
+        return False
+    checks = report.get("checks")
+    return (isinstance(checks, dict) and REQUIRED_SELFTEST_CHECKS <= checks.keys()
+            and all(ok is True for ok in checks.values()) and report.get("failed_checks") == []
+            and report.get("auth_disabled") is False and _stream_ok(report.get("stream_event_types")))
+
+
+def run_selftest(port: int = 0) -> int:
+    """在任何日志、配置或数据库初始化之前隔离；外部目录仅接收报告。"""
+    from .config import _atomic_write
+    from .server.api import AUTH_DISABLED
+
+    destination = env_mod.get(env_mod.DATA_DIR)
+    report_dir = Path(destination).expanduser() if destination else Path(tempfile.gettempdir()) / paths.APP_NAME
+    report: dict = {"version": __version__, "auth_disabled": AUTH_DISABLED}
     checks: list = []
     try:
-        if not wait_ready(port, timeout=25):
-            report["error"] = "服务未在超时时间内就绪"
-        else:
-            base = f"http://127.0.0.1:{port}"
-            anonymous = httpx.Client(timeout=10)
-            authed = httpx.Client(timeout=60, headers={TOKEN_HEADER: ctx.token})
-
-            health = httpx.get(f"{base}/api/health", timeout=5).json()
-            anon_status = anonymous.get(f"{base}/api/state", timeout=10).status_code
-            state = authed.get(f"{base}/api/state", timeout=30).json()
-            index = httpx.get(f"{base}/", timeout=5)
-            js = httpx.get(f"{base}/app.js", timeout=5)
-            css = httpx.get(f"{base}/style.css", timeout=5)
-            icon = httpx.get(f"{base}/icon.png", timeout=5)
-            modules = ("common.js", "chat.js", "knowledge.js", "settings.js", "player.js", "maintenance.js",
-                       "appearance.js", "desk.css", "appearance.css",
-                       "nitsa.png", "yiluoyi.png", "blackbird.png", "nanally.png", "akane.png", "mintcat.png")
-            assets = [authed.get(f"{base}/{part}", timeout=5) for part in modules]
-            view = authed.get(f"{base}/api/player", timeout=10)
-            checks.append(("player_catalog", view.status_code == 200 and "roles" in view.json()
-                           and "events" in view.json() and "arcs" in view.json()))
-            art = authed.get(f"{base}/api/ui/artwork", timeout=10)
-            slots = art.json() if art.status_code == 200 else {}
-            checks.append(("local_artwork", {"avatar", "cover"} <= slots.keys()
-                           and isinstance(slots.get("portraits"), list)))
-            checks.append(("library_status", authed.get(f"{base}/api/library", timeout=10).status_code == 200))
-            config = authed.get(f"{base}/api/config", timeout=10).json()
-
-            cookie_client = httpx.Client(timeout=10)
-            cookie_client.get(f"{base}/", timeout=5)
-            cookie_status = cookie_client.get(f"{base}/api/state", timeout=10).status_code
-
-            report.update(
-                health=health,
-                stats=state.get("stats"),
-                paths=state.get("paths"),
-                index_status=index.status_code,
-                app_js_status=js.status_code,
-                style_css_status=css.status_code,
-                index_sets_cookie=(TOKEN_COOKIE in index.cookies),
-                unauth_state_status=anon_status,
-                cookie_auth_status=cookie_status,
-                # 只匹配「完整密钥」的形态：掩码回显（如 sk-d******6f7d）不算泄漏，
-                # 否则用户一旦配置了密钥，自检就会误报。
-                secret_leak_in_config=SECRET_SHAPE.search(json.dumps(config, ensure_ascii=False))
-                is not None,
-            )
-
-            checks.append(("health", bool(health.get("ok"))))
-            checks.append(("static_assets", all(r.status_code == 200 and r.content for r in (index, js, css, icon, *assets))
-                           and icon.content.startswith(b"\x89PNG\r\n\x1a\n")))
-            checks.append(("cookie_issued", TOKEN_COOKIE in index.cookies))
-            if AUTH_DISABLED:
-                checks.append(("auth_enforced", True))
-            else:
-                checks.append(("auth_enforced", anon_status == 403 and cookie_status == 200))
-            checks.append(("no_secret_in_config", not report["secret_leak_in_config"]))
-
-            # 界面与外观：新版界面的关键结构必须在，壁纸接口要能读写并恢复默认
-            checks.append(("ui_markup", all(marker in index.text for marker in (
-                'id="wizard"', 'id="wizard-back"', 'class="sprite"', 'id="theme-seg"',
-                'id="wallpaper-layer"', 'class="card disclaimer"', 'id="starter-asks"',
-                'id="wp-fit"',
-                # 关于页不出现面向开发者的内容（打包门禁之类的说明只留在 README 里）
-                'Key 用于所选服务的鉴权', '请求从本机直接发往对应服务', '没有统计与上报',
-            ))))
-            # 壁纸往返会覆盖并删除用户当前壁纸，所以先原样记下来，末尾必须还回去。
-            # 旧实现直接假定「一定没有壁纸」：既有壁纸会被永久删除，且 404 断言必然失败。
-            wp_unset = authed.get(f"{base}/api/ui/wallpaper", timeout=15)
-            had_wallpaper = wp_unset.status_code == 200
-            pre_bytes = wp_unset.content if had_wallpaper else b""
-            pre_type = ""
-            if had_wallpaper:
-                pre_type = (wp_unset.headers.get("content-type") or "image/png").split(";")[0].strip()
-            wp_bad = authed.post(
-                f"{base}/api/ui/wallpaper",
-                content=b"plain text", headers={"Content-Type": "text/plain"}, timeout=15,
-            )
-            wp_put = authed.post(
-                f"{base}/api/ui/wallpaper",
-                content=b"\x89PNG\r\n\x1a\n" + b"0" * 64,
-                headers={"Content-Type": "image/png"}, timeout=20,
-            )
-            wp_got = authed.get(f"{base}/api/ui/wallpaper", timeout=15)
-            wp_del = authed.delete(f"{base}/api/ui/wallpaper", timeout=15)
-            # 还原用户壁纸：媒体类型取自 GET 响应，与 WALLPAPER_SUFFIX 一一对应，后缀不会漂移
-            restore_ok = True
-            if had_wallpaper and pre_bytes:
-                wp_fix = authed.post(
-                    f"{base}/api/ui/wallpaper",
-                    content=pre_bytes,
-                    headers={"Content-Type": pre_type or "image/png"},
-                    timeout=20,
-                )
-                wp_back = authed.get(f"{base}/api/ui/wallpaper", timeout=15)
-                restore_ok = (
-                    wp_fix.status_code == 200
-                    and wp_back.status_code == 200
-                    and wp_back.content == pre_bytes
-                )
-            report["wallpaper"] = {
-                "had_wallpaper": had_wallpaper,
-                "unset_status": wp_unset.status_code,
-                "bad_type_status": wp_bad.status_code,
-                "put_status": wp_put.status_code,
-                "get_status": wp_got.status_code,
-                "get_bytes": len(wp_got.content),
-                "delete_status": wp_del.status_code,
-                "restored": restore_ok,
-            }
-            checks.append((
-                "wallpaper_roundtrip",
-                # 本来就该是 404 时才要求 404；已有壁纸时要求的是「读得到 + 原样还原」
-                (wp_unset.status_code == 404 if not had_wallpaper else restore_ok)
-                and wp_bad.status_code == 400
-                and wp_put.status_code == 200
-                and wp_got.status_code == 200
-                and wp_got.content.startswith(b"\x89PNG")
-                and wp_del.status_code == 200
-                and ((wp_del.json().get("config") or {}).get("ui") or {}).get("wallpaper_enabled") is False,
-            ))
-
-            # 推荐问题：接口要能随机给出 3 条（写死或报错都会在这里暴露）
-            asks = authed.get(f"{base}/api/kb/starter-asks?count=3", timeout=15)
-            ask_items = (asks.json().get("items") or []) if asks.status_code == 200 else []
-            report["starter_asks"] = {
-                "status": asks.status_code,
-                "count": len(ask_items),
-                "sample": [item.get("label", "") for item in ask_items],
-            }
-            checks.append(("starter_asks", asks.status_code == 200 and len(ask_items) == 3
-                           and all(item.get("ask") for item in ask_items)))
-
-            # 知识库写入 + 检索。先清一遍上一次崩溃可能留下的自检条目：
-            # 正常路径末尾会按 id 删掉，但中途崩溃（正是自检要覆盖的场景）就会在
-            # 用户知识库里留下一条永不消失的垃圾，且每跑一次多一条。
+        with paths.isolated_data_dir() as work, paths.instance_lock(work):
+            port = find_free_port(port)
+            report["port"] = port
+            server, thread, ctx = start_server(port, selftest=True)
             try:
-                purged = ctx.kb.delete_facts_by_topic("__selftest__")
-                if purged:
-                    report["selftest_purged"] = purged
-            except Exception as error:  # noqa: BLE001
-                LOGGER.warning("清理历史自检条目失败（不影响自检本身）：%s", error)
-            selftest_fact_id = ctx.kb.add_fact(
-                title="自检条目",
-                answer="这是一条写入自检数据，用于确认 SQLite 与 FTS5 正常工作。",
-                topic="__selftest__",
-                tags="自检",
-                confidence=0.1,
-            )
-            hits = ctx.kb.search_facts("自检条目")
-            report["kb_write_read_ok"] = any(item.get("topic") == "__selftest__" for item in hits)
-            checks.append(("kb_write_read", report["kb_write_read_ok"]))
-            report["retrieval_selfcheck"] = ctx.rag.retrieve("自检")
-            # 清掉自检数据，避免反复运行污染知识库
-            try:
-                ctx.kb.delete_fact(selftest_fact_id)
-            except Exception:
-                pass
-
-            # 未配置模型时，问答应优雅降级而不是报错
-            chat = authed.post(f"{base}/api/chat", json={"question": "薄荷是谁", "allow_web": False}, timeout=60)
-            chat_body = chat.json() if chat.status_code == 200 else {}
-            report["chat_status"] = chat.status_code
-            report["chat_degraded"] = bool(chat_body.get("degraded"))
-            report["chat_text_preview"] = (chat_body.get("text") or "")[:120]
-            report["chat_citations"] = len(chat_body.get("citations") or [])
-            checks.append(("chat_endpoint", chat.status_code == 200))
-
-            # 流式接口至少要能建立并正常收尾
-            with authed.stream(
-                "POST", f"{base}/api/chat/stream",
-                json={"question": "薄荷是谁", "allow_web": False}, timeout=60,
-            ) as stream:
-                events = []
-                for line in stream.iter_lines():
-                    if line.startswith("data:"):
-                        try:
-                            events.append(json.loads(line[5:].strip()))
-                        except json.JSONDecodeError:
-                            pass
-                    if len(events) > 300:
-                        break
-            report["stream_event_types"] = sorted({e.get("type") for e in events})
-            checks.append(("chat_stream", any(e.get("type") in ("done", "sources") for e in events)))
-
-            # WebView2 可用性（必须走子进程探测：在主进程导入会让 pythonnet
-            # 初始化失败时直接终止整个进程；这里只报告结论）
-            report["webview_supported"] = probe_webview_supported(ctx.config)
-            report["browser_hint"] = find_browser_exe()
+                if not wait_ready(port, timeout=25):
+                    raise RuntimeError("服务未在超时时间内就绪")
+                with ExitStack() as clients:
+                    _selftest_checks(port, ctx, work, report, checks, clients)
+            finally:
+                stop_server(server, thread, ctx)
     except Exception as error:  # noqa: BLE001
         report["error"] = secrets.scrub(f"{type(error).__name__}: {error}")
-    finally:
-        try:
-            server.should_exit = True
-            time.sleep(0.8)
-        except Exception:
-            pass
 
-    report["checks"] = {name: passed for name, passed in checks}
-    report["failed_checks"] = [name for name, passed in checks if not passed]
-    text = json.dumps(report, ensure_ascii=False, indent=2)
-
-    # 窗口模式下看不到控制台，因此同时把报告写到数据目录，便于自动化验证
+    report["checks"] = dict(checks)
+    report["failed_checks"] = sorted(
+        key for key in REQUIRED_SELFTEST_CHECKS.union(report["checks"]) if report["checks"].get(key) is not True
+    )
     try:
-        report_path = paths.data_dir() / "selftest_report.json"
-        report_path.write_text(text, encoding="utf-8")
-        LOGGER.info("自检报告已写入 %s", report_path)
-    except Exception:
-        pass
+        report_dir.mkdir(parents=True, exist_ok=True)
+        _atomic_write(report_dir / "selftest_report.json", json.dumps(report, ensure_ascii=False, indent=2).encode())
+    except OSError as error:
+        report["error"] = secrets.scrub(f"自检报告保存失败：{error}")
+    _say(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if selftest_passed(report) else 1
 
-    _say(text)
-    return 0 if checks and all(passed for _name, passed in checks) else 1
+
+def _selftest_checks(port: int, ctx, work: Path, report: dict, checks: list, clients: ExitStack) -> None:
+    import httpx
+
+    from .server.api import TOKEN_COOKIE, TOKEN_HEADER
+
+    base = f"http://127.0.0.1:{port}"
+    anonymous = clients.enter_context(httpx.Client(timeout=10, trust_env=False))
+    authed = clients.enter_context(httpx.Client(timeout=60, headers={TOKEN_HEADER: ctx.token}, trust_env=False))
+
+    health = anonymous.get(f"{base}/api/health", timeout=5).json()
+    anon_status = anonymous.get(f"{base}/api/state", timeout=10).status_code
+    state = authed.get(f"{base}/api/state", timeout=30).json()
+    index = anonymous.get(f"{base}/", timeout=5)
+    js = anonymous.get(f"{base}/app.js", timeout=5)
+    css = anonymous.get(f"{base}/style.css", timeout=5)
+    icon = anonymous.get(f"{base}/icon.png", timeout=5)
+    modules = ("common.js", "chat.js", "knowledge.js", "settings.js", "player.js", "maintenance.js",
+               "appearance.js", "desk.css", "appearance.css",
+               "nitsa.png", "yiluoyi.png", "blackbird.png", "nanally.png", "akane.png", "mintcat.png")
+    assets = [authed.get(f"{base}/{part}", timeout=5) for part in modules]
+    view = authed.get(f"{base}/api/player", timeout=10)
+    checks.append(("player_catalog", view.status_code == 200 and "roles" in view.json()
+                   and "events" in view.json() and "arcs" in view.json()))
+    art = authed.get(f"{base}/api/ui/artwork", timeout=10)
+    slots = art.json() if art.status_code == 200 else {}
+    checks.append(("local_artwork", {"avatar", "cover"} <= slots.keys()
+                   and isinstance(slots.get("portraits"), list)))
+    checks.append(("library_status", authed.get(f"{base}/api/library", timeout=10).status_code == 200))
+    config = authed.get(f"{base}/api/config", timeout=10).json()
+
+    cookie_client = clients.enter_context(httpx.Client(timeout=10, trust_env=False))
+    cookie_client.get(f"{base}/", timeout=5)
+    cookie_status = cookie_client.get(f"{base}/api/state", timeout=10).status_code
+
+    report.update(
+        health=health,
+        stats=state.get("stats"),
+        paths=state.get("paths"),
+        index_status=index.status_code,
+        app_js_status=js.status_code,
+        style_css_status=css.status_code,
+        index_sets_cookie=(TOKEN_COOKIE in index.cookies),
+        unauth_state_status=anon_status,
+        cookie_auth_status=cookie_status,
+        # 只匹配「完整密钥」的形态：掩码回显（如 sk-d******6f7d）不算泄漏，
+        # 否则用户一旦配置了密钥，自检就会误报。
+        secret_leak_in_config=SECRET_SHAPE.search(json.dumps(config, ensure_ascii=False))
+        is not None,
+    )
+
+    checks.append(("health", bool(health.get("ok"))))
+    checks.append(("static_assets", all(r.status_code == 200 and r.content for r in (index, js, css, icon, *assets))
+                   and icon.content.startswith(b"\x89PNG\r\n\x1a\n")))
+    checks.append(("cookie_issued", TOKEN_COOKIE in index.cookies))
+    checks.append(("auth_enforced", anon_status == 403 and cookie_status == 200))
+    checks.append(("isolated_offline", Path(state["paths"]["data_dir"]).resolve() == work
+                   and not state["llm_ready"] and not config["auto_update"]["enabled"]
+                   and not config["auto_update"]["official_sync"] and not config["answer"]["auto_web"]))
+    checks.append(("seed_loaded", state.get("seed_import", {}).get("status") == "ready"
+                   and state["stats"].get("documents", 0) > 0 and state["stats"].get("facts", 0) > 0))
+    checks.append(("no_secret_in_config", not report["secret_leak_in_config"]))
+
+    # 界面与外观：新版界面的关键结构必须在，壁纸接口要能读写并恢复默认
+    checks.append(("ui_markup", all(marker in index.text for marker in (
+        'id="wizard"', 'id="wizard-back"', 'class="sprite"', 'id="theme-seg"',
+        'id="wallpaper-layer"', 'class="card disclaimer"', 'id="starter-asks"',
+        'id="wp-fit"',
+        # 关于页不出现面向开发者的内容（打包门禁之类的说明只留在 README 里）
+        'Key 用于所选服务的鉴权', '请求从本机直接发往对应服务', '没有统计与上报',
+    ))))
+    # 只允许在全新隔离目录做壁纸写入和删除，绝不借用真实壁纸。
+    wp_unset = authed.get(f"{base}/api/ui/wallpaper", timeout=15)
+    if wp_unset.status_code != 404 or not dict(checks)["isolated_offline"]:
+        raise RuntimeError("自检目录不是全新离线环境，拒绝写入")
+    wp_bad = authed.post(
+        f"{base}/api/ui/wallpaper",
+        content=b"plain text", headers={"Content-Type": "text/plain"}, timeout=15,
+    )
+    wp_put = authed.post(
+        f"{base}/api/ui/wallpaper",
+        content=icon.content,
+        headers={"Content-Type": "image/png"}, timeout=20,
+    )
+    wp_got = authed.get(f"{base}/api/ui/wallpaper", timeout=15)
+    wp_del = authed.delete(f"{base}/api/ui/wallpaper", timeout=15)
+    wp_back = authed.get(f"{base}/api/ui/wallpaper", timeout=15)
+    report["wallpaper"] = {
+        "unset_status": wp_unset.status_code,
+        "bad_type_status": wp_bad.status_code,
+        "put_status": wp_put.status_code,
+        "get_status": wp_got.status_code,
+        "get_bytes": len(wp_got.content),
+        "delete_status": wp_del.status_code,
+        "restored": wp_back.status_code == 404,
+    }
+    checks.append((
+        "wallpaper_roundtrip",
+        wp_unset.status_code == 404 and wp_back.status_code == 404
+        and wp_bad.status_code == 400
+        and wp_put.status_code == 200
+        and wp_got.status_code == 200
+        and wp_got.content == icon.content
+        and wp_del.status_code == 200
+        and ((wp_del.json().get("config") or {}).get("ui") or {}).get("wallpaper_enabled") is False,
+    ))
+
+    # 推荐问题：接口要能随机给出 3 条（写死或报错都会在这里暴露）
+    asks = authed.get(f"{base}/api/kb/starter-asks?count=3", timeout=15)
+    ask_items = (asks.json().get("items") or []) if asks.status_code == 200 else []
+    report["starter_asks"] = {
+        "status": asks.status_code,
+        "count": len(ask_items),
+        "sample": [item.get("label", "") for item in ask_items],
+    }
+    checks.append(("starter_asks", asks.status_code == 200 and len(ask_items) == 3
+                   and all(item.get("ask") for item in ask_items)))
+
+    # 知识库的写入、检索和删除都在临时数据库中进行。
+    selftest_fact_id = ctx.kb.add_fact(
+        title="自检条目",
+        answer="这是一条写入自检数据，用于确认 SQLite 与 FTS5 正常工作。",
+        topic="__selftest__",
+        tags="自检",
+        confidence=0.1,
+    )
+    hits = ctx.kb.search_facts("自检条目")
+    report["kb_write_read_ok"] = any(item.get("topic") == "__selftest__" for item in hits)
+    checks.append(("kb_write_read", report["kb_write_read_ok"]))
+    report["retrieval_selfcheck"] = ctx.rag.retrieve("自检")
+    ctx.kb.delete_fact(selftest_fact_id)
+
+    # 未配置模型时，问答应优雅降级而不是报错
+    chat = authed.post(f"{base}/api/chat", json={"question": "薄荷是谁", "allow_web": False, "allow_model": False}, timeout=60)
+    chat_body = chat.json() if chat.status_code == 200 else {}
+    report["chat_status"] = chat.status_code
+    report["chat_degraded"] = bool(chat_body.get("degraded"))
+    report["chat_text_preview"] = (chat_body.get("text") or "")[:120]
+    report["chat_citations"] = len(chat_body.get("citations") or [])
+    checks.append(("chat_endpoint", chat.status_code == 200 and report["chat_degraded"]
+                   and bool(report["chat_text_preview"].strip())))
+
+    # 流式接口至少要能建立并正常收尾
+    with authed.stream(
+        "POST", f"{base}/api/chat/stream",
+        json={"question": "薄荷是谁", "allow_web": False, "allow_model": False}, timeout=60,
+    ) as stream:
+        events = []
+        for line in stream.iter_lines():
+            if line.startswith("data:"):
+                events.append(json.loads(line[5:].strip()))
+            if len(events) > 300:
+                raise ValueError("自检流超出事件上限")
+    report["stream_event_types"] = [event.get("type") for event in events]
+    checks.append(("chat_stream", stream.status_code == 200 and _stream_ok(report["stream_event_types"])
+                   and any(event.get("type") == "token" and event.get("text") for event in events)))
+
+    # WebView2 可用性（必须走子进程探测：在主进程导入会让 pythonnet
+    # 初始化失败时直接终止整个进程；这里只报告结论）
+    report["webview_supported"] = probe_webview_supported(ctx.config)
+    report["browser_hint"] = find_browser_exe()
 
 
 # ----------------------------------------------------------------------
@@ -750,6 +757,21 @@ def main(argv: Optional[list] = None) -> int:
         _say(f"{APP_TITLE} v{__version__}")
         return 0
 
+    if args.selftest:
+        return run_selftest(args.port)
+
+    try:
+        with paths.instance_lock(paths.data_dir()):
+            return _run_instance(args)
+    except (paths.InstanceBusy, OSError) as error:
+        message = secrets.scrub(str(error))
+        _say(message)
+        if sys.stdout is None and not args.headless:
+            fatal(message)
+        return 6
+
+
+def _run_instance(args: argparse.Namespace) -> int:
     setup_logging(args.verbose)
     LOGGER.info("启动 %s v%s（frozen=%s）", APP_TITLE, __version__, paths.is_frozen())
     layout = paths.describe_layout()
@@ -761,9 +783,6 @@ def main(argv: Optional[list] = None) -> int:
         fatal(f"无法分配本地端口：{secrets.scrub(str(error))}", error)
         return 2
 
-    if args.selftest:
-        return run_selftest(port)
-
     if args.window_test:
         return window_smoke_test(port, seconds=args.window_seconds)
 
@@ -773,42 +792,37 @@ def main(argv: Optional[list] = None) -> int:
         fatal(f"本地服务启动失败：{secrets.scrub(str(error))}", error)
         return 3
 
-    if not wait_ready(port):
-        fatal("本地服务未能在 20 秒内就绪。")
-        return 4
-
-    url = f"http://127.0.0.1:{port}/"
-    LOGGER.info("服务就绪：%s", url)
-
-    if args.headless:
-        try:
-            while True:
-                time.sleep(1)
-        except KeyboardInterrupt:
+    try:
+        if not wait_ready(port):
+            fatal("本地服务未能在 20 秒内就绪。")
+            return 4
+        url = f"http://127.0.0.1:{port}/"
+        LOGGER.info("服务就绪：%s", url)
+        if args.headless:
+            _say(f"本机服务已启动：{url}\n按 Ctrl+C 退出。")
+        else:
+            if not args.no_window and open_window(url, _ctx.config):
+                LOGGER.info("原生窗口已关闭，正在退出")
+                return 0
+            _ctx.browser_mode = True
+            try:
+                opened = webbrowser.open(url)
+            except Exception as error:  # noqa: BLE001
+                LOGGER.error("无法打开浏览器：%s", secrets.scrub(str(error)))
+                opened = False
+            if not opened:
+                message = "无法打开默认浏览器，本机服务将退出。请检查默认浏览器，或用 --headless 启动后手动访问。"
+                _say(message)
+                if sys.stdout is None:
+                    fatal(message)
+                return 5
+            _say(f"服务已启动：{url}\n在「关于」中选择「退出本机服务」，或在此按 Ctrl+C。")
+        while _thread.is_alive() and not _ctx.exit_requested.wait(0.25):
             pass
-        server.should_exit = True
-        return 0
-
-    if not args.no_window:
-        if open_window(url, _ctx.config):
-            LOGGER.info("原生窗口已关闭，正在退出")
-            server.should_exit = True
-            time.sleep(0.5)
-            return 0
-        LOGGER.info("未使用原生窗口，改用默认浏览器")
-
-    try:
-        webbrowser.open(url)
-    except Exception as error:  # noqa: BLE001
-        LOGGER.error("无法打开浏览器：%s", error)
-
-    _say(f"服务已启动：{url}\n关闭此窗口即可退出。")
-    try:
-        while True:
-            time.sleep(1)
     except KeyboardInterrupt:
         pass
-    server.should_exit = True
+    finally:
+        stop_server(server, _thread, _ctx)
     return 0
 
 

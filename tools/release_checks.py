@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import stat
@@ -175,6 +176,7 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("metadata", help="在临时库核对首页版本、内置批次、公告截止日和有效资料数")
     commands.add_parser("environment")
+    commands.add_parser("selftest", help="严格核对启动自检报告").add_argument("report", type=Path)
     commands.add_parser("manifest").add_argument("batch", type=Path)
     check = commands.add_parser("check")
     check.add_argument("batch", type=Path)
@@ -188,6 +190,14 @@ def main():
         print(check_metadata())
     elif args.action == "environment":
         check_environment()
+    elif args.action == "selftest":
+        sys.path.insert(0, str(ROOT))
+        from app import __version__
+        from app.main import selftest_passed
+
+        report = json.loads(args.report.read_text(encoding="utf-8-sig"))
+        if not selftest_passed(report) or report.get("version") != __version__:
+            raise ValueError("自检报告版本不符、检查项缺失或失败，或问答流未正常结束")
     elif args.action == "manifest":
         (args.batch / MANIFEST).write_text(manifest_text(args.batch), encoding="ascii", newline="\n")
     elif args.action == "check":

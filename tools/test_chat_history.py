@@ -11,8 +11,8 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from app.config import Config
-from app.core import chat_history, snapshots
-from app.core.store import KnowledgeBase
+from app.core import chat_history, paths, snapshots
+from app.core.store import KnowledgeBase, topic_retry_key
 from app.server.api import AppContext, TOKEN_HEADER, create_app
 
 
@@ -21,6 +21,7 @@ class ChatHistoryCases(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.data_dir = Path(self._tmp.name)
+        self.enterContext(patch.object(paths, "_data_dir_cache", self.data_dir))
         env_patch = patch.dict(os.environ, {"NTE_RAG_DATA_DIR": str(self.data_dir)})
         env_patch.start()
         self.addCleanup(env_patch.stop)
@@ -66,12 +67,61 @@ class ChatHistoryCases(unittest.TestCase):
     def test_corrupt_file_and_invalid_id(self):
         path = self.data_dir / chat_history.HISTORY_FILENAME
         path.write_text("{broken json", encoding="utf-8")
-        self.assertEqual(chat_history.list_sessions(), [])
+        with self.assertRaises(chat_history.HistoryError):
+            chat_history.list_sessions()
         self.assertIsNone(chat_history.get_session("../etc/passwd"))
         with self.assertRaises(ValueError):
             chat_history.save_session({"id": "../bad", "messages": [{"role": "user", "content": "hi"}]})
         with self.assertRaises(ValueError):
             chat_history.save_session({"messages": []})
+
+    def test_broken_unreadable_and_oversized_files_are_preserved_for_every_operation(self):
+        path = self.data_dir / chat_history.HISTORY_FILENAME
+        with patch.object(Config, "apply_dev_env"):
+            ctx = AppContext()
+        self.addCleanup(ctx.kb.close)
+        self.addCleanup(ctx.library.close)
+        client = TestClient(create_app(ctx), base_url="http://localhost", headers={TOKEN_HEADER: ctx.token})
+        self.addCleanup(client.close)
+        route = "/api/chat/sessions"
+        payload = {"messages": [{"role": "user", "content": "new"}]}
+        for raw in (b"", b"{", b"[]", b'{"sessions":[{}]}', b'{"sessions":null}',
+                    b" " * (chat_history.MAX_FILE_BYTES + 1)):
+            with self.subTest(length=len(raw)):
+                path.write_bytes(raw)
+                for response in (client.get(route), client.get(route + "/abcd"), client.post(route, json=payload),
+                                 client.delete(route + "/abcd"), client.delete(route)):
+                    self.assertEqual(response.status_code, 409)
+                    self.assertIn("chat_history.json", response.json()["detail"])
+                self.assertEqual(path.read_bytes(), raw)
+        path.write_bytes(b'{"sessions":[]}')
+        with patch.object(Path, "open", side_effect=PermissionError), self.assertRaises(chat_history.HistoryError):
+            chat_history.save_session(payload)
+        self.assertEqual(chat_history.list_sessions(), [])
+        self.assertEqual(client.post(route, json=payload).status_code, 200)
+
+    def test_remove_queue_by_id_keeps_manual_topic_and_other_tasks(self):
+        with patch.object(Config, "apply_dev_env"):
+            ctx = AppContext()
+        self.addCleanup(ctx.kb.close)
+        self.addCleanup(ctx.library.close)
+        client = TestClient(create_app(ctx), base_url="http://localhost")
+        self.addCleanup(client.close)
+        ctx.config.set("auto_update", "topics", ["共用主题"])
+        ctx.kb.enqueue_topic("共用主题", origin="chat")
+        ctx.kb.enqueue_topic("其他主题")
+        task = ctx.kb.list_topics()[0]
+        ctx.kb.save_topic_retry(task["topic"], "pending", queue_id=task["id"])
+        route = f"/api/topics/queue/{task['id']}"
+        self.assertEqual(client.delete(route).status_code, 403)
+        client.headers[TOKEN_HEADER] = ctx.token
+        self.assertEqual(client.delete(route).status_code, 200)
+        self.assertEqual(client.delete(route).status_code, 404)
+        self.assertFalse(ctx.kb.get_meta(topic_retry_key("共用主题")))
+        ctx.kb.defer_topic(task["topic"], queue_id=task["id"], now=100)
+        data = client.get("/api/topics").json()
+        self.assertEqual(data["configured"], ["共用主题"])
+        self.assertEqual([row["topic"] for row in data["queue"]], ["其他主题"])
 
     def test_api_routes_and_export_isolation(self):
         with patch("app.server.api.KnowledgeBase", return_value=self.kb), patch(

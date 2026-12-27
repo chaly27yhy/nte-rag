@@ -7,13 +7,14 @@ import logging
 import secrets
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 
 from . import curation, decisions, editions, freshness, ingest, official_sync, paths, provenance, snapshots, transfer
 from .fetch import build_fetcher
 from .llm import build_llm, configured
 from .secrets import scrub
 from .sources import get_sources
+from . import store
 from .store import KnowledgeBase
 
 LOGGER = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ def counts(kb: KnowledgeBase) -> dict:
 def records(kb: KnowledgeBase) -> dict:
     with kb._lock:
         facts = {("fact", r[0]): tuple(r[1:]) for r in kb._conn.execute(
-            """SELECT id,title,status,source_url,answer,version,effective_from,date_kind
+            """SELECT id,title,status,source_url,answer,version,effective_from,date_kind,confidence,tags
                FROM usable_facts""")}
         docs = {("document", r[0]): tuple(r[1:]) for r in kb._conn.execute(
             """SELECT id,title,status,url,content_hash,'',published_at,'published'
@@ -36,7 +37,11 @@ def records(kb: KnowledgeBase) -> dict:
         periods = {("schedule", (url, e["title"])): (
             e["title"], "active", extra["url"], e["text"], e["version"], e["start"], e["end"])
             for url, extra in extras.items() for e in extra["items"]}
-        return {**facts, **docs, **periods}
+        links = {("fact_link", (r[0], r[1], r[2])): (
+            "交叉依据 · " + r[3], "active", r[1], r[4], "", "", "")
+            for r in kb._conn.execute("""SELECT l.fact_id,l.source_url,l.reading,f.title,l.publisher
+                                        FROM fact_links l JOIN usable_facts f ON f.id=l.fact_id""")}
+        return {**facts, **docs, **periods, **links}
 
 
 def delta(before: dict, after: dict, report: dict) -> list[dict]:
@@ -61,7 +66,12 @@ def delta(before: dict, after: dict, report: dict) -> list[dict]:
                 return ""
             if key[0] == "schedule":
                 return f"{value[0]} · {value[5]} 至 {value[6]}"
-            text = value[3][:240] if key[0] == "fact" else value[0]
+            if key[0] == "fact":
+                text = f"{value[3][:240]} · 参考分 {value[7]:g} · {value[8]}"
+            elif key[0] == "fact_link":
+                text = value[3]
+            else:
+                text = value[0]
             return " · ".join(filter(None, (value[4], value[5], text)))
         result.append(dict(kind=key[0], id=key[1], title=row[0], action=action,
                            url=row[2], old_url=a[2] if a else "", before=describe(a), after=describe(b)))
@@ -133,7 +143,7 @@ def inspect(kb: KnowledgeBase) -> dict:
 def log_change(kb: KnowledgeBase, state: dict, backup: str = "") -> None:
     history = json.loads(kb.get_meta("library_history", "[]"))
     entry = {k: state.get(k) for k in ("label", "before", "merged", "after", "edition", "network", "model_pages",
-                                      "duplicates", "errors", "summary")}
+                                      "duplicates", "errors", "summary", "restore_changes")}
     items = state.get("items", [])
     by_document = {}
     for item in items:
@@ -165,11 +175,16 @@ class Library:
             self._pending[0].close()
             self._pending = None
 
-    def close(self):
+    def close(self, wait: float = 5.0) -> bool:
         with self._lock:
             self._closed = True
             self.cancel_official()
             self._discard()
+            worker = self._sync_thread
+        # 同步线程退出前也要获取 _lock，不能持锁等待它。
+        if worker and worker.is_alive() and worker is not threading.current_thread():
+            worker.join(timeout=max(0.0, wait))
+        return not worker or not worker.is_alive()
 
     def cancel(self, token: str):
         with self._lock:
@@ -184,7 +199,14 @@ class Library:
         with self._lock:
             pending = self._pending[2] if self._pending else None
             return {**inspect(self.kb), "snapshots": self.backups.catalog(), "pending": pending,
+                    "retention": {"count": snapshots.AUTO_KEEP, "bytes": snapshots.AUTO_BYTES},
                     "checking": self._preparing.locked()}
+
+    def delete_snapshot(self, key: str) -> dict:
+        with self._lock:
+            if self._preparing.locked() or (self._pending and self._pending[2]["snapshot"] == key):
+                raise ValueError("这份快照正在预览，请先结束预览")
+            return self.backups.delete(key)
 
     def update_blocked(self) -> bool:
         return self._closed or self._pending is not None or self._preparing.locked()
@@ -197,7 +219,7 @@ class Library:
             if self._pending or self._preparing.locked():
                 raise ValueError("请完成资料预览后再执行主题更新")
             if self.kb.stats()["documents"] or self.kb.stats()["facts"]:
-                self.backups.create("主题更新前")
+                self.backups.create("主题更新前", automatic=True)
 
     def official_status(self) -> dict:
         """分开记录最近一次尝试和最近一次成功，断网不能冒充没有新公告。"""
@@ -249,11 +271,14 @@ class Library:
         def cancelled():
             return self._closed or self._sync_cancel.is_set()
 
-        def result(state, message, *, new=0, revised=0, pages=0, schedules=0):
+        def result(state, message, *, new=0, revised=0, report=None, schedules=0):
+            metrics = report or {}
             now = time.time()
             previous = self.official_status()
             return json.dumps(dict(state=state, message=message, checked_at=now, added=new,
-                                   revised=revised, pages=pages, schedules=schedules,
+                                   revised=revised, pages=metrics.get("pages", 0), schedules=schedules,
+                                   requests=metrics.get("requests", 0), rechecked=metrics.get("rechecked", 0),
+                                   reused=metrics.get("reused", 0),
                                    success_at=now if state == "ok" else previous.get("success_at", 0)),
                               ensure_ascii=False)
 
@@ -263,7 +288,7 @@ class Library:
                 if cancelled():
                     return
                 known = official_sync.index(self.kb)
-            with closing(build_fetcher(self.config, timeout=12)) as fetcher:
+            with closing(build_fetcher(self.config, timeout=12, cancel_event=self._sync_cancel)) as fetcher:
                 fetched = official_sync.scan(known, self.config, fetcher, cancelled)
             with self._lock, self.kb._lock:
                 if cancelled():
@@ -294,13 +319,15 @@ class Library:
                 if snapshots.stamp(self.kb) != stamp:
                     raise ValueError("检查期间资料库有改动")
                 target = work if items else self.kb
+                if not items:
+                    target.set_meta(official_sync.REVIEW_ROUNDS, work.get_meta(official_sync.REVIEW_ROUNDS, "{}"))
                 for key, metrics in report["health"].items():
                     target.set_meta("source_health:" + key, json.dumps(metrics, ensure_ascii=False))
                 target.set_meta("official_sync_result",
-                                result(state, message, new=added, revised=revised, pages=report["pages"], schedules=schedules))
+                                result(state, message, new=added, revised=revised, report=report, schedules=schedules))
                 if items:
                     snapshots.validate(work._conn)
-                    backup = self.backups.create("跟进国服公告前")["id"]
+                    backup = self.backups.create("跟进国服公告前", automatic=True)["id"]
                     log_change(work, changes, backup)
                     snapshots.replace(self.kb, work)
         except Exception as exc:
@@ -344,7 +371,7 @@ class Library:
                 return report
             changes = delta(original, records(working), report)
             state = self._state(working, "内置资料更新", before, changes, report, False)
-            backup = self.backups.create("内置资料升级前")["id"] if original else ""
+            backup = self.backups.create("内置资料升级前", automatic=True)["id"] if original else ""
             # 同一资料在源码树与便携包中的文件指纹不同。空重放不挤掉上次实际合并记录。
             if (not original or any(i["action"] != "held" for i in changes)
                     or working.get_meta("data_edition") != self.kb.get_meta("data_edition")
@@ -378,12 +405,12 @@ class Library:
             raise ValueError("请选择可用的内置来源")
         if type(per_source) is not int or not 1 <= per_source <= 24:
             raise ValueError("单个来源每次检查 1 至 24 页")
-        llm = None
-        if use_model is True:
-            if not configured(self.config):
-                raise ValueError("请先配置模型，或关闭本次模型提炼")
-            llm = build_llm(self.config)
-        with closing(build_fetcher(self.config)) as fetcher:
+        if use_model is True and not configured(self.config):
+            raise ValueError("请先配置模型，或关闭本次模型提炼")
+        with (
+            closing(build_fetcher(self.config)) as fetcher,
+            (closing(build_llm(self.config)) if use_model is True else nullcontext()) as llm,
+        ):
             return ingest.ingest_sources(work, self.config, fetcher, llm=llm, source_ids=choices,
                                          per_source_limit=per_source)
 
@@ -422,6 +449,8 @@ class Library:
             snapshots.validate(work._conn)
             items = delta(original, records(work), report)
             state = self._state(work, labels[mode], before, items, report, mode in ("official", "sources"))
+            if mode == "restore":
+                state["restore_changes"] = snapshots.restore_changes(self.kb, work)
             if report.get("import_notice"):
                 state["import_notice"] = report["import_notice"]
             state["mode"] = mode
@@ -433,8 +462,11 @@ class Library:
                 # 成功或失败的检查时间均保留，取消预览不会修改玩家资料。
                 if state["network"]:
                     for name, meta in state["health"].items():
-                        self.kb.set_meta("source_health:" + name, json.dumps(meta, ensure_ascii=False))
+                        for target in (self.kb, work):
+                            target.set_meta("source_health:" + name, json.dumps(meta, ensure_ascii=False))
                     if mode == "official":
+                        self.kb.set_meta(official_sync.REVIEW_ROUNDS, work.get_meta(official_sync.REVIEW_ROUNDS, "{}"))
+                        state.update({key: report.get(key, 0) for key in ("requests", "pages", "rechecked", "reused")})
                         self._last_probe = time.time()
                         freshness.record_preview(self.kb, work, report, bool(items), self._last_probe)
                         for target in (self.kb, work):
@@ -466,7 +498,7 @@ class Library:
                 self._discard()
                 raise ValueError("预览后资料库已有变动，已保留新内容，请重新预演")
             snapshots.validate(work._conn)
-            backup = self.backups.create(state["label"] + "前")
+            backup = self.backups.create(state["label"] + "前", automatic=True)
             log_change(work, state, backup["id"])
             if state["mode"] == "builtin":
                 work.set_meta("seed_report", json.dumps({"edition": state["edition"]}))
@@ -483,15 +515,17 @@ class Library:
             doc = next((d for d in document_queue(self.kb) if d["id"] == idx), None)
             if not doc or decision not in ("keep", "isolate") or doc["digest"] != expected:
                 raise ValueError("文档已经变化或无需复核，请刷新后重试")
-            backup = self.backups.create("文档复核前")
+            backup = self.backups.create("文档复核前", automatic=True)
             if decision == "keep":
                 self.kb.set_meta(editions.document_decision(doc["url"], expected), snapshots.now())
             else:
                 with self.kb._conn as db:
                     db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
                                ("isolated:" + editions.document_decision(doc["url"], expected), "1"))
-                    db.execute("UPDATE documents SET status='revoked',updated_at=CURRENT_TIMESTAMP WHERE id=?", (idx,))
-                    db.execute("UPDATE chunks SET status='revoked',updated_at=CURRENT_TIMESTAMP WHERE doc_id=?", (idx,))
+                    now = store._now()
+                    self.kb._retire_document(doc["url"], status="revoked")
+                    db.execute("UPDATE documents SET status='revoked',updated_at=? WHERE id=?", (now, idx))
+                    db.execute("UPDATE chunks SET status='revoked',updated_at=? WHERE doc_id=?", (now, idx))
             return {"ok": True, "backup": backup}
 
     def review(self, idx: int, decision: str, expected: str = "") -> dict:
@@ -513,7 +547,7 @@ class Library:
             if (decision == "keep" and "待复核" not in row["tags"] and row["status"] != "conflict"
                     and (editions.identity(row) not in decisions.HOLD_DATE or "本地已核对" in row["tags"])):
                 raise ValueError("此条资料无需复核")
-            backup = self.backups.create("人工复核前")
+            backup = self.backups.create("人工复核前", automatic=True)
             if decision == "isolate":
                 self.kb.update_fact(idx, status="revoked")
                 self.kb.set_meta("isolated:" + editions.identity(row), "1")

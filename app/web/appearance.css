@@ -452,6 +452,17 @@ html[data-palette="dusk"][data-theme="light"][data-scene="mintcat"] { --glow-a:#
   display:flex; flex-direction:column; gap:14px;
 }
 .chat-thread:empty { display:none; }
+.chat-input { position:relative; }
+#chat-latest {
+  position:absolute; bottom:calc(100% + 10px); left:50%; transform:translateX(-50%);
+  background:var(--bg-card); color:var(--accent); border-radius:999px;
+  white-space:nowrap; box-shadow:var(--shadow-2); z-index:1;
+}
+#chat-latest:hover { border-color:var(--accent-2); }
+.bubble-body blockquote {
+  margin:10px 0; padding:8px 12px; color:var(--text-dim);
+  border-left:3px solid var(--accent-2); background:var(--accent-fill);
+}
 .md-table-wrap { overflow-x:auto; margin:10px 0; border:1px solid var(--border); border-radius:9px; }
 .md-table { width:100%; border-collapse:collapse; font-size:13px; line-height:1.55; }
 .md-table th, .md-table td { padding:7px 10px; border-bottom:1px solid var(--border-soft); text-align:left; vertical-align:top; }

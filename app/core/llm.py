@@ -132,6 +132,11 @@ def _retry_wait(attempt: int, error: Optional[Exception]) -> float:
 
 
 def _raise_for_status(response: httpx.Response, provider: str) -> None:
+    if 300 <= response.status_code < 400:
+        raise LLMError(
+            f"[{provider}] 服务返回重定向，请直接填写最终接口地址",
+            status=response.status_code,
+        )
     if response.status_code < 400:
         return
     detail = ""
@@ -163,7 +168,38 @@ def _raise_for_status(response: httpx.Response, provider: str) -> None:
     )
 
 
-class LLMClient:
+class _ModelHTTP:
+    """对话和向量接口共用连接生命周期及禁止跟随重定向的策略。"""
+
+    timeout: float
+    local = False
+    _client: Optional[httpx.Client] = None
+
+    def client(self) -> httpx.Client:
+        if self._client is None:
+            self._client = httpx.Client(timeout=self.timeout, follow_redirects=False, trust_env=not self.local)
+        return self._client
+
+    def reset_client(self) -> None:
+        """丢弃连接池；流式被中途放弃、以及每次重试前都会用到。"""
+        client, self._client = self._client, None
+        if client is not None:
+            try:
+                client.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def close(self) -> None:
+        self.reset_client()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info: Any) -> None:
+        self.close()
+
+
+class LLMClient(_ModelHTTP):
     """按配置发起的对话补全客户端。"""
 
     def __init__(
@@ -193,29 +229,6 @@ class LLMClient:
         # 连接池复用：一次抓取里每页两次模型调用，每次调用再重试两次，
         # 若每次尝试都新建 client，就是成百上千次 TLS 握手。这里复用一个。
         self._client: Optional[httpx.Client] = None
-
-    def client(self) -> httpx.Client:
-        if self._client is None:
-            self._client = httpx.Client(timeout=self.timeout, follow_redirects=not self.local, trust_env=not self.local)
-        return self._client
-
-    def reset_client(self) -> None:
-        """丢弃连接池；流式被中途放弃、以及每次重试前都会用到。"""
-        client, self._client = self._client, None
-        if client is not None:
-            try:
-                client.close()
-            except Exception:  # noqa: BLE001
-                pass
-
-    def close(self) -> None:
-        self.reset_client()
-
-    def __enter__(self) -> "LLMClient":
-        return self
-
-    def __exit__(self, *exc_info: Any) -> None:
-        self.close()
 
     # ------------------------------------------------------------------
     # 内部构造
@@ -415,7 +428,7 @@ class LLMClient:
                 with self.client().stream("POST", url, headers=self._headers(), json=payload) as response:
                     if response.status_code >= 400:
                         response.read()
-                        _raise_for_status(response, self.provider)
+                    _raise_for_status(response, self.provider)
                     for line in response.iter_lines():
                         if time.monotonic() > deadline:
                             raise httpx.ReadTimeout("流式响应超出整体时限")
@@ -589,7 +602,7 @@ class LLMClient:
         headers["Accept"] = "application/json"
         limit = min(self.timeout, 30) if timeout is None else max(1.0, float(timeout))
         try:
-            with httpx.Client(timeout=limit, follow_redirects=not self.local, trust_env=not self.local) as client:
+            with httpx.Client(timeout=limit, follow_redirects=False, trust_env=not self.local) as client:
                 response = client.get(url, headers=headers)
             _raise_for_status(response, f"{self.provider} 模型列表")
             payload = response.json()
@@ -746,13 +759,13 @@ def local_default(preset: str, provider: str, base_url: str) -> bool:
 
 
 def configured(config: Any) -> bool:
-    if not str(config.get("llm", "model", "") or "").strip():
+    section, key = config.model_credentials("llm")
+    if not str(section.get("model") or "").strip():
         return False
-    if config.get_secret("key_enc", "llm"):
+    if key:
         return True
-    if config.get("llm", "local_no_key") is not True:
+    if section.get("local_no_key") is not True:
         return False
-    section = config.section("llm")
     return local_default(section.get("preset"), *resolve_llm_endpoint(section))
 
 
@@ -766,14 +779,14 @@ def build_llm(config: Any) -> LLMClient:
     模型名**不做任何猜测**：没填就直接报错让用户去「拉取可用模型」选，
     否则预填的名字一旦过时，界面会显示一个其实不存在的模型。
     """
-    section = config.section("llm")
+    section, key = config.model_credentials("llm")
     provider, base_url = resolve_llm_endpoint(section)
     return LLMClient(
         provider=provider,
         base_url=base_url,
         allow_default_url=False,
         local_preset=section.get("preset", "") if section.get("local_no_key") is True else "",
-        api_key=config.get_secret("key_enc", "llm"),
+        api_key=key,
         model=str(section.get("model") or "").strip(),
         temperature=section.get("temperature", 0.3),
         max_tokens=section.get("max_tokens", 3000),
@@ -782,7 +795,7 @@ def build_llm(config: Any) -> LLMClient:
     )
 
 
-class EmbeddingClient:
+class EmbeddingClient(_ModelHTTP):
     """可选的向量化客户端（仅 OpenAI 兼容的 /embeddings 接口）。"""
 
     def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 60, batch_size: int = 16) -> None:
@@ -806,27 +819,27 @@ class EmbeddingClient:
             raise LLMError("向量模型未配置完整（需要 base_url / api_key / model）。")
         vectors: List[List[float]] = []
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"}
-        with httpx.Client(timeout=self.timeout, follow_redirects=True) as client:
-            for start in range(0, len(texts), self.batch_size):
-                batch = list(texts[start : start + self.batch_size])
-                response = client.post(
-                    self._endpoint(),
-                    headers=headers,
-                    json={"model": self.model, "input": batch},
+        client = self.client()
+        for start in range(0, len(texts), self.batch_size):
+            batch = list(texts[start : start + self.batch_size])
+            response = client.post(
+                self._endpoint(),
+                headers=headers,
+                json={"model": self.model, "input": batch},
+            )
+            _raise_for_status(response, "embeddings")
+            data = response.json()
+            items = sorted(data.get("data", []), key=lambda item: item.get("index", 0))
+            # 条数必须与请求一致：少返一条会让此后每条向量与文本整体错位，
+            # 而且既不报错也不重试，错误会一路静默传到检索结果里。
+            if len(items) != len(batch):
+                raise LLMError(
+                    f"向量接口返回 {len(items)} 条，与请求的 {len(batch)} 条不一致，已放弃这一批。"
                 )
-                _raise_for_status(response, "embeddings")
-                data = response.json()
-                items = sorted(data.get("data", []), key=lambda item: item.get("index", 0))
-                # 条数必须与请求一致：少返一条会让此后每条向量与文本整体错位，
-                # 而且既不报错也不重试，错误会一路静默传到检索结果里。
-                if len(items) != len(batch):
-                    raise LLMError(
-                        f"向量接口返回 {len(items)} 条，与请求的 {len(batch)} 条不一致，已放弃这一批。"
-                    )
-                batch_vectors = [item.get("embedding") or [] for item in items]
-                if any(not vector for vector in batch_vectors):
-                    raise LLMError("向量接口返回了空向量，已放弃这一批。")
-                vectors.extend(batch_vectors)
+            batch_vectors = [item.get("embedding") or [] for item in items]
+            if any(not vector for vector in batch_vectors):
+                raise LLMError("向量接口返回了空向量，已放弃这一批。")
+            vectors.extend(batch_vectors)
         return vectors
 
     def test_connection(self) -> Dict[str, Any]:
@@ -849,12 +862,12 @@ class EmbeddingClient:
 
 
 def build_embedder(config: Any) -> Optional[EmbeddingClient]:
-    section = config.section("embedding")
+    section, key = config.model_credentials("embedding")
     if not section.get("enabled"):
         return None
     return EmbeddingClient(
         base_url=section.get("base_url", ""),
-        api_key=config.get_secret("key_enc", "embedding"),
+        api_key=key,
         model=section.get("model", ""),
         batch_size=section.get("batch_size", 16),
         timeout=config.get("llm", "timeout", 60),

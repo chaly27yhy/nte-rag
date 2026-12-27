@@ -7,6 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const web = path.join(__dirname, '../app/web');
+const homeTemplate = readFileSync(path.join(__dirname, '../index.html'), 'utf8');
 const template = readFileSync(path.join(web, 'index.html'), 'utf8');
 const source = Array.from(template.matchAll(/<script src="\/([a-z-]+\.js)"><\/script>/g),
   match => readFileSync(path.join(web, match[1]), 'utf8')).join('\n');
@@ -59,15 +60,32 @@ function homePage(theme = 'dark', canDecode = true) {
   const document = mockDocument();
   const element = document.getElementById;
   const layers = [element('hero-art-a'), element('hero-art-b')];
-  layers[0].src = './app/web/nitsa.png';
-  layers[0].alt = element('hero-credit').textContent = '同人封面 · 妮夏';
-  layers[0].classList.add('is-active');
-  layers[1].setAttribute('aria-hidden', 'true');
-  document.documentElement.dataset = { theme, scene: 'nitsa' };
+  for (const layer of layers) layer.setAttribute('aria-hidden', 'true');
+  document.documentElement.dataset = {theme:'dark',scene:'nitsa'};
+  const preloads = [];
+  document.createElement = type => ({type});
+  document.head = {appendChild: link => preloads.push(link.href)};
+  document.querySelector = selector => selector === 'meta[name="theme-color"]' ? element('theme-color')
+    : selector === '.view-list' ? { ...element('views'), querySelectorAll: () => [] } : null;
+  const localStorage = {getItem() {
+    if (theme === null) throw new Error('storage disabled');
+    return theme;
+  }, setItem() {}};
+  vm.runInNewContext(homeTemplate.match(/<script>([\s\S]*?)<\/script>/)[1], {document,localStorage});
+  const earlyColor = element('theme-color').content;
+  element('theme-toggle').hidden = true;
+  const links = Array.from(homeTemplate.matchAll(/<a class="source[^"]*" href="([^"]+)">.*?<\/svg>([^<]+)<\/a>/g),
+    ([, href, textContent], i) => Object.assign(element('shot-' + i), {href,textContent,querySelector:()=>null}));
+  const dialog = element('lightbox');
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  const lb = element('lightbox-img');
+  const removed = [];
+  lb.removeAttribute = name => { removed.push(lb[name]); delete lb[name]; };
   const buttons = ['nitsa', 'yiluoyi', 'blackbird'].map(cover =>
     Object.assign(element(cover), { dataset: { cover } }));
-  document.querySelectorAll = selector => selector === '#hero-covers [data-cover]' ? buttons : [];
-  document.querySelector = selector => selector === '.view-list' ? { ...element('views'), querySelectorAll: () => [] } : null;
+  document.querySelectorAll = selector => selector === '#hero-covers [data-cover]' ? buttons
+    : selector.includes('.panel-links') ? links : [];
   const pending = new Map();
   const frames = [];
   const Image = canDecode ? class {
@@ -78,11 +96,12 @@ function homePage(theme = 'dark', canDecode = true) {
     set src(url) { pending.set(url, { resolve: this.onload, reject: this.onerror }); }
   };
   vm.runInNewContext(readFileSync(path.join(__dirname, '../site/home.js'), 'utf8'), {
-    document, Image, HTMLDetailsElement: class {}, requestAnimationFrame: fn => frames.push(fn),
+    document, Image, localStorage, HTMLDetailsElement: class {}, requestAnimationFrame: fn => frames.push(fn),
     window: { location: { hash: '' }, addEventListener() {} }
   });
   return {
     click: key => element(key).listeners.click(),
+    pending, preloads, earlyColor, element, links, removed, dialog,
     async load(key, ok = true) {
       const src = './app/web/' + key + '.png';
       const job = pending.get(src);
@@ -109,6 +128,7 @@ function homePage(theme = 'dark', canDecode = true) {
 test('主页封面 A → B → A 在解码期间或两帧之间均取消 B', async () => {
   for (const decoded of [false, true]) {
     const home = homePage();
+    await home.load('nitsa');
     home.click('nitsa');
     home.click('yiluoyi');
     if (decoded) {
@@ -126,6 +146,7 @@ test('主页封面 A → B → A 在解码期间或两帧之间均取消 B', asy
 test('主页封面解码失败保留原图，可重试，绘制前后选中状态跟随可见图层', async () => {
   for (const canDecode of [true, false]) {
     const home = homePage('dark', canDecode);
+    await home.load('nitsa');
     home.click('yiluoyi');
     home.expectCover('nitsa', '妮夏');
     await home.load('yiluoyi', false);
@@ -144,6 +165,7 @@ test('主页封面解码失败保留原图，可重试，绘制前后选中状�
 test('主页浅色首图加载失败或过期时不会覆盖当前选择', async () => {
   const home = homePage('light');
   await home.load('yiluoyi', false);
+  await home.load('nitsa');
   home.expectCover('nitsa', '妮夏');
   home.click('yiluoyi');
   home.click('blackbird');
@@ -152,6 +174,76 @@ test('主页浅色首图加载失败或过期时不会覆盖当前选择', async
   home.paint();
   await home.load('yiluoyi', false);
   home.expectCover('blackbird', '黑羽');
+});
+
+test('主页首屏只预载所选主题的封面，禁用脚本仍有默认图，存储被禁用时正常回退', async () => {
+  const jsOnly = homeTemplate.replace(/<noscript>[\s\S]*?<\/noscript>/g, '');
+  assert.doesNotMatch(jsOnly, /<img\b[^>]*\bsrc="[^"]*(?:nitsa|yiluoyi)\.png"/);
+  assert.match(homeTemplate, /<noscript>[\s\S]*?src="\.\/app\/web\/nitsa\.png"/);
+  assert.match(homeTemplate, /<button[^>]+id="theme-toggle"[^>]*\bhidden\b/);
+  for (const theme of ['light', 'dark', null]) {
+    const home = homePage(theme);
+    const light = theme === 'light';
+    const key = light ? 'yiluoyi' : 'nitsa';
+    const src = './app/web/' + key + '.png';
+    assert.deepEqual(home.preloads, [src]);
+    assert.deepEqual([...home.pending.keys()], [src]);
+    assert.equal(home.earlyColor, light ? '#eef2f8' : '#0e1422');
+    assert.equal(home.element('theme-toggle').hidden, false);
+    await home.load(key);
+    home.expectCover(key, light ? '伊洛伊' : '妮夏');
+    assert.equal(home.pending.size, 0);
+  }
+});
+
+test('手动换图失败不锁定主题跟随，成功显示后才保留手选封面', async () => {
+  const home = homePage();
+  await home.load('nitsa');
+  home.click('blackbird');
+  await home.load('blackbird', false);
+  home.click('theme-toggle');
+  await home.load('yiluoyi');
+  home.paint();
+  home.paint();
+  home.expectCover('yiluoyi', '伊洛伊');
+  home.click('blackbird');
+  await home.load('blackbird');
+  home.paint();
+  home.paint();
+  home.click('theme-toggle');
+  await new Promise(resolve => setImmediate(resolve));
+  home.paint();
+  home.paint();
+  home.expectCover('blackbird', '黑羽');
+});
+
+test('所有次级截图均接入灯箱，保留原图链接，弱网换图先清空旧图', () => {
+  const home = homePage();
+  assert.equal(home.links.length, 7);
+  const img = home.element('lightbox-img');
+  let previous;
+  for (const link of home.links) {
+    let prevented = false;
+    link.listeners.click({ctrlKey:true, preventDefault(){ prevented=true; }});
+    assert.equal(prevented, false);
+    link.listeners.click({preventDefault(){ prevented=true; }});
+    assert.equal(prevented, true);
+    assert.equal(home.dialog.open, true);
+    assert.equal(home.removed.pop(), previous);
+    assert.equal(img.hidden, true);
+    assert.equal(img.src, link.href);
+    assert.equal(img.alt, link.textContent);
+    assert.equal(home.element('lightbox-raw').href, link.href);
+    img.onload();
+    assert.equal(img.hidden, false);
+    previous = img.src;
+    home.click('lightbox-close');
+    assert.equal(home.dialog.open, false);
+  }
+  const link = home.links[0];
+  link.href = 'https://example.org/not-a-local-shot.png';
+  link.listeners.click({preventDefault(){ assert.fail('不得拦截非白名单链接'); }});
+  assert.equal(home.dialog.open, false);
 });
 
 test('手动导入的跳过提示在合并前和去重后都可见，不误报联网失败', () => {
@@ -167,6 +259,28 @@ test('手动导入的跳过提示在合并前和去重后都可见，不误报�
   }
   delete state.import_notice;
   assert.doesNotMatch(run('renderProposal(services.state)'), /已跳过/);
+});
+
+test('快照显示手动与自动分类、删除入口和三类恢复差异', () => {
+  const { run } = page({ snapshot: {id: 'id1', reason: '编辑前', stats: {facts: 3}, bytes: 500} });
+  const html = run('renderBackups([services.snapshot, {...services.snapshot, automatic:true, id:"id2"}], {count:10, bytes:536870912})');
+  for (const text of ['手动 · 编辑前','自动 · 编辑前','data-delete-snapshot="id1"','data-restore="id2"','512 MB']) {
+    assert.ok(html.includes(text), text);
+  }
+  const changes = run('renderRestoreChanges(Object.fromEntries(["topic_queue","update_logs","fact_links"].map(k => [k, {before:3,after:3,added:1,removed:1,changed:2}])))');
+  for (const text of ['补查队列', '更新日志', '交叉依据', '3 → 3', '变更 2']) assert.ok(changes.includes(text), text);
+});
+
+test('删除条目和文档提交所选行的版本指纹', async () => {
+  const calls = [];
+  const { run } = page({ row: {id: 13, title: '标题', answer: '内容', url:'https://example.org', reading:'r13'},
+                         api: async (url, options) => calls.push([url, options.method]) });
+  run('globalThis.confirm = () => true; api = services.api; toast = loadFacts = loadDocuments = loadStats = loadPlayer = refreshLibrary = () => {}');
+  for (const name of ['Fact','Document']) {
+    assert.match(run('render' + name + '(services.row)'), /data-reading="r13"/);
+    await run('delete' + name + '(services.row.id, services.row.reading)');
+  }
+  assert.deepEqual(calls, [['/api/kb/facts/13?reading=r13','DELETE'], ['/api/kb/documents/13?reading=r13','DELETE']]);
 });
 
 test('输入法确认候选词、普通回车、Shift+Enter', () => {
@@ -298,13 +412,15 @@ test('修改向导模型名时清除测试结果，旧请求结束后不会冒�
 
 function chatPage() {
   const requests = [];
-  const services = { body: {}, async respond(url, options) {
+  const frames = [];
+  const services = { frames, body: {}, async respond(url, options) {
     if (url !== '/api/chat/stream') return { ok: true, async text() { return '{}'; } };
     requests.push(JSON.parse(options.body));
     const events = services.events.slice();
     return { ok: true, body: { getReader: () => ({ async read() {
       if (!events.length) return { done: true };
       const event = events.shift();
+      if (typeof event === 'function') return event();
       if (event === 'stop') {
         element('stop-btn').listeners.click();
         throw new DOMException('stop', 'AbortError');
@@ -315,13 +431,14 @@ function chatPage() {
   } };
   const { run, element } = page(services);
   run(`
+    globalThis.requestAnimationFrame = fn => services.frames.push(fn);
     fetch = services.respond;
     autoGrowQuestion = () => {};
     loadState = async () => {};
     appendBubble = () => ({dataset: {}, classList: {add() {}}, querySelector: () => services.body});
     bindEvents();
   `);
-  return { requests, body: services.body, async send(question, ...events) {
+  return { requests, run, element, frames, body: services.body, async send(question, ...events) {
     services.events = events;
     element('question').value = question;
     await element('send-btn').listeners.click();
@@ -683,6 +800,24 @@ test('历史详情截断仍区分篇数、条目数并标注范围', () => {
   const html = run('renderDifference(' + JSON.stringify(data) + ')');
   assert.match(html, /42 篇资料、270 条事实/);
   assert.match(html, /前 1 条，共 312 条/);
+});
+
+test('云端已有密钥时本机默认预设可免密，清除密钥时不提交其他草稿', async () => {
+  const { run, element, config, calls } = settingsPage();
+  run("globalThis.confirm = () => true; PROVIDER_MAP.ollama={id:'ollama',protocol:'openai',local_default:true,base_url:'http://127.0.0.1:11434/v1'}");
+  element('llm-preset').value = 'ollama';
+  element('llm-preset').listeners.change();
+  assert.equal(run('llmPayload().local_no_key'), true);
+  assert.match(element('llm-key-state').textContent, /清除/);
+  element('wizard-provider').value = 'ollama';
+  element('wizard-base').value = 'http://127.0.0.1:11434/v1';
+  assert.equal(run('wizardPayload().local_no_key'), true);
+  element('llm-model').value = 'draft';
+  config.llm.key.set = false;
+  await element('llm-clear-key').listeners.click();
+  assert.deepEqual(calls.at(-1).body, {llm: {api_key: ''}});
+  assert.equal(element('llm-model').value, 'draft');
+  assert.equal(element('llm-clear-key').disabled, true);
 });
 
 test('内置本机地址允许留空密钥，切换外部地址恢复预检', async () => {
@@ -1180,4 +1315,260 @@ test('来源徽标标明第二图鉴源限速与 3DM 反爬历史状态', () => 
   assert.equal(run("siteLabel('https://www.gamersky.com/handbook/1')"), '游民星空');
   assert.equal(run("siteLabel('https://shouyou.3dmgame.com/gl/1.html')"), '3DM');
   assert.equal(run("siteLabel('https://unknown.example/page')"), '');
+});
+
+function historyPage() {
+  const requests = [];
+  const bubbles = [];
+  const services = {
+    request: (url, options = {}) => new Promise(resolve => requests.push({url, options, resolve})),
+    bubbles,
+    append() {
+      const item = {remove() { bubbles.splice(bubbles.indexOf(item), 1); }};
+      bubbles.push(item);
+      return item;
+    },
+  };
+  const { run, element } = page(services);
+  run("api = services.request; globalThis.confirm=()=>true; autoGrowQuestion=renderStarterAsks=loadPlayer=toast=()=>{}; appendBubble=services.append; $('chat-log').querySelectorAll=()=>services.bubbles.slice()");
+  return {run, element, requests, bubbles};
+}
+
+test('新建后旧保存不得回填编号，恢复请求乱序或被重置时忽略旧结果', async () => {
+  const {run, requests, bubbles} = historyPage();
+  const save = run("CHAT_RECORDS=[{role:'user',content:'旧消息'}]; saveCurrentSession()");
+  run('resetChatSession()');
+  requests.shift().resolve({session:{id:'late-save'}});
+  await save;
+  assert.equal(run('CHAT_SESSION_ID'), '');
+  const a = run("restoreChatSession('first')");
+  const b = run("restoreChatSession('second')");
+  const record = id => ({id, messages:[{role:'user',content:id}]});
+  requests[1].resolve(record('second'));
+  await b;
+  requests[0].resolve(record('first'));
+  await a;
+  assert.equal(run('CHAT_SESSION_ID'), 'second');
+  assert.equal(run('chatContext(true)[0].content'), 'second');
+  const restore = run("restoreChatSession('third')");
+  run('resetChatSession()');
+  requests[2].resolve(record('third'));
+  await restore;
+  assert.equal(run('CHAT_SESSION_ID'), '');
+  assert.equal(bubbles.length, 0);
+});
+
+test('删除当前或清空全部时先等在途保存，失效旧列表并清空上下文与气泡', async () => {
+  for (const all of [false, true]) {
+    const {run, requests, bubbles} = historyPage();
+    run("CHAT_SESSION_ID='current'; CHAT_SESSIONS=[{id:'current'}]; CHAT_RECORDS=CHAT_HISTORY=[{role:'user',content:'私人问题'}]; appendBubble()");
+    const save = run('saveCurrentSession()');
+    const read = run('loadChatSessions()');
+    const deletion = run(all ? 'clearChatSessions()' : "deleteChatSession('current')");
+    assert.equal(requests.length, 2);
+    requests[0].resolve({session:{id:'current'}});
+    await save;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests[2].options.method, 'DELETE');
+    requests[2].resolve({ok:true});
+    await deletion;
+    requests[1].resolve({items:[{id:'current'}]});
+    await read;
+    assert.equal(run('CHAT_SESSION_ID'), '');
+    assert.equal(run('CHAT_RECORDS.length + CHAT_HISTORY.length + CHAT_SESSIONS.length'), 0);
+    assert.equal(bubbles.length, 0);
+  }
+});
+
+test('删除补查任务只传队列编号且刷新列表', async () => {
+  const calls = [];
+  const {run, element} = page({async request(url, opts) {
+    calls.push([url, opts?.method]);
+    return {configured:['手动'], queue:calls.length === 1 ? [{id:19, topic:'手动', origin:'chat'}] : []};
+  }});
+  run("api=services.request;globalThis.confirm=()=>true;toast=()=>{}");
+  await run("loadTopics()");
+  assert.match(element('topic-queue').innerHTML, /data-del-queued-topic="19"/);
+  await run("deleteQueuedTopic(19)");
+  assert.deepEqual(calls[1], ['/api/topics/queue/19','DELETE']);
+  assert.match(element('topic-chips').innerHTML, /手动/);
+  assert.doesNotMatch(element('topic-queue').innerHTML, /data-del-queued-topic/);
+});
+
+test('流式绘制前检查滚动位置，回看期间保持位置，按钮能重新跟随，收尾解除忙碌状态', async () => {
+  for (const finish of ['done', 'stop', 'disconnect', 'error']) {
+    const {send, element, frames, body} = chatPage();
+    const log = Object.assign(element('chat-log'), {scrollHeight:900, scrollTop:670, clientHeight:200});
+    element('chat-thread').childElementCount = 2;
+    const latest = element('chat-latest');
+    let html = '';
+    Object.defineProperty(body, 'innerHTML', {
+      set(text) { html = text; log.scrollHeight += 300; },
+      get() { return html; }
+    });
+    const next = [];
+    const step = () => new Promise(resolve => next.push(() => resolve({value:new Uint8Array()})));
+    const tick = async () => { await new Promise(resolve => setImmediate(resolve)); };
+    const final = ['done','error'].includes(finish) ? {type:finish,message:'结束'} : finish;
+    const pending = send('问答', {type:'token',text:'首'}, {type:'token',text:'段'}, step,
+      {type:'token',text:'继续'}, step, {type:'token',text:'末尾'}, final);
+    await tick();
+    assert.equal(log.getAttribute('aria-busy'), 'true');
+    assert.equal(frames.length, 1);
+    frames.shift()();
+    assert.match(html, /首段/);
+    assert.equal(log.scrollTop, 1200);
+    log.scrollTop = 60;
+    log.listeners.scroll();
+    assert.equal(latest.hidden, false);
+    next.shift()();
+    await tick();
+    frames.shift()();
+    assert.match(html, /继续/);
+    assert.equal(log.scrollTop, 60);
+    next.shift()();
+    await pending;
+    const last = html;
+    frames.splice(0).forEach(fn => fn());
+    assert.equal(html, last);
+    assert.doesNotMatch(last, /class="typing"/);
+    assert.equal(log.scrollTop, 60);
+    assert.equal(latest.hidden, false);
+    assert.equal(log.getAttribute('aria-busy'), null);
+    latest.listeners.click();
+    assert.equal(log.scrollTop, log.scrollHeight);
+    assert.equal(latest.hidden, true);
+  }
+});
+
+test('中止的回答仅给实际编号添加可定位引用，恢复、无来源及正常完成也不产生悬空按钮', async () => {
+  const chat = chatPage();
+  const citations = [{index:2,title:'有效资料'}, {index:4,title:'未引用'}, {index:0,title:'无效编号'}];
+  const text = '[2] [1] [0] [02] [88]';
+  await chat.send('问', {type:'sources',citations}, {type:'token',text}, 'stop');
+  const check = html => {
+    assert.match(html, /data-cite-idx="2"/);
+    assert.match(html, /data-cite-indices=",2,"/);
+    assert.equal(html.match(/data-cite-idx=/g).length, 1);
+    assert.match(html, /\[1\] \[0\] \[02\] \[88\]/);
+    assert.doesNotMatch(html, /未引用|无效编号/);
+  };
+  check(chat.body.innerHTML);
+  chat.body.innerHTML = '';
+  chat.run("renderAssistantBubble(appendBubble(), CHAT_RECORDS.at(-1))");
+  check(chat.body.innerHTML);
+  await chat.send('问', {type:'token',text}, 'stop');
+  assert.doesNotMatch(chat.body.innerHTML, /data-cite-idx=/);
+  await chat.send('问', {type:'token',text}, {type:'done', citations:citations.slice(0,1)});
+  check(chat.body.innerHTML);
+});
+
+test('Markdown 多行引用保护行内代码、转义外部文本，普通比较符保持原样', () => {
+  const {run} = page();
+  const sample = '正文 > 2\n> **漏字提示** <b>\n> ~[2]~ [9]\n下文\n\n~~~\n> 代码\n~~~'.replaceAll('~', String.fromCharCode(96));
+  const html = run('renderMarkdown(' + JSON.stringify(sample) + ', [])');
+  assert.match(html, /<p>正文 &gt; 2<\/p><blockquote><strong>漏字提示<\/strong> &lt;b&gt;<br \/><code>\[2\]<\/code> \[9\]<\/blockquote><p>下文<\/p>/);
+  assert.match(html, /<pre [^>]+>&gt; 代码<\/pre>/);
+  assert.doesNotMatch(html, /<b>|data-cite-idx=/);
+});
+
+function factEditorPage() {
+  const writes = [];
+  const {element, run} = page({write: (url, options) => new Promise((resolve,reject) => {
+    writes.push({url, options, resolve, reject});
+  })});
+  element('fact-editor').scrollIntoView = () => {};
+  run('api=services.write; toast=loadFacts=loadStats=loadPlayer=refreshLibrary=()=>{}; bindEvents()');
+  return {run, element, writes, save:element('fact-save').listeners.click};
+}
+
+test('保存中修改草稿后保留全部输入，继续保存采用刚写入条目的编号和新指纹', async () => {
+  const {run,element,writes,save} = factEditorPage();
+  run('editFact(null)');
+  element('fact-title').value = '标题';
+  element('fact-answer').value = '第一版';
+  const first = save();
+  element('fact-answer').value = '第二版';
+  element('fact-url').value = 'https://example.org/new';
+  assert.equal(writes[0].options.body.answer, '第一版');
+  writes[0].resolve({ok:true, id:12, reading:'new', updated_at:'time'});
+  await first;
+  assert.equal(element('fact-answer').value, '第二版');
+  assert.equal(element('fact-editor').classList.contains('hidden'), false);
+  const second = save();
+  assert.equal(writes[1].url, '/api/kb/facts/12');
+  assert.equal(writes[1].options.method, 'PUT');
+  assert.equal(writes[1].options.body.reading, 'new');
+  assert.equal(writes[1].options.body.source_url, 'https://example.org/new');
+  writes[1].resolve({ok:true, id:12, reading:'next'});
+  await second;
+  assert.equal(element('fact-editor').classList.contains('hidden'), true);
+  assert.equal(element('fact-title').value, '');
+});
+
+test('旧保存不关闭或解锁已切换的编辑器，失败和重新打开的同名草稿均保留', async () => {
+  const {run,element,writes,save} = factEditorPage();
+  run("editFact({id:7,title:'甲',answer:'甲内容'})");
+  const prev = save();
+  run("editFact({id:8,title:'乙',answer:'乙内容'})");
+  const next = save();
+  writes[0].resolve({ok:true});
+  await prev;
+  assert.equal(element('fact-save').disabled, true);
+  assert.equal(run('editingFact.id'), 8);
+  writes[1].reject(new Error('failed'));
+  await next;
+  assert.equal(element('fact-save').disabled, false);
+  assert.equal(element('fact-answer').value, '乙内容');
+  const late = save();
+  element('fact-cancel').listeners.click();
+  run("editFact({id:8,title:'乙',answer:'乙内容'})");
+  writes[2].resolve({ok:true});
+  await late;
+  assert.equal(element('fact-editor').classList.contains('hidden'), false);
+  assert.equal(element('fact-answer').value, '乙内容');
+});
+
+test('封面检查宽高上限后才上传，释放临时 URL，两个弹窗仅点击外侧关闭', async () => {
+  const sizes = [[2049, 2], [1, 2049], [2048, 2048]];
+  const calls = [], revoked = [], notices = [];
+  const {run,element} = page({
+    Image: class {
+      async decode() { [this.naturalWidth, this.naturalHeight] = sizes.shift(); }
+    },
+    url: {createObjectURL: ()=>'blob:test', revokeObjectURL:u=>revoked.push(u)},
+    api: async url => calls.push(url), toast: msg => notices.push(msg)
+  });
+  run('globalThis.Image=services.Image; URL=services.url; api=services.api; toast=services.toast; setArtwork=saveConfig=()=>{}; bindAppearance()');
+  for (let i=0; i<3; i++) {
+    await run("updateArtwork('cover', {type:'image/png',size:128})");
+    assert.equal(calls.length, i === 2 ? 1 : 0);
+    assert.equal(element('cover-pick').disabled, false);
+  }
+  assert.deepEqual(calls,['/api/ui/artwork/cover']);
+  assert.equal(revoked.length,3);
+  assert.equal(notices.filter(msg=>msg.includes('2048')).length, 2);
+  for (const id of ['cover-picker','history-dialog']) {
+    const d = element(id);
+    let closed=0;
+    d.close=()=>closed++;
+    d.getBoundingClientRect=()=>({left:10,top:20,right:110,bottom:220});
+    d.listeners.click({target:d,clientX:50,clientY:60});
+    d.listeners.click({target:element('child'),clientX:2,clientY:2});
+    assert.equal(closed,0);
+    d.listeners.click({target:d,clientX:4,clientY:60});
+    assert.equal(closed,1);
+  }
+});
+
+test('来源健康页区分直接复用、读取正文和旧稿复查，其他来源继续显示过滤与提炼量', () => {
+  const {run} = page();
+  const base = {name:'示例',url:'https://example.org/',checked_at:'2026-12-23T11:20:00Z',state:'partial'};
+  const render = values => run('renderHealth(' + JSON.stringify([{...base, ...values}]) + ')');
+  const official = render({links:10, reused:4, pages:5, rechecked:2, dropped:1});
+  assert.match(official, /直接复用 4.*读取正文 5.*其中复查 2.*读取失败 1.*待核对 0/);
+  assert.doesNotMatch(official, /模型提炼/);
+  const other = render({failed:1, filtered:2, model_pages:3});
+  assert.match(other, /失败 1.*过滤 2.*模型提炼 3/);
+  assert.doesNotMatch(other, /其中复查/);
 });

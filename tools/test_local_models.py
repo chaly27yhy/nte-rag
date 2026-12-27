@@ -7,9 +7,10 @@ from unittest.mock import MagicMock, patch
 
 from fastapi import HTTPException
 
-from app.core import llm, providers, rag
+from app.config import Config, DEFAULT_TOPICS
+from app.core import llm, paths, providers, rag
 from app.core.autoupdate import _llm_configured
-from app.server.api import _apply_config
+from app.server.api import _apply_config, _probe_config
 from tools.test_upgrade import TemporaryLibrary
 
 
@@ -42,9 +43,77 @@ class LocalModelCases(TemporaryLibrary):
     def test_change_of_address_cannot_reuse_an_existing_key(self):
         self.config.set_secret("key_enc", "fixture-only", "llm", autosave=False)
         with self.assertRaises(HTTPException):
-            self.select()
+            self.select(local_no_key=False)
+        with self.assertRaises(HTTPException):
+            self.select(base_url="https://other.example")
         self.assertEqual(self.config.get_secret("key_enc", "llm"), "fixture-only")
         self.assertEqual(self.config.get("llm", "preset"), "deepseek")
+
+    def test_switch_to_local_clears_cloud_credentials_only_on_save(self):
+        self.config.set_secret("key_enc", "fixture-only", autosave=False)
+        self.config.set("llm", "extra_headers", {"X-Token": "original"})
+        change = dict(preset="ollama", local_no_key=True, model="sample")
+        probe = _probe_config(self.config, "llm", change)
+        self.assertTrue(llm.configured(probe))
+        self.assertFalse(probe.has_secret("key_enc"))
+        self.assertFalse(probe.get("llm", "extra_headers"))
+        self.assertTrue(self.config.has_secret("key_enc"))
+        for service in ("ollama", "lmstudio", "vllm"):
+            self.config.set_secret("key_enc", "fixture-only")
+            _apply_config(self.config, {"llm": {**change, "preset": service}})
+            reloaded = Config(self.config._path)
+            self.assertTrue(llm.configured(reloaded))
+            self.assertEqual(reloaded.get("llm", "key_enc"), "")
+            self.assertEqual(reloaded.get("llm", "extra_headers"), {})
+        self.config.set_secret("key_enc", "fixture-only")
+        _apply_config(self.config, {"llm": {"preset": "deepseek", "api_key": ""}})
+        self.assertFalse(self.config.has_secret("key_enc"))
+        self.assertFalse(llm.configured(self.config))
+
+    def test_atomic_config_and_header_validation(self):
+        headers = {name: "sample-value" for name in ("Authorization", "X-Key", "TOKEN", "Proxy-Secret", "Cookie")}
+        headers["Accept"] = "application/json"
+        _apply_config(self.config, {"llm": {"extra_headers": headers}})
+        with patch.object(paths, "data_dir", return_value=self.folder):
+            public = self.config.masked_summary()["llm"]["extra_headers"]
+        self.assertNotIn("sample-value", public.values())
+        self.assertEqual(public["Accept"], headers["Accept"])
+        _apply_config(self.config, {"llm": {"extra_headers": public}})
+        self.assertEqual(self.config.get("llm", "extra_headers"), headers)
+        before, raw = self.config.as_dict(), self.config._path.read_bytes()
+        for bad in ({"HOST": "x"}, {"Content-Length": "2"}, {"Transfer-Encoding": "chunked"},
+                    {"a b": "x"}, {"a\r\n": "x"}, {"a": "x\n"}, {"a": "x\rY"}, {0: "x"},
+                    {"x": 5}, {"x": []}, {"X": "first", "x": "second"}, []):
+            with self.subTest(bad=bad), self.assertRaises(HTTPException):
+                _apply_config(self.config, {"ui": {"theme": "light"}, "llm": {"extra_headers": bad}})
+        for failure in ("app.config._atomic_write", "app.config.secrets.protect"):
+            with patch(failure, side_effect=OSError("failure")), self.assertRaises(OSError):
+                _apply_config(self.config, {"ui": {"theme": "dark"}, "llm": {"api_key": "replacement"}})
+            self.assertEqual(self.config.as_dict(), before)
+            self.assertEqual(self.config._path.read_bytes(), raw)
+
+    def test_clear_only_on_local_default_and_atomic_credentials(self):
+        self.select(api_key="stored-for-local", local_no_key=False)
+        self.assertTrue(self.config.has_secret("key_enc"))
+        _apply_config(self.config, {"llm": {"api_key": ""}})
+        self.assertFalse(self.config.has_secret("key_enc"))
+        self.assertTrue(llm.configured(self.config))
+        values, key = self.config.model_credentials("llm")
+        _apply_config(self.config, {"llm": {"preset": "deepseek", "api_key": "cloud-test"}})
+        self.assertEqual(key, "")
+        self.assertEqual(values["preset"], "ollama")
+        with llm.build_llm(self.config) as client:
+            self.assertEqual(client.api_key, "cloud-test")
+            self.assertNotIn("127.0.0.1", client.base_url)
+
+    def test_empty_topics_survive_reload(self):
+        _apply_config(self.config, {"auto_update": {"topics": []}})
+        self.config.load()
+        self.assertEqual(self.config.get("auto_update", "topics"), [])
+        for section in ({}, {"topics": False}, {"topics": "invalid"}, {"topics": [{}]}):
+            self.config._path.write_text(json.dumps({"auto_update": section}), encoding="utf-8")
+            self.config.load()
+            self.assertEqual(self.config.get("auto_update", "topics"), list(DEFAULT_TOPICS))
 
     def test_list_and_chat_with_an_isolated_service(self):
         calls = []

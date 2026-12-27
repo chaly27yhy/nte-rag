@@ -6,10 +6,10 @@
     完整流程（任一步失败即中止）：
       1. 检查 Python 3.12 发行环境与 requirements.lock.txt 是否一致；
       2. 生成图标（如缺失）；
-      3. 生成 Windows 版本资源（版本号取自 app/__init__.py，两份 .spec 的 version= 引用它）；
+      3. 生成 Windows 版本资源（版本号取自 app/__init__.py，共享打包配置引用它）；
       4. 构建前密钥门禁：tools/secret_scan.py 扫描源码，发现开发期密钥即中止；
       5. PyInstaller 打包（tools/pyinstaller_runner.py，自动适配本机沙箱临时目录问题）；
-      6. 构建后密钥门禁：在生成的 exe 二进制里搜索 .env 中真实密钥的精确指纹；
+      6. 构建后密钥门禁：扫描单文件版和整个便携目录，包含依赖与前端资源；
       7. 生成 SHA256SUMS.txt，核对本批次的两个附件和 ZIP 内容。
 
     用法：
@@ -69,7 +69,7 @@ if (-not $SkipSecretScan) {
 # 数据目录隔离必须在**任何** `python -m app.main` 调用之前生效：
 # app.main 启动时会按 paths.data_dir() 建目录、读配置，不钉住这个变量就会碰到
 # 用户真实的 %APPDATA%\NTE-RAG（下面收尾的 `--version` 也会走到那里）。
-$env:NTE_RAG_DATA_DIR = Join-Path $root '.build_selftest'
+$env:NTE_RAG_DATA_DIR = Join-Path (Join-Path $root '.build_selftest') ([guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $env:NTE_RAG_DATA_DIR | Out-Null
 
 if (-not $SkipTests) {
@@ -94,6 +94,8 @@ if (-not $SkipTests) {
         }
         Fail "源码自检失败（退出码 $selftestCode）。报告：$reportPath"
     } else {
+        & $python (Join-Path $root 'tools\release_checks.py') selftest $reportPath
+        if ($LASTEXITCODE -ne 0) { Fail "源码自检报告未通过完整性检查：$reportPath" }
         Ok '源码自检通过'
     }
 }
@@ -128,6 +130,14 @@ foreach ($notice in $noticeFiles) {
     Copy-Item -LiteralPath (Join-Path $root $notice) -Destination (Split-Path -Parent $dirExe)
 }
 
+Step '6/7 构建后密钥扫描（单文件和整个便携目录）'
+if (-not $SkipSecretScan) {
+    & $python (Join-Path $root 'tools\secret_scan.py') --dist $exe
+    if ($LASTEXITCODE -ne 0) { Fail '单文件 exe 中发现疑似密钥，请检查打包内容' }
+    & $python (Join-Path $root 'tools\secret_scan.py') --dist (Join-Path $stagedDist 'NTE-RAG')
+    if ($LASTEXITCODE -ne 0) { Fail '便携目录中发现疑似密钥，请检查打包内容' }
+}
+
 # 打成 zip，方便整体拷走。
 # 注意：这里传的是**目录本身**而不是 `目录\*`。传 `\*` 时压缩包里没有顶层文件夹，
 # 用户解压会把 2600 多个文件直接倒进当前目录（实测就是这个后果）；传目录本身
@@ -135,14 +145,6 @@ foreach ($notice in $noticeFiles) {
 $zip = Join-Path $stagedDist 'NTE-RAG-onedir.zip'
 Compress-Archive -LiteralPath (Join-Path $stagedDist 'NTE-RAG') -DestinationPath $zip
 Ok ("便携目录已压缩：" + $zip)
-
-Step '6/7 构建后密钥扫描（exe 二进制）'
-if (-not $SkipSecretScan) {
-    & $python (Join-Path $root 'tools\secret_scan.py') --dist $exe
-    if ($LASTEXITCODE -ne 0) { Fail '单文件 exe 中发现疑似密钥，请检查打包内容' }
-    & $python (Join-Path $root 'tools\secret_scan.py') --dist $dirExe
-    if ($LASTEXITCODE -ne 0) { Fail '便携目录 exe 中发现疑似密钥，请检查打包内容' }
-}
 
 Step '7/7 产物核对'
 $stray = Get-ChildItem -LiteralPath $stagedDist -Recurse -Force |

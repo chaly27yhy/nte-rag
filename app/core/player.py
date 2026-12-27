@@ -169,6 +169,8 @@ def _change(term, events, roles, arcs):
 
 
 def overview(kb, instant=None):
+    from . import freshness  # freshness 使用此模块定义的北京时间。
+
     with kb._lock:
         current = (instant or datetime.now(CN)).astimezone(CN)
         events = timeline(kb, current)
@@ -180,7 +182,7 @@ def overview(kb, instant=None):
             item["changed"] = item["fingerprint"] != seen.get(item["name"])
         return {**data, "events": events, "watch": watched, "edition": kb.get_meta("data_edition"),
                 "date": kb.latest_notice_date(), "unread": sum(1 for row in watched if row["changed"]),
-                "sync_checked": json.loads(kb.get_meta("official_sync_result", "{}")).get("checked_at", 0),
+                "sync_checked": freshness.read_result(kb).get("checked_at", 0),
                 "home": notice_cards.home(events, current.date().isoformat()),
                 "now": current.isoformat(timespec="minutes")}
 

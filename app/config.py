@@ -20,13 +20,19 @@ import logging
 import os
 import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from .core import env as env_mod
 from .core import paths, secrets
 
 _LOGGER = logging.getLogger(env_mod.LOGGER_NAME)
+HEADER_MASK = "******"
+
+
+def sensitive_header(name: str) -> bool:
+    return any(part in name.lower() for part in ("auth", "key", "token", "secret", "cookie"))
 
 # 保留给未来的配置迁移：当前**只写不读**，全仓没有任何代码按它分支。
 # 真要引入迁移时，在这里加版本判定，并保持旧配置文件能被 load() 读进来。
@@ -47,10 +53,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "timeout": 120,
         "extra_headers": {},
     },
-    # ---- 向量模型（可选，仅用于提升检索召回）----
-    # 未接线：这一段与下面 kb.use_embeddings 是同一个已实现但**检索路径未接入**的可选能力。
-    # 服务端有 llm.EmbeddingClient 与 POST /api/config/test-embedding 可用（能测通 Key），
-    # 片段向量列与 store.semantic_chunks 也都在，但 rag.retrieve 从不调用向量召回。
+    # 保留既有向量配置供以后接入。主检索只用关键词，测试路由返回 501，不发送密钥。
     # 详见 app/core/store.py 的 semantic_chunks 文档字符串。
     "embedding": {
         "enabled": False,
@@ -297,7 +300,8 @@ class Config:
                 self.load_warning += f"配置项格式异常，已恢复默认设置（{'、'.join(invalid)}）。"
                 _LOGGER.warning("[config] 配置节格式异常，已使用默认值：%s", ", ".join(invalid))
             merged = _deep_merge(DEFAULT_CONFIG, raw)
-            if not merged.get("auto_update", {}).get("topics"):
+            topics = raw.get("auto_update", {}).get("topics")
+            if not isinstance(topics, list) or not all(isinstance(item, str) for item in topics):
                 merged["auto_update"]["topics"] = list(DEFAULT_TOPICS)
             self._data = merged
 
@@ -332,11 +336,22 @@ class Config:
         副本的路径指向一个不存在的文件，且调用方一律 persist=False，
         所以它既读不到也写不到用户的 config.json。
         """
-        clone = Config(path=self._path.with_name(name))
         with self._lock:
+            clone = copy.copy(self)
+            clone._path = self._path.with_name(name)
+            clone._lock = threading.RLock()
             clone._data = copy.deepcopy(self._data)
-            clone.load_warning = self.load_warning
         return clone
+
+    @contextmanager
+    def staged(self, *, persist: bool) -> Iterator["Config"]:
+        """串行构建整份候选配置，任何校验、加密或写盘异常都只影响副本。"""
+        with self._lock:
+            candidate = self.detached_copy(self._path.name)
+            yield candidate
+            if persist:
+                candidate.save()
+            self._data = candidate._data
 
     def section(self, name: str) -> Dict[str, Any]:
         with self._lock:
@@ -372,6 +387,11 @@ class Config:
         if not cipher:
             return ""
         return secrets.unprotect(cipher)
+
+    def model_credentials(self, section: str) -> tuple[dict, str]:
+        """服务地址、附加头和密钥必须来自同一份配置，不能跨一次保存分别读取。"""
+        with self._lock:
+            return copy.deepcopy(self.section(section)), self.get_secret("key_enc", section)
 
     def set_secret(self, enc_field: str, value: str, section: str = "llm", autosave: bool = True) -> None:
         """写入密钥；value 为空串表示清除；传本程序生成的掩码串视为「保持原值不变」。
@@ -466,6 +486,12 @@ class Config:
             return {"set": bool(enc), "preview": secrets.mask(secrets.unprotect(enc)) if enc else ""}
 
         data["llm"]["key"] = _blank("llm", "key_enc")
+        headers = data["llm"].get("extra_headers")
+        data["llm"]["extra_headers"] = {
+            name: HEADER_MASK if sensitive_header(name) else value
+            for name, value in (headers.items() if isinstance(headers, dict) else ())
+            if isinstance(name, str) and isinstance(value, str)
+        }
         data["embedding"]["key"] = _blank("embedding", "key_enc")
         data["search"]["bocha_key"] = _blank("search", "bocha_key_enc")
         data["search"]["tavily_key"] = _blank("search", "tavily_key_enc")

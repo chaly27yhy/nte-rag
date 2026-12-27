@@ -58,7 +58,7 @@ VERDICT_CONFLICT = "conflict"
 VERDICT_VERSIONED = "versioned"
 VERDICT_SINGLE = "single"
 
-MULTI_SOURCE_TAG = "多源确认"
+MULTI_SOURCE_TAG = provenance.MULTI_SOURCE_TAG
 CONFLICT_TAG_PREFIX = "多源冲突"
 MULTI_SOURCE_BONUS = 0.08
 
@@ -406,20 +406,9 @@ def apply(
                     for other in item.get("facts") or []:
                         if other is not fact:
                             provenance.corroboration(kb, fact, other["source_url"], other)
-                if MULTI_SOURCE_TAG in tags:
-                    report["skipped"] += 1
-                    continue
-                confidence = round(
-                    min(1.0, float(fact.get("confidence") or 0.0) + MULTI_SOURCE_BONUS), 4
-                )
-                report["confirmed"] += 1
-                if dry_run:
-                    continue
-                kb.update_fact(
-                    int(fid),
-                    confidence=confidence,
-                    tags=_ensure_tag(tags, MULTI_SOURCE_TAG),
-                )
+                confirmed = (MULTI_SOURCE_TAG not in tags if dry_run
+                             else provenance.confirm(kb, int(fid)))
+                report["confirmed" if confirmed else "skipped"] += 1
         elif verdict == VERDICT_CONFLICT:
             report["conflict_slots"] += 1
             values = " vs ".join(str(v) for v in item.get("values") or [])
@@ -464,6 +453,8 @@ def live_rows(kb: Any, limit: int = 0) -> List[Dict[str, Any]]:
 
 def reconcile(kb: Any, dry_run: bool = True, limit: int = 0) -> Dict[str, Any]:
     """对整库跑一次投票（可只跑前 `limit` 条），返回汇总 + 每槽结论。"""
+    if not dry_run:
+        provenance.recheck_credits(kb)
     rows = live_rows(kb, limit)
     verdicts = vote(rows)
     summary = summarize(verdicts)

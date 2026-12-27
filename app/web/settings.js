@@ -24,8 +24,11 @@ async function loadProviders() {
 }
 
 function localWithoutKey(preset, address) {
-  return !!(preset?.local_default && !CURRENT_CONFIG?.llm?.key?.set
-    && (address.trim().replace(/\/+$/, '') || preset.base_url) === preset.base_url);
+  if (!preset?.local_default || (address.trim().replace(/\/+$/, '') || preset.base_url) !== preset.base_url) return false;
+  const saved = CURRENT_CONFIG?.llm;
+  // 同一本机服务明确保存过的 Key 仍可沿用。云端及其他地址的 Key 不能带过来。
+  return !(saved?.key?.set && saved.preset === preset.id
+    && ((saved.base_url || '').trim().replace(/\/+$/, '') || preset.base_url) === preset.base_url);
 }
 
 function currentPreset() {
@@ -52,7 +55,27 @@ function applyPreset(keepExisting) {
   resetModelOptions('llm');
   $('llm-model-note').textContent = '换服务商后请重新点「拉取可用模型」——不同服务商的模型名不通用。';
   clearDraftKey(localWithoutKey(preset, $('llm-base').value)
-    ? '默认本机地址可留空 Key。拉取列表后选择已安装的本地模型。' : '换了服务商，请填写所选服务的 Key。');
+    ? localKeyHint() : '换了服务商，请填写所选服务的 Key。');
+}
+
+function localKeyHint() {
+  return CURRENT_CONFIG?.llm?.key?.set
+    ? '默认本机地址可免密。留空并保存后，将清除原服务的密钥。'
+    : '默认本机地址可留空 Key。拉取列表后选择已安装的本地模型。';
+}
+
+async function clearSavedKey() {
+  const button = $('llm-clear-key');
+  if (button.disabled || !confirm('清除本机已保存的模型密钥？不会保存其他未提交的修改。')) return;
+  button.disabled = true;
+  try {
+    if (await saveConfig({ llm: { api_key: '' } }, '已清除模型密钥')) {
+      resetModelOptions('llm');
+      $('llm-key-state').textContent = '已清除原密钥。输入框中的新密钥需另行保存。';
+    }
+  } finally {
+    button.disabled = !CURRENT_CONFIG?.llm?.key?.set;
+  }
 }
 
 function clearDraftKey(message) {
@@ -228,6 +251,7 @@ function fillConfig(config, saved = null, submittedForms = {}) {
     return !before || JSON.stringify(credentialForms[section]()) === before;
   }
 
+  $('llm-clear-key').disabled = !CURRENT_CONFIG?.llm?.key?.set;
   if (refreshForm('llm')) {
     const llm = config.llm || {};
     resetModelOptions('llm');
@@ -361,9 +385,9 @@ function llmPayload() {
     max_tokens: Math.round(numberValue('llm-maxtokens', 3000)),
     timeout: Math.round(numberValue('llm-timeout', 120))
   };
-  const key = $('llm-key').value;
-  if (key) payload.api_key = key.trim();
-  if (!key.trim() && localWithoutKey(preset, payload.base_url)) payload.local_no_key = true;
+  const key = $('llm-key').value.trim();
+  if (key) payload.api_key = key;
+  if (!key && localWithoutKey(preset, payload.base_url)) payload.local_no_key = true;
   else if (CURRENT_CONFIG?.llm?.local_no_key) payload.local_no_key = false;
   return payload;
 }
@@ -425,6 +449,7 @@ async function saveBlockedDomains() {
 
 function renderAbout() {
   if (!APP_STATE || !APP_STATE.paths) return;
+  $('browser-exit').classList.toggle('hidden', !APP_STATE.browser_mode);
   const paths = APP_STATE.paths;
   const rows = [
     ['程序版本', 'v' + APP_STATE.version],
@@ -660,7 +685,10 @@ function wizardSyncProvider() {
   $('wizard-key').placeholder = same && llm.key && llm.key.set ? '已保存 ' + (llm.key.preview || '') + '，留空沿用' : '输入所选服务的 Key';
   $('wizard-key-note').textContent = !same && llm.key && llm.key.set
     ? '你更换了服务商，请填写该服务的 Key。' : preset.note || '';
-  if (localWithoutKey(preset, $('wizard-base').value)) $('wizard-key').placeholder = '默认本机地址可留空，直接下一步';
+  if (localWithoutKey(preset, $('wizard-base').value)) {
+    $('wizard-key').placeholder = '默认本机地址可留空，直接下一步';
+    $('wizard-key-note').textContent = localKeyHint();
+  }
   resetModelOptions('wizard');
 }
 

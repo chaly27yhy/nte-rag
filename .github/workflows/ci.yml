@@ -18,6 +18,7 @@ env:
 
 jobs:
   quality-check:
+    timeout-minutes: 25
     name: 机制自检（Windows / Python ${{ matrix.python-version }}${{ matrix.dependencies == 'locked' && '，锁定依赖' || '' }}）
     runs-on: windows-latest
     strategy:
@@ -27,10 +28,10 @@ jobs:
         dependencies: [range, locked]
     steps:
       - name: 检出代码
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: 安装 Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -135,7 +136,7 @@ jobs:
 
       - name: 保留自检日志与离线评测报告
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: quality-check-log-${{ matrix.dependencies }}
           path: |
@@ -145,12 +146,13 @@ jobs:
           retention-days: 7
 
   windows-release:
+    timeout-minutes: 30
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: quality-check
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
           cache: pip
@@ -167,7 +169,7 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_exe.ps1
       - name: 实跑单文件与便携 ZIP
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/verify_exe.ps1
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-release
           path: |

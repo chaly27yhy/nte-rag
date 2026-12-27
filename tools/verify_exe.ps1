@@ -8,7 +8,7 @@
       2. 运行 `--selftest`，读取写盘的 JSON 报告，逐项核对（鉴权、接口、知识库、种子库）；
       3. 以 `--headless` 启动，轮询 HTTP 健康检查，确认打包后的服务真的能对外服务，
          并确认未携带令牌的请求会被拒绝（403）；
-      4. 对 exe 二进制做密钥扫描；
+      4. 对单文件或整个便携目录做密钥扫描；
       5. 汇总输出，任一项失败则返回非 0。
 
     用法：
@@ -167,6 +167,11 @@ try {
         Fail "未生成自检报告：$reportPath"
         [void]$failures.Add('selftest-report-missing')
     } else {
+        & $PythonExe (Join-Path $root 'tools\release_checks.py') selftest $reportPath
+        if ($LASTEXITCODE -ne 0) {
+            Fail "自检报告未通过完整性检查：$reportPath"
+            [void]$failures.Add('selftest-report-invalid')
+        }
         $report = Get-Content $reportPath -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($ExpectedVersion -and $report.version -ne $ExpectedVersion) {
             Fail "产物版本 $($report.version) 与发行版本 $ExpectedVersion 不同"
@@ -177,7 +182,7 @@ try {
         Info ("知识库：文档 {0} 篇 / 切片 {1} / 条目 {2}" -f $report.stats.documents, $report.stats.chunks, $report.stats.facts)
         if ($report.checks) {
             foreach ($name in $report.checks.PSObject.Properties.Name) {
-                if ($report.checks.$name) { Pass "自检项 $name" } else { Fail "自检项 $name"; [void]$failures.Add("selftest:$name") }
+                if ($report.checks.$name -is [bool] -and $report.checks.$name) { Pass "自检项 $name" } else { Fail "自检项 $name"; [void]$failures.Add("selftest:$name") }
             }
         }
         if ($report.stats.documents -lt 1) {
@@ -186,7 +191,7 @@ try {
         } else {
             Pass '种子知识库已随 exe 分发并成功导入'
         }
-        if ($report.webview) {
+        if ($null -ne $report.webview_supported) {
             if ($report.webview_supported) {
                 Pass 'WebView2/pythonnet 可用，程序会使用原生窗口'
             } else {
@@ -314,13 +319,15 @@ try {
     }
 
     # ---------------------------------------------------------------- 4
-    Step '5/6 exe 二进制密钥扫描'
-    & $PythonExe (Join-Path $root 'tools\secret_scan.py') --dist $targetExe
+    Step '5/6 分发文件密钥扫描'
+    # 扫描未运行过的原始目录，验证过程新建的临时配置不属于分发内容。
+    $scanPath = if ($isOnedir) { $exeDir } else { $targetExe }
+    & $PythonExe (Join-Path $root 'tools\secret_scan.py') --dist $scanPath
     if ($LASTEXITCODE -ne 0) {
-        Fail 'exe 中发现疑似密钥'
+        Fail '分发内容中发现疑似密钥'
         [void]$failures.Add('secret-leak')
     } else {
-        Pass 'exe 中未发现任何密钥痕迹'
+        Pass '分发内容中未发现密钥匹配项'
     }
 
     # ---------------------------------------------------------------- 5

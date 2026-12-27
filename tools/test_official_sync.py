@@ -114,6 +114,66 @@ class SyncCases(TemporaryLibrary):
         self.assertEqual(self.kb.stats()["facts"], 0)
         self.assertTrue(all(url.startswith("https://yh.wanmei.com/news/") for url in self.feed.lists))
 
+    def seed_rotation(self):
+        urls = [SITE + f"202612{day:02d}/88{day:03d}.html" for day in range(1, 7)]
+        self.feed.pages = {url: article(url, f"《异环》第{i}次国服检查公告", DETAIL + f"第{i}次核实。")
+                           for i, url in enumerate(urls)}
+        first = self.sync()
+        self.assertEqual((first["pages"], first["rechecked"], first["reused"]), (6, 0, 0))
+        self.feed.details.clear()
+        return urls
+
+    def test_no_change_rotation_persists_across_scans_preview_and_restart(self):
+        urls = self.seed_rotation()
+        for n in range(5):
+            if n == 2:
+                self.lib.close()
+                self.lib = Library(self.kb, self.config)
+                self.addCleanup(self.lib.close)
+            if n % 2:
+                result = self.lib.prepare("official")
+                self.assertFalse(result["token"])
+            else:
+                result = self.sync()
+            self.assertEqual(self.feed.details, [urls[5], urls[4], urls[n % 4]])
+            self.feed.details.clear()
+            self.assertEqual((result["requests"], result["pages"], result["rechecked"], result["reused"]),
+                             (3, 3, 3, 3))
+        self.assertEqual(len(self.lib.backups.catalog()), 1)
+
+    def test_failed_and_cancelled_preview_attempts_do_not_starve_rotation(self):
+        urls = self.seed_rotation()
+        self.feed.pages[urls[0]].text = "请完成安全验证"
+        partial = self.sync()
+        self.assertEqual((partial["state"], partial["requests"], partial["rechecked"]), ("partial", 3, 2))
+        self.feed.pages[urls[1]].text += "更新第二天的内容。"
+        preview = self.lib.prepare("official")
+        self.assertIn(urls[1], self.feed.details[-3:])
+        self.assertTrue(preview["token"])
+        self.lib.cancel(preview["token"])
+        self.feed.pages[urls[2]].text += "更新第三天的内容。"
+        self.assertEqual(self.sync()["revised"], 1)
+        self.assertIn(urls[2], self.feed.details[-3:])
+        self.assertEqual(len(self.lib.backups.catalog()), 2)
+
+    def test_new_batch_reserves_rotating_slot_without_exceeding_detail_limit(self):
+        urls = self.seed_rotation()
+        for day in range(10, 18):
+            link = SITE + f"202612{day}/99{day:03d}.html"
+            self.feed.pages[link] = article(link, f"《异环》第{day}次国服检查公告", DETAIL + f"第{day}次核实。")
+        report = self.sync()
+        self.assertEqual(len(self.feed.details), official_sync.DETAIL_LIMIT)
+        self.assertEqual((report["state"], report["rechecked"], report["added"]), ("partial", 1, 7))
+        self.assertIn(urls[0], self.feed.details)
+        self.assertEqual(self.sync()["added"], 1)
+
+    def test_player_sync_time_uses_tolerant_result_reader(self):
+        for value in ("{", "[]", "null", '{"checked_at":NaN}', '{"checked_at":"yesterday"}'):
+            self.kb.set_meta("official_sync_result", value)
+            self.assertEqual(player.overview(self.kb, TODAY)["sync_checked"], 0)
+        self.kb.set_meta("official_sync_result", '{"checked_at":123}')
+        self.assertEqual(player.overview(self.kb, TODAY)["sync_checked"], 123)
+
     def test_overlapping_old_summary_and_mobile_mirror_are_protected(self):
         mobile = UPDATE.replace("/news/", "/m/news/").replace("88880", "88881")
         self.kb.upsert_document(mobile, TITLE + "（复核摘要）", "old", source_type="official",

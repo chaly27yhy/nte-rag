@@ -248,35 +248,8 @@ function bindEvents() {
   $('fact-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadFacts(); });
   $('fact-status').addEventListener('change', loadFacts);
   $('fact-add-toggle').addEventListener('click', () => editFact(null));
-  $('fact-cancel').addEventListener('click', () => {
-    editingFact = null;
-    $('fact-editor').classList.add('hidden');
-  });
-  $('fact-save').addEventListener('click', async () => {
-    const title = $('fact-title').value.trim();
-    const answer = $('fact-answer').value.trim();
-    if (!title || !answer) { toast('标题与内容都不能为空', 'error'); return; }
-    // 保存失败（令牌失效 / 服务已退出 / 服务端拒绝）必须说出来并保留输入：
-    // 原来是裸 await，失败只剩一条 console error，编辑器还开着、字段还在，
-    // 用户不知道到底存没存，往往反复点「保存」。
-    const entry = editingFact;
-    const body = {title, answer, topic: $('fact-topic').value.trim(), tags: $('fact-tags').value.trim(),
-      source_url: $('fact-url').value.trim()};
-    try {
-      $('fact-save').disabled = true;
-      if (entry) {
-        await api('/api/kb/facts/' + entry.id, {method:'PUT', body: {...body, updated_at:entry.updated_at, reading:entry.reading}});
-      } else await api('/api/kb/facts', {method:'POST', body});
-    } catch (error) {
-      toast('保存失败：' + describeError(error), 'error');
-      return;
-    } finally { $('fact-save').disabled = false; }
-    editingFact = null;
-    $('fact-title').value = ''; $('fact-topic').value = ''; $('fact-tags').value = ''; $('fact-url').value = ''; $('fact-answer').value = '';
-    $('fact-editor').classList.add('hidden');
-    toast(entry ? '已保存。可从快照恢复编辑前记录。' : '已添加', 'ok');
-    loadFacts(); loadStats(); loadPlayer(); refreshLibrary();
-  });
+  $('fact-cancel').addEventListener('click', closeFactEditor);
+  $('fact-save').addEventListener('click', saveFactDraft);
   $('doc-refresh').addEventListener('click', loadDocuments);
   $('doc-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadDocuments(); });
 
@@ -292,7 +265,7 @@ function bindEvents() {
     }
     const btn = event.target.closest && event.target.closest('[data-del-fact]');
     if (!btn) return;
-    deleteFact(btn.dataset.delFact);
+    deleteFact(btn.dataset.delFact, btn.dataset.reading);
   });
   $('doc-list').addEventListener('toggle', (event) => {
     if (event.target.matches('[data-chunks]')) revealDocument(event.target);
@@ -300,12 +273,16 @@ function bindEvents() {
   $('doc-list').addEventListener('click', (event) => {
     const btn = event.target.closest && event.target.closest('[data-del-doc]');
     if (!btn) return;
-    deleteDocument(btn.dataset.delDoc);
+    deleteDocument(btn.dataset.delDoc, btn.dataset.reading);
   });
   $('topic-chips').addEventListener('click', (event) => {
     const btn = event.target.closest && event.target.closest('[data-del-topic]');
     if (!btn) return;
     deleteTopic(btn.dataset.delTopic);
+  });
+  $('topic-queue').addEventListener('click', (event) => {
+    const btn = event.target.closest?.('[data-del-queued-topic]');
+    if (btn) deleteQueuedTopic(btn.dataset.delQueuedTopic);
   });
 
   bindPackSelection();
@@ -348,13 +325,26 @@ function bindEvents() {
   $('sources-refresh').addEventListener('click', loadSources);
   $('sources-run').addEventListener('click', runSourceIngest);
 
+  $('shutdown-btn').addEventListener('click', async () => {
+    if (!confirm('退出本机服务？当前问答和后台更新将停止。')) return;
+    const button = $('shutdown-btn');
+    button.disabled = true;
+    try {
+      await api('/api/shutdown', {method: 'POST'});
+      button.textContent = '正在退出，可以关闭此页面';
+    } catch (error) {
+      button.disabled = false;
+      toast('退出失败：' + describeError(error), 'error');
+    }
+  });
   $('llm-preset').addEventListener('change', () => applyPreset(false));
   $('llm-base').addEventListener('input', () => {
     clearDraftKey(localWithoutKey(currentPreset(), $('llm-base').value)
-      ? '默认本机地址可留空 Key。' : '服务地址已修改，请确认地址并重新填写该服务的 Key。');
+      ? localKeyHint() : '服务地址已修改，请确认地址并重新填写该服务的 Key。');
     resetModelOptions('llm');
   });
   $('llm-key').addEventListener('input', () => resetModelOptions('llm'));
+  $('llm-clear-key').addEventListener('click', clearSavedKey);
   $('llm-models').addEventListener('click', pullModels);
   $('blocked-save').addEventListener('click', saveBlockedDomains);
 
@@ -435,6 +425,8 @@ function bindEvents() {
     toast($('allow-model').checked ? '已允许模型整理，不带入关闭期间的对话' : '本页已关闭模型整理，原配置保留', 'ok');
   });
   $('seed-retry').addEventListener('click', retrySeedImport);
+  $('chat-log').addEventListener('scroll', syncLatestButton, {passive: true});
+  $('chat-latest').addEventListener('click', scrollToLatest);
   $('chat-log').addEventListener('click', (event) => {
     const chip = event.target.closest && event.target.closest('[data-cite-idx]');
     if (chip) {

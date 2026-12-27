@@ -5,7 +5,7 @@
 ----
 不写版本资源时，Windows 属性面板里「产品名称 / 文件说明 / 版本」全是空的：
 用户看不出这个 exe 是什么、属于哪个版本，出了问题也说不清装的是哪一版。
-两份 .spec 里的 ``version=`` 指向本脚本生成的 ``assets/version_info.txt``。
+两份 .spec 共用 tools/spec_common.py，将生成的 ``assets/version_info.txt`` 传给 EXE。
 
 构建时生成
 ----------

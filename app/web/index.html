@@ -233,6 +233,7 @@
           <div class="chat-thread" id="chat-thread"></div>
         </div>
         <div class="chat-input">
+          <button type="button" id="chat-latest" aria-controls="chat-log" hidden>↓ 回到最新回答</button>
           <textarea id="question" aria-label="输入问题" rows="1" maxlength="4000" placeholder="问角色、卡池或版本活动…"></textarea>
           <div class="chat-controls">
             <div class="row">
@@ -440,7 +441,7 @@
           <span class="muted small">系统会按这些关键词联网搜索、抓取并抽取知识条目</span>
         </div>
         <div class="row">
-          <input id="topic-input" placeholder="例如：异环 国服 版本更新公告" />
+          <input id="topic-input" maxlength="200" placeholder="例如：异环 国服 版本更新公告" />
           <button class="primary" id="topic-add">
             <svg class="i" aria-hidden="true"><use href="#i-plus" /></svg>添加
           </button>
@@ -523,7 +524,10 @@
             <input id="llm-key" type="password" autocomplete="off"
                    placeholder="本机预设可按提示留空，已有密钥留空沿用" />
           </label>
-          <div class="hint-line" id="llm-key-state"></div>
+          <div class="row">
+            <div class="hint-line grow" id="llm-key-state" aria-live="polite"></div>
+            <button type="button" class="ghost shrink" id="llm-clear-key" disabled>清除已存密钥</button>
+          </div>
 
           <div class="row nowrap">
             <label class="grow">模型名
@@ -829,6 +833,10 @@
         <div id="about-paths" class="kv"></div>
         <p id="seed-import-status" class="muted small" role="status" tabindex="-1"></p>
         <button id="seed-retry" class="ghost hidden" type="button" disabled>重试导入</button>
+        <div id="browser-exit" class="hidden">
+          <p class="muted small">关闭浏览器标签页后，本机服务仍会运行。需要退出时请点击下方按钮。</p>
+          <button id="shutdown-btn" class="ghost danger" type="button">退出本机服务</button>
+        </div>
       </div>
       <div class="card">
         <div class="card-head"><h3>你的数据在哪、会发给谁</h3></div>

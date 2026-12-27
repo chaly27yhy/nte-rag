@@ -1,5 +1,6 @@
 """头像和自选封面可替换，本机角色插画只读。图片不进知识库或导出包。"""
 
+from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zlib import crc32
@@ -70,12 +71,50 @@ def _check_png(data: bytes) -> None:
         raise HTTPException(400, "图片数据不完整")
 
 
-def _save(target: Path, data: bytes) -> None:
+def validate_wallpaper(data: bytes, suffix: str) -> None:
+    """文件头、声明格式和解码器须一致。限制单帧及累计像素，保留上传原字节。"""
+    from PIL import Image
+
+    signatures = {
+        ".png": ("PNG", data.startswith(b"\x89PNG\r\n\x1a\n")),
+        ".jpg": ("JPEG", data.startswith(b"\xff\xd8\xff")),
+        ".gif": ("GIF", data.startswith((b"GIF87a", b"GIF89a"))),
+        ".bmp": ("BMP", data.startswith(b"BM")),
+        ".webp": ("WEBP", data.startswith(b"RIFF") and data[8:12] == b"WEBP"),
+    }
+    fmt, matches = signatures[suffix]
+    if not matches:
+        raise HTTPException(400, "图片内容与声明的文件类型不匹配")
+    try:
+        with Image.open(BytesIO(data), formats=[fmt]) as image:
+            image.verify()
+        with Image.open(BytesIO(data), formats=[fmt]) as image:
+            total = 0
+            for frame in range(501):
+                if frame:
+                    try:
+                        image.seek(frame)
+                    except EOFError:
+                        break
+                pixels = image.width * image.height
+                total += pixels
+                if pixels > 40_000_000 or total > 100_000_000 or frame >= 500:
+                    raise HTTPException(400, "图片尺寸或动画帧数过大，请选择较小的图片")
+                image.load()
+    except HTTPException:
+        raise
+    except Exception as error:
+        raise HTTPException(400, "无法解码壁纸，请选择完整有效的图片") from error
+
+
+def save_image(target: Path, data: bytes) -> None:
     target.parent.mkdir(exist_ok=True)
     tmp = NamedTemporaryFile(dir=target.parent, delete=False)
     try:
         with tmp:
             tmp.write(data)
+        if target.is_symlink():
+            raise HTTPException(400, "请使用本地图片文件")
         Path(tmp.name).replace(target)
     finally:
         Path(tmp.name).unlink(missing_ok=True)
@@ -137,7 +176,7 @@ def register_artwork(app, check):
             buffer.extend(chunk)
         _check_png(buffer)
         try:
-            _save(target, buffer)
+            save_image(target, buffer)
         except OSError as error:
             raise HTTPException(409, "保存图片失败，请检查数据目录与剩余空间") from error
         return {"ok": True}

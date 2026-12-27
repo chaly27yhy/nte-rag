@@ -111,7 +111,7 @@ python tools\pip_runner.py install --target .venv\Lib\site-packages -r requireme
 # 只起服务，不打开界面
 .venv\Scripts\python.exe run.py --headless --port 8765
 
-# 自检：启动服务 → 验鉴权/接口/知识库 → 输出 JSON 报告并写盘
+# 使用全新临时库离线自检，检查鉴权、接口、知识库和问答流
 .venv\Scripts\python.exe run.py --selftest
 
 # 窗口冒烟测试：开窗数秒后自动关闭（退出码 2 = 本机 WebView2 不可用，属预期）
@@ -119,6 +119,8 @@ python tools\pip_runner.py install --target .venv\Lib\site-packages -r requireme
 ```
 
 > 也可以直接用 `.venv\Scripts\python.exe -m app.main <参数>`，效果相同。
+
+自检结束后删除测试数据，默认只保留 `%TEMP%\NTE-RAG\selftest_report.json`。设置了 `NTE_RAG_DATA_DIR` 时，报告写入该目录，测试仍使用独立临时库。普通启动时同一数据目录只允许一个实例运行。浏览器模式可通过「关于」中的「退出本机服务」结束进程。
 
 ### 界面主题与壁纸
 
@@ -384,7 +386,7 @@ if ($LASTEXITCODE -ne 0) { throw '构建失败，请查看本次构建日志' }
 > 2. **自检的 stderr 会污染构建脚本的退出码。** `app.main --selftest` 会把 INFO 日志写到 stderr，
 >    PowerShell 5.1 又把原生程序的 stderr 包成 `NativeCommandError`；实测「管道」与 `2> 文件` 两种写法
 >    都会让**整个构建成功却以退出码 1 结束**；脚本现在用 cmd 把 fd2 接到
->    `.build_selftest\selftest_stderr.log`，PowerShell 看不到 stderr，完整日志仍留在磁盘上。
+>    `.build_selftest\<本次构建编号>\selftest_stderr.log`，PowerShell 看不到 stderr，完整日志仍留在磁盘上。
 
 每次构建在独立目录完成，通过构建检查后移入 `dist` 下的新批次目录。历史候选包与便携数据保存在各自的目录中。
 
@@ -415,7 +417,7 @@ if ($LASTEXITCODE -ne 0) { throw '本批次成品验收失败' }
 
 1. 产物信息（体积、SHA256、形态自动识别）；
 2. `--selftest` 独立自检：鉴权是否生效、静态资源是否齐全、知识库可读写、种子库是否导入、
-   **界面结构完整（`ui_markup`）**、**壁纸接口读写后会原样还原用户既有壁纸（`wallpaper_roundtrip`）**；
+   界面结构完整（`ui_markup`）、临时目录内壁纸字节往返一致（`wallpaper_roundtrip`）、SSE 正常完成且无错误（`chat_stream`）。
 3. 窗口冒烟测试（`--window-test`，开窗数秒后自动关闭，不留残留）；
 4. `--headless` 实跑：轮询 HTTP 健康检查，验证无令牌请求被拒绝（403）、带令牌可正常访问；
 5. 干净目录中不含任何密钥配置；
@@ -629,7 +631,7 @@ nte-rag/
 ├─ THIRD_PARTY_NOTICES.md  # 第三方组件和依赖声明
 ├─ requirements.txt        # 运行时依赖
 ├─ requirements.lock.txt   # Windows 构建时的依赖版本约束
-└─ requirements-dev.txt    # 打包期依赖（PyInstaller、Pillow）
+└─ requirements-dev.txt    # 打包期依赖（PyInstaller 等，壁纸解码用的 Pillow 属于运行时依赖）
 ```
 
 ---

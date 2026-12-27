@@ -16,6 +16,7 @@ import re
 import random
 import shutil
 import sys
+import tempfile
 import threading
 import time
 from html.parser import HTMLParser
@@ -27,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.config import Config  # noqa: E402
 from app.core import consistency, provenance  # noqa: E402
 from app.core import dedupe  # noqa: E402
-from app.core import quality  # noqa: E402
+from app.core import paths, quality  # noqa: E402
 from app.core import starter as starter_mod  # noqa: E402
 from app.core.fetch import Fetcher  # noqa: E402
 from app.core.ingest import _decide, source_tier  # noqa: E402
@@ -307,9 +308,8 @@ def test_fetch_visibility() -> None:
     server = ThreadingHTTPServer(("127.0.0.1", 0), _JsonHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        json_result = build_fetcher(config, timeout=5, min_interval=0).fetch(
-            f"http://127.0.0.1:{server.server_address[1]}/api.php"
-        )
+        with build_fetcher(config, timeout=5, min_interval=0, allow_local=True, respect_robots=False) as probe:
+            json_result = probe.fetch(f"http://127.0.0.1:{server.server_address[1]}/api.php")
     finally:
         server.shutdown()
         server.server_close()
@@ -2201,7 +2201,7 @@ def test_consistency() -> None:
         #  否则「8/8 复验过」这句话就成了口说无凭，缓存一清理也没人会发现。
         #  抓取缓存刻意不入库（`.gitignore` 的 `data/`），`data/cache/wiki_api`
         #  在干净检出与 CI 里都不存在 —— 那种情况下跳过这条，而不是判它失败。
-        cache_dir = root / "data" / "cache" / "wiki_api"
+        cache_dir = paths.data_dir() / "cache" / "wiki_api"
         raw_rows = re.findall(
             r"^\|\s*([^|]+?)\s*\|\s*(\d+)\s*\|\s*`(\|[^`]+)`\s*\|\s*`([0-9a-f]{24}\.json)",
             review, re.M)
@@ -3268,7 +3268,7 @@ def test_hardening() -> None:
         check(f"{label} 不被误伤", secrets_mod.scrub(raw) == raw, secrets_mod.scrub(raw)[:24])
 
     # --- 检索排序：bm25 越负（越相关）分必须越高 ---
-    work = Path("data/_quality_hardening")
+    work = Path(tempfile.mkdtemp(prefix="nte-quality-hardening-"))
     work.mkdir(parents=True, exist_ok=True)
     kb = KnowledgeBase(db_file=work / "hardening.db")
     chunk_row = {"text": "薄荷", "title": "薄荷", "source_type": "wiki"}
@@ -3568,12 +3568,21 @@ def test_release_assets() -> None:
 
     onefile = (root / "NTE-RAG.spec").read_text(encoding="utf-8")
     onedir = (root / "NTE-RAG-onedir.spec").read_text(encoding="utf-8")
-    check("单文件 spec 挂了版本资源", "version=" in onefile and "version_info.txt" in onefile)
-    check(
-        "便携目录 spec 把版本资源挂在 EXE 上（挂在 COLLECT 上时 onedir 版没有版本信息，实测踩过）",
-        re.search(r'EXE\(  # noqa: F821.*?version=VERSION_RESOURCE', onedir, re.S) is not None
-        and re.search(r'COLLECT\(  # noqa: F821.*?version=', onedir, re.S) is None,
-    )
+    from tools.spec_common import exe_options
+    with tempfile.TemporaryDirectory() as tmp:
+        sample = Path(tmp)
+        asset = sample / "assets" / "version_info.txt"
+        asset.parent.mkdir()
+        absent = exe_options(sample)["version"]
+        asset.touch()
+        check("共享打包配置识别窗口图标和版本资源，裸构建可省略版本",
+              absent is None and exe_options(sample)["version"] == str(asset)
+              and exe_options(sample)["icon"] == str(asset.with_name("icon.ico")))
+    for variant, spec in (("onefile", onefile), ("onedir", onedir)):
+        check(f"{variant} 使用共享的依赖配置，版本资源挂在 EXE 上",
+              f'**analysis_options(ROOT, "{variant}")' in spec
+              and "**exe_options(ROOT)" in spec.partition("exe = EXE(")[2].split("coll = COLLECT(")[0]
+              and "version=" not in spec.partition("coll = COLLECT(")[2])
     check(
         "便携目录产物名是产品名（解压后应是 NTE-RAG\\，不是 NTE-RAG-onedir\\）",
         'name="NTE-RAG-onedir"' not in onedir and re.search(r'COLLECT\(.*?name="NTE-RAG"', onedir, re.S) is not None,
@@ -3838,7 +3847,7 @@ def test_audit_fixes_round2() -> None:
           second.cooldown_left("https://wiki.biligame.com/yh/Y") > 0)
     first._cooldown.clear()
 
-    # ---- robots 读不到就不抓；本机地址例外 ----
+    # ---- robots 读不到就不抓；默认禁止本机地址 ----
     policy = fetch_mod.RobotsPolicy()
     policy._cache["https://blocked.example"] = fetch_mod._RobotsEntry(
         status="error", parser=None, fetched_at=time.time()
@@ -3851,8 +3860,8 @@ def test_audit_fixes_round2() -> None:
     check("robots 明确 404（missing）视为「没有声明规则」而允许（【31】修正：原断言钉的是旧行为）",
           policy.allowed("https://missing.example/page") is True
           and "允许" in policy.note("https://missing.example/page"))
-    check("本机地址不套用 robots（否则自检里的本地服务会被一刀挡死）",
-          policy.allowed("http://127.0.0.1:9/page") is True
+    check("默认禁止向本机地址请求 robots",
+          policy.allowed("http://127.0.0.1:9/page") is False
           and fetch_mod._is_local_host("localhost") and not fetch_mod._is_local_host("wiki.biligame.com"))
 
     # ---- Crawl-delay 必须睡满，超上限则跳过 ----
@@ -3862,9 +3871,11 @@ def test_audit_fixes_round2() -> None:
 
     # ---- 复用连接池 ----
     fetch_src = inspect.getsource(fetch_mod.Fetcher.fetch)
-    check("抓取复用同一个 httpx.Client（不再每次尝试都 TLS 握手）",
-          "self.client()" in fetch_src and "with httpx.Client(" not in fetch_src
-          and "self.client()" in inspect.getsource(fetch_mod.Fetcher._get_with_retry))
+    with fetch_mod.Fetcher() as pooled:
+        check("抓取复用同一个 httpx.Client 并禁用自动跳转",
+              pooled.client() is pooled.client() and not pooled.client().follow_redirects
+              and "_checked_stream(self.client," in fetch_src
+              and "_checked_stream(self.client," in inspect.getsource(fetch_mod.Fetcher._get_with_retry))
     check("LLM 调用复用同一个 httpx.Client",
           "self.client().post" in inspect.getsource(llm_mod.LLMClient.chat))
 
@@ -3919,7 +3930,7 @@ def test_audit_fixes_round2() -> None:
     server = ThreadingHTTPServer(("127.0.0.1", 0), _HtmlHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        probe = fetch_mod.Fetcher(respect_robots=False, min_interval=0, timeout=5)
+        probe = fetch_mod.Fetcher(respect_robots=False, min_interval=0, timeout=5, allow_local=True)
         try:
             probe.get_json(f"http://127.0.0.1:{server.server_address[1]}/api.php")
             waf_ok = False
@@ -4047,14 +4058,20 @@ def test_fixes_round3() -> None:
     autoupdate_src = (root / "app" / "core" / "autoupdate.py").read_text(encoding="utf-8")
     js = _browser_scripts(root / "app" / "web")
 
-    # ---- 必修：--selftest 不能再永久删除用户壁纸 ----
-    check("自检先记录「原本有没有壁纸」（壁纸往返）",
-          '"had_wallpaper": had_wallpaper' in main_src)
-    check("自检壁纸往返后按字节还原并核对",
-          "wp_back.content == pre_bytes" in main_src)
-    check("自检报告带 restored 字段", '"restored": restore_ok' in main_src)
-    check("原本没有壁纸时仍要求 404（旧语义没被放宽）",
-          "(wp_unset.status_code == 404 if not had_wallpaper else restore_ok)" in main_src)
+    # ---- 自检仅在独立离线目录写入，且核对完整报告 ----
+    from app.main import REQUIRED_SELFTEST_CHECKS, selftest_passed
+    check("自检隔离数据目录且在写入前验证壁纸不存在",
+          "with paths.isolated_data_dir()" in main_src and "wp_unset.status_code != 404" in main_src)
+    check("自检壁纸往返逐字节核对，删除后必须恢复未设置状态",
+          "wp_got.content == icon.content" in main_src and "wp_back.status_code == 404" in main_src)
+    complete = dict(checks=dict.fromkeys(REQUIRED_SELFTEST_CHECKS, True), failed_checks=[], auth_disabled=False,
+                    stream_event_types=["sources", "token", "done", "end"])
+    check("完整的自检报告才能通过",
+          selftest_passed(complete) and not selftest_passed(dict(complete, error="启动失败"))
+          and not selftest_passed(dict(complete, checks={"health": True})))
+    check("流中必须有正常结束的 done 且不能出现 error",
+          not selftest_passed(dict(complete, stream_event_types=["sources", "end"]))
+          and not selftest_passed(dict(complete, stream_event_types=["token", "error", "done", "end"])))
 
     # ---- 必修：单条畸形 URL 不能再崩掉整轮跨源裁决 ----
     for bad in ("http://[abc", "http://[", "//[::1", "", None):
@@ -4315,11 +4332,10 @@ def test_fixes_round3() -> None:
 
     # ---- 重定向落点复查 + 截断标志 ----
     fetcher = fetch_mod.Fetcher(respect_robots=False)
-    check("同主机跳转放行（不误伤正常跳转）",
-          fetcher._hop_guard("https://yh.wanmei.com/a", "https://yh.wanmei.com/b", True) == "")
-    check("跳转落到本机/内网地址时丢弃（防被打到本机服务）",
-          fetcher._hop_guard("https://yh.wanmei.com/a", "http://127.0.0.1:8000/x", True) != ""
-          and fetcher._hop_guard("https://yh.wanmei.com/a", "http://192.168.1.10/x", True) != "")
+    check("公网地址通过每跳检查", str(fetcher._guard("https://1.1.1.1/b")[0]) == "https://1.1.1.1/b")
+    check("跳转落到本机/内网地址时请求前拦截",
+          all(_raises(lambda: fetcher._guard(url), fetch_mod.BlockedError)
+              for url in ("http://127.0.0.1:8000/x", "http://192.168.1.10/x")))
     check("FetchResult 带 truncated 标志（超过 max_bytes 不再静默当完整页）",
           "truncated" in getattr(fetch_mod.FetchResult, "__dataclass_fields__", {}))
 
@@ -5126,10 +5142,12 @@ def test_fixes_round7() -> None:
     check("保存与探针共用更换地址的密钥检查",
           "_service_origin(section, saved)" in api_src
           and "更换模型服务地址后需要重新填写 API Key" in api_src)
-    check("四处探针接口都改用新签名",
+    check("已启用的模型与搜索探针使用独立配置",
           api_src.count('_probe_config(ctx.config, "llm", payload)') == 2
-          and api_src.count('_probe_config(ctx.config, "embedding", payload)') == 1
           and api_src.count('_probe_config(ctx.config, "search", payload)') == 1)
+    check("向量检索未接入时禁用外部探测并说明原因",
+          "build_embedder" not in api_src and '_probe_config(ctx.config, "embedding"' not in api_src
+          and 'status_code=501, detail="向量检索尚未接入主检索流程"' in api_src)
     check("app.js 不再要求「先去点保存设置再回来拉取」",
           "（换服务商或 Base URL 时要重新粘贴一次）" in js
           and "点「保存设置」保存后，再回来点「拉取可用模型」" not in js)
@@ -5335,10 +5353,15 @@ def test_fixes_round8() -> None:
           "if ($code -ne 0)" in ci and "全部通过" in ci
           and r"共 \d+ 项：通过 \d+，失败 0" in ci)
     check("CI 仍保留总数下界，避免整段被跳过也判通过", "$total -lt 500" in ci)
-    # 版本号不写死：Dependabot 升级 action 主版本是正常维护，断言不该跟着变红。
+    actions = re.findall(r"(?m)^\s*(?:-\s+)?uses:\s*(\S+)", ci)
     check("CI 仍先跑密钥门禁，并且失败也会留下自检日志",
           r"tools\secret_scan.py" in ci and "if: always()" in ci
-          and re.search(r"actions/upload-artifact@v\d+", ci) is not None)
+          and any(action.startswith("actions/upload-artifact@") for action in actions))
+    check("所有 CI 动作均以完整提交 SHA 固定",
+          len(actions) >= 6 and all(re.fullmatch(r"[^@]+@[0-9a-f]{40}", action) for action in actions))
+    for job, minutes in (("quality-check", 25), ("windows-release", 30)):
+        body = ci.split(f"  {job}:\n", 1)[-1].split("\n  windows-release:", 1)[0]
+        check(f"CI {job} 限时 {minutes} 分钟", f"    timeout-minutes: {minutes}\n" in body)
 
 
 def test_lock_pairs() -> None:
@@ -5956,8 +5979,12 @@ def test_update_scheduling() -> None:
                 else:
                     check("搜索失败时返回明确的错误", False)
 
-    with Fetcher() as fetcher, patch("app.core.fetch.httpx.get") as read_robots, \
-         patch.object(fetcher, "client") as body_client:
+    with (
+        Fetcher() as fetcher,
+        patch("app.core.fetch._resolve", return_value=["1.1.1.1"]),
+        patch("app.core.fetch._PinnedTransport.handle_request") as read_robots,
+        patch.object(fetcher, "client") as body_client,
+    ):
         read_robots.side_effect = [
             httpx.ReadTimeout("robots 超时"),
             httpx.Response(200, text="User-agent: *\nDisallow: /"),
@@ -5973,7 +6000,7 @@ def test_update_scheduling() -> None:
         Fetcher(respect_robots=False, min_interval=0, cooldown_seconds=900) as fetcher,
         httpx.Client(transport=transport) as client,
         patch.object(fetcher, "client", return_value=client) as body_client,
-        patch.object(fetcher.robots, "crawl_delay", return_value=0),
+        patch("app.core.fetch._resolve", return_value=["1.1.1.1"]),
     ):
         limited, cooling = fetcher.fetch(url), fetcher.fetch(url)
         check("HTTP 429 遵守更长的 Retry-After，冷却期间跳过正文请求",
@@ -5988,7 +6015,7 @@ def test_update_scheduling() -> None:
         Fetcher(respect_robots=False, min_interval=0, cooldown_seconds=600) as fetcher,
         httpx.Client(transport=httpx.MockTransport(response)) as client,
         patch.object(fetcher, "client", return_value=client) as body_client,
-        patch.object(fetcher.robots, "crawl_delay", return_value=0),
+        patch("app.core.fetch._resolve", return_value=["1.1.1.1"]),
     ):
         url = "https://nte-retry-http-date.example.org/api"
         try:
@@ -6065,7 +6092,7 @@ def test_changed_source_evidence() -> None:
             lambda request: httpx.Response(200, content=b"a" * 33, headers={"content-type": "text/plain"})
         )) as client,
         patch.object(fetcher, "client", return_value=client),
-        patch.object(fetcher.robots, "crawl_delay", return_value=0),
+        patch("app.core.fetch._resolve", return_value=["1.1.1.1"]),
     ):
         partial = fetcher.fetch("https://nte-source-truncated.example.org/page")
         check("截断网页不能作为成功正文写入更新流程",
@@ -6151,9 +6178,9 @@ def test_paused_bwiki() -> None:
     httpx_client = httpx.Client
     with (
         Fetcher(respect_robots=False, min_interval=0) as fetcher,
-        patch.object(fetch_mod.httpx, "Client",
-                     side_effect=lambda **kwargs: httpx_client(transport=httpx.MockTransport(redirect), **kwargs)),
-        patch.object(fetcher.robots, "crawl_delay", return_value=0),
+        httpx_client(transport=httpx.MockTransport(redirect)) as client,
+        patch.object(fetcher, "client", return_value=client),
+        patch("app.core.fetch._resolve", return_value=["1.1.1.1"]),
     ):
         direct = fetcher.fetch(paused)
         indirect = fetcher.fetch(independent)

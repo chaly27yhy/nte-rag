@@ -80,12 +80,15 @@ def metadata(fact: dict) -> dict[str, str]:
 
 def repair(kb: Any, payload: dict) -> dict:
     """按已核实的完整三元组补空字段和停用旧记录，保留原文与手工修改。"""
+    from . import store
+
     report: dict[str, list] = {
         "filled": [], "held": [], "isolated": [], "folded": [], "snapshots": [],
         "reviewed_facts": [], "reviewed_docs": [],
     }
     with kb._lock, kb._conn as db:
         db.execute("BEGIN IMMEDIATE")
+        now = store._now()
         active = {}
         for row in db.execute("SELECT * FROM usable_facts WHERE status='active'"):
             item = dict(row)
@@ -97,7 +100,8 @@ def repair(kb: Any, payload: dict) -> dict:
                 new_tags = row["tags"].replace("待复核", "本地已核对")
                 if "本地已核对" not in new_tags:
                     new_tags = (new_tags + " | 本地已核对").strip(" |")
-                db.execute("UPDATE facts SET tags=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", (new_tags, row["id"]))
+                db.execute("UPDATE facts SET tags=?,updated_at=? WHERE id=?", (new_tags, now, row["id"]))
+                kb._refresh_fact_fts(row["id"])
                 row["tags"] = new_tags
                 report["reviewed_facts"].append(row["id"])
         for item in payload.get("reviewed_documents") or []:
@@ -127,13 +131,16 @@ def repair(kb: Any, payload: dict) -> dict:
             if any(row[k] and v and row[k] != v for k, v in values.items()):
                 continue
             if any(not row[k] and v for k, v in values.items()):
-                db.execute("""UPDATE facts SET version=?,effective_from=?,date_kind=?,updated_at=CURRENT_TIMESTAMP
-                              WHERE id=?""", (*(row[k] or values[k] for k in ("version", "effective_from", "date_kind")), row["id"]))
+                kb._unlink_fact(row)
+                fields = (row[k] or values[k] for k in ("version", "effective_from", "date_kind"))
+                db.execute("""UPDATE facts SET version=?,effective_from=?,date_kind=?,updated_at=?
+                              WHERE id=?""", (*fields, now, row["id"]))
                 report["filled"].append(row["id"])
         for key in sorted(decisions.BAD_DERIVATIVES | decisions.VIDEO_HEADLINES):
             if key in active:
                 idx = active[key]["id"]
-                db.execute("UPDATE facts SET status='revoked',updated_at=CURRENT_TIMESTAMP WHERE id=?", (idx,))
+                kb._unlink_fact(active[key])
+                db.execute("UPDATE facts SET status='revoked',updated_at=? WHERE id=?", (now, idx))
                 report["isolated"].append(idx)
         for previous, replacement in decisions.SUPERSEDED.items():
             if previous not in active or replacement not in active:
@@ -141,14 +148,17 @@ def repair(kb: Any, payload: dict) -> dict:
             old, new = active[previous], active[replacement]
             if new["supersedes_id"] not in (None, old["id"]):
                 continue
-            db.execute("UPDATE facts SET status='superseded',updated_at=CURRENT_TIMESTAMP WHERE id=?", (old["id"],))
-            db.execute("UPDATE facts SET supersedes_id=? WHERE id=?", (old["id"], new["id"]))
+            kb._unlink_fact(old)
+            db.execute("UPDATE facts SET status='superseded',updated_at=? WHERE id=?", (now, old["id"]))
+            db.execute("UPDATE facts SET supersedes_id=?,updated_at=? WHERE id=?", (old["id"], now, new["id"]))
             report["folded"].append([old["id"], new["id"]])
         stale = db.execute("""SELECT id FROM documents WHERE url=? AND content_hash=?
                              AND status='active' AND source_type<>'manual'""", decisions.BAD_SNAPSHOT).fetchone()
         if stale:
             idx = stale["id"]
-            db.execute("UPDATE documents SET status='revoked',updated_at=CURRENT_TIMESTAMP WHERE id=?", (idx,))
-            db.execute("UPDATE chunks SET status='revoked',updated_at=CURRENT_TIMESTAMP WHERE doc_id=?", (idx,))
+            # 裁定只针对这份首页快照。独立条目的撤回以上面的完整三元组为准。
+            kb._unlink_document(decisions.BAD_SNAPSHOT[0])
+            db.execute("UPDATE documents SET status='revoked',updated_at=? WHERE id=?", (now, idx,))
+            db.execute("UPDATE chunks SET status='revoked',updated_at=? WHERE doc_id=?", (now, idx,))
             report["snapshots"].append(idx)
     return report

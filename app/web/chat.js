@@ -9,11 +9,17 @@ const MAX_BUBBLES = 200;
 let CHAT_SESSION_ID = '';
 let CHAT_RECORDS = [];
 let CHAT_SESSIONS = [];
+// 会话内容、历史列表分别防乱序。写入按会话排队，删除必须等在途保存完成。
 let chatSaveSeq = 0;
+let chatListSeq = 0;
+let lastChatSave = null;
+const pendingChatSaves = new Set();
+let deletingHistory = false;
 
 function renderAssistantBubble(bubble, rec) {
   const body = bubble.querySelector('.bubble-body');
-  const citations = Array.isArray(rec.citations) ? rec.citations : [];
+  const citations = Array.isArray(rec.citations)
+    ? rec.citations.filter(item => Number.isInteger(item?.index) && item.index > 0) : [];
   const candidates = Array.isArray(rec.candidate_sources) ? rec.candidate_sources : [];
   const review = rec.notice_freshness || rec.retrieval?.notice_freshness || null;
   const answerText = rec.content || '';
@@ -22,7 +28,8 @@ function renderAssistantBubble(bubble, rec) {
   const includeExcerpts = !!(rec.retrieval?.direct_answer || rec.retrieval?.notice_list);
   body.innerHTML = noticeMessage(review)
     + (rec.stopped
-      ? renderMarkdown(answerText) + '<p class="muted small">已停止生成；上面是已经写出的部分。</p>'
+      ? renderMarkdown(answerText, citations) + '<p class="muted small">已停止生成；上面是已经写出的部分。</p>'
+        + renderSources(citations, !!rec.web_used, [])
       : presentAnswer(answerText, { degraded: !!rec.degraded, retrieval: rec.retrieval || {} }, citations, rec.question || ''))
     + (!rec.stopped ? '<div class="meta-line">' + meta.map((m) => '<span>' + esc(m) + '</span>').join('')
       + (answerText ? '<button type="button" class="ghost cite-copy" data-copy-answer="1">'
@@ -73,37 +80,67 @@ function renderChatSessionList() {
 }
 
 async function loadChatSessions() {
+  const seq = ++chatListSeq;
   try {
     const data = await api('/api/chat/sessions');
+    if (seq !== chatListSeq) return;
     CHAT_SESSIONS = Array.isArray(data?.items) ? data.items : [];
     renderChatSessionList();
-  } catch (error) { /* 历史读取失败不阻塞主问答 */ }
+  } catch (error) {
+    if (seq === chatListSeq) toast('读取对话历史失败：' + describeError(error), 'error');
+  }
 }
 
 async function saveCurrentSession() {
   if (!CHAT_RECORDS.length) return;
   const seq = ++chatSaveSeq;
+  ++chatListSeq;
   const payload = { messages: CHAT_RECORDS.slice(-60) };
-  if (CHAT_SESSION_ID) payload.id = CHAT_SESSION_ID;
+  const id = CHAT_SESSION_ID;
+  const previous = lastChatSave;
+  const write = (async () => {
+    // 首轮还没拿到编号时，下一轮沿用它的返回值，避免同一段对话存成两个会话。
+    const prior = previous ? await previous.catch(() => null) : null;
+    if (id || prior?.session?.id) payload.id = id || prior.session.id;
+    return api('/api/chat/sessions', { method: 'POST', body: payload });
+  })();
+  lastChatSave = write;
+  pendingChatSaves.add(write);
   try {
-    const res = await api('/api/chat/sessions', { method: 'POST', body: payload });
-    if (res?.session?.id && !CHAT_SESSION_ID) CHAT_SESSION_ID = res.session.id;
-    if (seq === chatSaveSeq && res?.session) {
+    const res = await write;
+    if (seq === chatSaveSeq && res?.session?.id) {
+      CHAT_SESSION_ID = res.session.id;
+      ++chatListSeq;
       CHAT_SESSIONS = [res.session, ...CHAT_SESSIONS.filter((item) => item.id !== res.session.id)].slice(0, 30);
       renderChatSessionList();
     }
-  } catch (error) { /* 静默保留内存会话 */ }
+  } catch (error) {
+    if (seq === chatSaveSeq) toast('本轮对话仅保留在当前窗口：' + describeError(error), 'error');
+  } finally {
+    pendingChatSaves.delete(write);
+    if (lastChatSave === write) lastChatSave = null;
+  }
 }
 
 function resetChatSession() {
+  ++chatSaveSeq;
+  lastChatSave = null;
+  if (CHAT_ABORT) {
+    CHAT_ABORT.abort();
+    CHAT_ABORT = null;
+    hidePhase();
+    $('stop-btn').classList.add('hidden');
+    setButton($('send-btn'), '发送', 'i-send', false);
+  }
   CHAT_SESSION_ID = '';
   CHAT_RECORDS = [];
   CHAT_HISTORY = [];
-  chatSaveSeq++;
   const log = $('chat-log');
   if (log) {
     log.querySelectorAll('.bubble').forEach((el) => el.remove());
     log.scrollTop = 0;
+    log.removeAttribute('aria-busy');
+    $('chat-latest').hidden = true;
   }
   const launch = $('launch');
   if (launch) launch.hidden = false;
@@ -125,9 +162,14 @@ function resetChatSession() {
 
 async function restoreChatSession(id) {
   if (CHAT_ABORT) { toast('请先停止或等待本次回答完成'); return; }
+  if (deletingHistory) return;
+  const seq = ++chatSaveSeq;
   try {
+    if (lastChatSave) await lastChatSave.catch(() => null);
+    if (seq !== chatSaveSeq || deletingHistory) return;
     const session = await api('/api/chat/sessions/' + encodeURIComponent(id));
-    if (!session || !Array.isArray(session.messages)) return;
+    if (seq !== chatSaveSeq || CHAT_ABORT || session?.id !== id || !Array.isArray(session.messages)) return;
+    lastChatSave = null;
     CHAT_SESSION_ID = session.id;
     CHAT_RECORDS = session.messages.slice(-60);
     CHAT_HISTORY = CHAT_RECORDS
@@ -150,36 +192,43 @@ async function restoreChatSession(id) {
     collapseLaunchForChat();
     const dialog = $('history-dialog');
     if (dialog?.open) dialog.close();
-    log.scrollTop = log.scrollHeight;
+    scrollToLatest();
   } catch (error) {
+    if (seq !== chatSaveSeq) return;
     toast('读取对话失败：' + describeError(error), 'error');
     loadChatSessions();
   }
 }
 
 async function deleteChatSession(id) {
-  if (!confirm('删除这条本机对话记录？')) return;
-  try {
-    await api('/api/chat/sessions/' + encodeURIComponent(id), { method: 'DELETE' });
-    if (CHAT_SESSION_ID === id) CHAT_SESSION_ID = '';
-    CHAT_SESSIONS = CHAT_SESSIONS.filter((item) => item.id !== id);
-    renderChatSessionList();
-    toast('已删除对话记录', 'ok');
-  } catch (error) {
-    toast('删除失败：' + describeError(error), 'error');
-  }
+  if (deletingHistory || !id || !confirm('删除这条本机对话记录？')) return;
+  await removeChatHistory(id);
 }
 
 async function clearChatSessions() {
-  if (!CHAT_SESSIONS.length || !confirm('清空全部本机对话历史？此操作不可撤销。')) return;
+  if (deletingHistory || !CHAT_SESSIONS.length || !confirm('清空全部本机对话历史？此操作不可撤销。')) return;
+  await removeChatHistory(null);
+}
+
+async function removeChatHistory(id) {
+  deletingHistory = true;
+  const current = !id || CHAT_SESSION_ID === id;
+  // 删除其他记录不应中断本轮生成或丢掉本轮首次保存返回的编号。
+  const seq = current || (!lastChatSave && !CHAT_ABORT) ? ++chatSaveSeq : chatSaveSeq;
+  ++chatListSeq;
+  if (current && CHAT_ABORT) CHAT_ABORT.abort();
   try {
-    await api('/api/chat/sessions', { method: 'DELETE' });
-    CHAT_SESSION_ID = '';
-    CHAT_SESSIONS = [];
+    if (pendingChatSaves.size) await Promise.allSettled([...pendingChatSaves]);
+    await api('/api/chat/sessions' + (id ? '/' + encodeURIComponent(id) : ''), { method: 'DELETE' });
+    if (current && seq === chatSaveSeq) resetChatSession();
+    ++chatListSeq;
+    CHAT_SESSIONS = id ? CHAT_SESSIONS.filter(item => item.id !== id) : [];
     renderChatSessionList();
-    toast('已清空本机对话历史', 'ok');
+    toast(id ? '已删除对话记录' : '已清空本机对话历史', 'ok');
   } catch (error) {
-    toast('清空失败：' + describeError(error), 'error');
+    toast('删除对话历史失败：' + describeError(error), 'error');
+  } finally {
+    deletingHistory = false;
   }
 }
 
@@ -201,7 +250,7 @@ function appendBubble(role, html, extraClass) {
   host.appendChild(box);
   // 长会话下 DOM 只增不减：多问几十轮之后滚动与重排会越来越卡。保留最近 200 条即可。
   while (log.querySelectorAll('.bubble').length > MAX_BUBBLES) log.querySelector('.bubble').remove();
-  log.scrollTop = log.scrollHeight;
+  scrollToLatest();
   return box;
 }
 
@@ -219,36 +268,51 @@ function collapseLaunchForChat() {
   if (fresh) fresh.hidden = false;
 }
 
-/**
- * 流式渲染节流：每个动画帧最多把累积的 markdown 重渲染一次。
- * 原来每来一个 token 就整体重渲染再滚到底，长回答时主线程被几千次 innerHTML
- * 解析占满，输入与滚动都会卡。定时器是兜底：标签页切到后台时 requestAnimationFrame
- * 不回调，没有它最后一段文字要等回到前台才出现。
- */
+function nearChatBottom() {
+  const log = $('chat-log');
+  return log.scrollHeight - log.scrollTop - log.clientHeight <= 56;
+}
+
+function syncLatestButton() {
+  $('chat-latest').hidden = !$('chat-thread').childElementCount || nearChatBottom();
+}
+
+function scrollToLatest() {
+  const log = $('chat-log');
+  log.scrollTop = log.scrollHeight;
+  $('chat-latest').hidden = true;
+}
+
+// 必须在更新 DOM 之前判断阅读位置。收尾时来源卡片也可能一次增加好几屏。
+function paintChat(update) {
+  const follow = nearChatBottom();
+  update();
+  if (follow) scrollToLatest();
+  else syncLatestButton();
+}
+
+// 每帧至多重绘一次，最终结果同步渲染，不依赖后台标签页是否仍有动画帧。
 function makeStreamPainter(body, prefix = () => '') {
   let text = '';
   let ticking = false;
-  let timer = null;
   let stopped = false;
   const paint = () => {
     ticking = false;
-    if (timer) { clearTimeout(timer); timer = null; }
-    if (stopped) return;
-    body.innerHTML = prefix() + renderMarkdown(text) + '<span class="typing"></span>';
-    $('chat-log').scrollTop = $('chat-log').scrollHeight;
-  };
-  const schedule = () => {
-    if (ticking) return;
-    ticking = true;
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(paint);
-    else timer = setTimeout(paint, 50);
+    if (stopped || body.isConnected === false) return;
+    paintChat(() => {
+      body.innerHTML = prefix() + renderMarkdown(text, []) + '<span class="typing"></span>';
+    });
   };
   return {
-    push(chunk) { text += chunk; schedule(); },
-    /* 收尾前必须先 flush：否则已经排队但还没执行的那一帧会在
-       「最终结果 / 错误提示」写完之后把它覆盖掉。 */
-    flush() { stopped = true; if (timer) { clearTimeout(timer); timer = null; } return text; },
-    get text() { return text; }
+    push(chunk) {
+      text += chunk;
+      if (!ticking && !stopped) {
+        ticking = true;
+        requestAnimationFrame(paint);
+      }
+    },
+    // 已排队的动画帧不能覆盖最终回答或错误提示。
+    flush() { stopped = true; return text; }
   };
 }
 
@@ -339,7 +403,7 @@ async function sendQuestion() {
   // 并发保护：正在流式回答时不再发起新一轮。否则第二次提问会覆盖 CHAT_ABORT，
   // 第一条请求的 signal 变成孤儿、「停止生成」也停不掉它，而且先跑完的那一轮
   // 会把按钮和控制权恢复，留下一条停不下来的幽灵流。
-  if (CHAT_ABORT) return;
+  if (CHAT_ABORT || deletingHistory) return;
   const question = $('question').value.trim();
   if (!question) return;
   if (question.length > 4000) {
@@ -368,7 +432,9 @@ async function sendQuestion() {
   // 用局部 controller 而不是每处都读全局：finally 里据此判断「我还是当前这一轮吗」，
   // 避免已经过期的回调把新的一轮的状态清掉。
   const controller = new AbortController();
+  const seq = chatSaveSeq;
   CHAT_ABORT = controller;
+  $('chat-log').setAttribute('aria-busy', 'true');
 
   setButton($('send-btn'), '发送', 'i-send', true);
   $('stop-btn').classList.remove('hidden');
@@ -402,19 +468,17 @@ async function sendQuestion() {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
-    let statusLines = [];
 
     const handleEvent = (event) => {
-      if (terminal) return;
+      if (terminal || CHAT_ABORT !== controller || seq !== chatSaveSeq) return;
       if (event.type === 'status') {
-        statusLines.push(event.message);
-        setPhase(statusLines[statusLines.length - 1]);
-        body.innerHTML = '<p class="muted">' + esc(statusLines[statusLines.length - 1]) + '</p>';
+        setPhase(event.message);
+        paintChat(() => { body.innerHTML = '<p class="muted">' + esc(event.message) + '</p>'; });
       } else if (event.type === 'sources') {
         if (event.version_context && event.version_context !== question) {
           userTurn.version_context = event.version_context;
         }
-        citations = event.citations || [];
+        citations = Array.isArray(event.citations) ? event.citations : [];
         webUsed = !!event.web_used;
         warnings = event.warnings || [];
         review = event.notice_freshness;
@@ -453,11 +517,7 @@ async function sendQuestion() {
           question,
           noModel: !allowModel
         };
-        renderAssistantBubble(bubble, assistantRec);
-        // 长答案完成后优先展示结论，用户已经滚到之前的消息时不强制跳转。
-        if ($('chat-log').scrollHeight - $('chat-log').clientHeight - $('chat-log').scrollTop < bubble.offsetHeight + 50) {
-          bubble.scrollIntoView({block: 'nearest'});
-        }
+        paintChat(() => renderAssistantBubble(bubble, assistantRec));
         // 只有服务端确认完成，才把可见的这一轮交给下一次请求并写入本机历史。
         if (answerText) {
           CHAT_HISTORY.push(userTurn, { role: 'assistant', content: answerText, noModel: !allowModel });
@@ -473,7 +533,7 @@ async function sendQuestion() {
         answer.flush();
         bubble.classList.add('error');
         hidePhase();
-        body.innerHTML = humanizeError(event.message);
+        paintChat(() => { body.innerHTML = humanizeError(event.message); });
         terminal = true;
       }
     };
@@ -498,12 +558,15 @@ async function sendQuestion() {
     if (!terminal && !controller.signal.aborted) throw new Error('回答中途断开，请重新提问。');
     if (!terminal) throw new DOMException('已停止生成', 'AbortError');
   } catch (error) {
-    if (terminal) return;
+    if (terminal || CHAT_ABORT !== controller || seq !== chatSaveSeq) return;
     // 先落定已经收到的文字：不 flush 的话，排队中的那一帧会在错误提示之后
     // 再执行一次，把「请求失败」盖回成半截回答。
     const partial = answer.flush();
     if (controller.signal.aborted) {
+      const cited = new Set(Array.from(partial.matchAll(/\[([1-9]\d{0,2})\]/g), match => Number(match[1])));
       const stoppedRec = {
+        citations: citations.filter(item => cited.has(item?.index)),
+        web_used: webUsed,
         role: 'assistant',
         content: partial,
         raw: (review?.stale ? review.message + '\n\n' : '') + partial,
@@ -511,7 +574,7 @@ async function sendQuestion() {
         stopped: true,
         noModel: !allowModel
       };
-      renderAssistantBubble(bubble, stoppedRec);
+      paintChat(() => renderAssistantBubble(bubble, stoppedRec));
       // 中止时也要写入历史：否则下一轮带上的 history 与用户屏幕上看到的内容
       // 不一致，模型会以为对话里没有这一轮。
       CHAT_HISTORY.push(userTurn);
@@ -522,13 +585,15 @@ async function sendQuestion() {
       saveCurrentSession();
     } else {
       bubble.classList.add('error');
-      body.innerHTML = humanizeError(error);
+      paintChat(() => { body.innerHTML = humanizeError(error); });
     }
   } finally {
+    answer.flush();
     // 只有「当前这一轮」才能收尾：并发被拦住后这里是双保险，
     // 防止未来改动引入第二轮时把状态清错。
     if (CHAT_ABORT === controller) {
       CHAT_ABORT = null;
+      $('chat-log').removeAttribute('aria-busy');
       hidePhase();
       $('stop-btn').classList.add('hidden');
       setButton($('send-btn'), '发送', 'i-send', false);

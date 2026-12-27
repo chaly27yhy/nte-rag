@@ -97,6 +97,17 @@ def parse(raw: bytes) -> dict:
                 import_notice=notice)
 
 
+def _chunk_digest(chunks: list[str]) -> str:
+    return hashlib.sha1("\n".join(chunks).encode()).hexdigest()
+
+
+def _same_document(kb: KnowledgeBase, idx: int, digest: str) -> bool:
+    # 抓网时保存的是原文摘要。重叠切片、换行和首尾空白使它与导出摘要不同。
+    chunks = [r[0].strip() for r in kb._conn.execute(
+        "SELECT text FROM chunks WHERE doc_id=? AND status='active' ORDER BY ord", (idx,))]
+    return bool(chunks) and _chunk_digest(chunks) == digest
+
+
 def import_pack(kb: KnowledgeBase, raw: bytes) -> dict:
     payload = parse(raw)
     edition = payload["edition"]
@@ -107,8 +118,9 @@ def import_pack(kb: KnowledgeBase, raw: bytes) -> dict:
         raise ValueError("已有同名、不同内容的本地批次，请核对来源与版本")
     report = dict(edition=edition, duplicates=0, conflicts=0, documents=0, facts=0, skipped=[],
                   import_notice=payload["import_notice"])
-    existing = {provenance.article_key(row[0]): row[1] for row in kb._conn.execute(
-        "SELECT url,content_hash FROM documents")}
+    existing = {}
+    for url, idx, digest in kb._conn.execute("SELECT url,id,content_hash FROM documents"):
+        existing.setdefault(provenance.article_key(url), []).append((idx, digest))
     for doc in payload["documents"]:
         if not isinstance(doc, dict):
             raise ValueError("公告格式错误")
@@ -118,21 +130,22 @@ def import_pack(kb: KnowledgeBase, raw: bytes) -> dict:
         if not isinstance(pieces, list) or not 1 <= len(pieces) <= 120:
             raise ValueError("每篇文档需要 1 至 120 个正文片段")
         chunks = [_text(p, 5000, required=True) for p in pieces]
-        digest = hashlib.sha1("\n".join(chunks).encode()).hexdigest()
+        digest = _chunk_digest(chunks)
         if doc.get("content_hash") and doc["content_hash"] != digest:
             raise ValueError("正文摘要与资料包不一致，请重新校验文件")
         article = provenance.article_key(url)
         if article in existing:
             report["duplicates"] += 1
-            if existing[article] != digest:
+            if not any(old_digest == digest or _same_document(kb, idx, digest)
+                       for idx, old_digest in existing[article]):
                 report["skipped"].append({"title": title, "url": url, "reason": "同址不同正文，保留现有资料"})
             continue
-        existing[article] = digest
-        kb.upsert_document(url, title, digest, site=urlsplit(url).hostname, source_type="community",
+        idx, _ = kb.upsert_document(url, title, digest, site=urlsplit(url).hostname, source_type="community",
                            published_at=_day(doc.get("published_at")),
                            meta={"edition": edition, "review": {"status": "pending"},
                                  "source_name": "本地导入 · 来源待核", "connector": "local_pack"},
                            chunks=chunks)
+        existing[article] = [(idx, digest)]
         report["documents"] += 1
     for fact in payload["facts"]:
         if not isinstance(fact, dict):
@@ -226,7 +239,7 @@ def export_pack(kb: KnowledgeBase, selected: list) -> dict:
                     "SELECT text FROM chunks WHERE doc_id=? AND status='active' ORDER BY ord", (idx,))]
                 if not 1 <= len(chunks) <= 120:
                     raise ValueError("所选资料缺少有效正文或片段过多")
-                item.update(chunks=chunks, content_hash=hashlib.sha1("\n".join(chunks).encode()).hexdigest())
+                item.update(chunks=chunks, content_hash=_chunk_digest(chunks))
             size += len(_encode(item))
             if size > MAX_BYTES:
                 raise ValueError("增量包超过 8 MB，请分批导出")

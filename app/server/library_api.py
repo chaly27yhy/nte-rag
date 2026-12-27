@@ -49,6 +49,12 @@ def register_library(app, ctx, check):
         idle()
         return perform(ctx.library.backups.create)
 
+    @app.delete("/api/library/snapshots/{key}")
+    def delete_snapshot(request: Request, key: str):
+        check(request)
+        idle()
+        return perform(ctx.library.delete_snapshot, key)
+
     @app.post("/api/library/preview")
     def preview(request: Request, payload: Dict[str, Any] = Body(...)):
         check(request)

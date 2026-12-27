@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import socket
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timezone
 from email.utils import parsedate_to_datetime
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
@@ -26,7 +28,6 @@ import httpx
 
 from . import secrets
 from . import quality
-from .curation import paused_reason
 
 DEFAULT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -96,12 +97,7 @@ def _host_of(url: Any) -> str:
 
 
 def _is_local_host(host: str) -> bool:
-    """判断主机名是否指向本机（localhost / 回环 / 私有网段）。
-
-    robots.txt 只对「别人的站点」有意义。本机地址要么是本项目自带的测试服务，
-    要么是用户自建的接口，它们不会有 /robots.txt；而「读不到 robots
-    就不抓」这条规则会把它们全部挡死（自检里的本地 http.server 就撞在这里）。
-    """
+    """本地名称或地址（不能取代对全部 DNS 结果的检查）。"""
     name = (host or "").strip().lower().strip("[]")
     if not name:
         return False
@@ -115,13 +111,121 @@ def _is_local_host(host: str) -> bool:
 
 
 class BlockedError(RuntimeError):
-    """目标站点触发了访问限制（WAF / 限流），需要稍后重试。"""
+    """在发起请求前或接收响应时按安全策略跳过。"""
+
+    def __init__(self, message: str, *, retryable: bool = False, retry_after: float = 0) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+        self.retry_after = retry_after
 
 
-def _guard_paused_request(request: httpx.Request) -> None:
-    reason = paused_reason(str(request.url))
+MAX_REDIRECTS = 5
+ROBOTS_MAX_BYTES = 256 * 1024
+
+
+def _target(url: str, blocked_domains: Sequence[str]) -> httpx.URL:
+    try:
+        target = httpx.URL(url)
+        host = target.raw_host.decode("ascii").rstrip(".")
+        if (target.scheme not in ("http", "https") or not host or target.userinfo
+                or "%" in host or "\\" in host
+                or (target.port is not None and not 1 <= target.port <= 65535)):
+            raise BlockedError("仅允许有效的 HTTP / HTTPS 网页地址")
+        target = target.copy_with(host=host, fragment=None)
+    except (httpx.InvalidURL, ValueError, UnicodeError) as error:
+        raise BlockedError("网页地址格式无效") from error
+    address = str(target)
+    if quality.is_blocked(address, blocked_domains, include_baseline=False):
+        raise BlockedError("该域名在你的来源黑名单中，已跳过")
+    reason = quality.baseline_block_reason(address)
     if reason:
         raise BlockedError(reason)
+    return target
+
+
+def _resolve(target: httpx.URL, allow_local: bool) -> list[str]:
+    """任一 DNS 结果非公网就拒绝。测试只可显式放行本机回环。"""
+    host = target.raw_host.decode("ascii")
+    try:
+        try:
+            addresses = [ipaddress.ip_address(host)]
+        except ValueError:
+            results = socket.getaddrinfo(host, target.port or (443 if target.scheme == "https" else 80),
+                                         type=socket.SOCK_STREAM)
+            addresses = [ipaddress.ip_address(record[4][0]) for record in results]
+    except (OSError, ValueError, UnicodeError) as error:
+        raise BlockedError("无法解析网页主机地址", retryable=True) from error
+    if not addresses:
+        raise BlockedError("网页主机没有可用地址", retryable=True)
+    for address in addresses:
+        ip = getattr(address, "ipv4_mapped", None) or address
+        if allow_local and ip.is_loopback and _is_local_host(host):
+            continue
+        if (_is_local_host(host) or not ip.is_global or ip.is_loopback or ip.is_private
+                or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+            raise BlockedError("禁止访问本机、内网或其他非公网地址")
+    return list(dict.fromkeys(map(str, addresses)))
+
+
+class _PinnedTransport(httpx.BaseTransport):
+    """连接已校验的 IP，Host 与 TLS 验证仍使用原域名。不同域不共享同一 IP 的 TLS 连接。"""
+
+    def __init__(self) -> None:
+        self._pools: dict[str, httpx.HTTPTransport] = {}
+        self._lock = threading.Lock()
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        addresses = request.extensions.get("checked_addresses")
+        if not addresses:
+            raise BlockedError("请求缺少已校验的目标地址")
+        host = request.url.raw_host.decode("ascii")
+        with self._lock:
+            if host not in self._pools:
+                self._pools[host] = httpx.HTTPTransport(trust_env=False)
+            pool = self._pools[host]
+        for index, ip in enumerate(addresses):
+            pinned = httpx.Request(
+                request.method, request.url.copy_with(host=ip), headers=request.headers,
+                stream=request.stream, extensions={**request.extensions, "sni_hostname": host},
+            )
+            try:
+                return pool.handle_request(pinned)
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                if index + 1 == len(addresses):
+                    raise
+        raise BlockedError("网页主机没有可用地址")
+
+    def close(self) -> None:
+        with self._lock:
+            for pool in self._pools.values():
+                pool.close()
+            self._pools.clear()
+
+
+@contextmanager
+def _checked_stream(
+    client: Callable[[], httpx.Client], url: str, guard: Callable[[str], tuple[httpx.URL, list[str]]],
+    headers: Dict[str, str], params: Optional[Dict[str, Any]] = None,
+) -> Iterator[httpx.Response]:
+    """所有 GET 共用一个受限循环。原始查询参数仅用于首跳，重定向体不读入内存。"""
+    if params:
+        url = str(httpx.URL(url, params=params))
+    for _ in range(MAX_REDIRECTS + 1):
+        target, addresses = guard(url)
+        with client().stream("GET", target, headers=headers, follow_redirects=False,
+                             extensions={"checked_addresses": addresses}) as response:
+            if not response.is_redirect:
+                yield response
+                return
+            location = response.headers.get("location")
+            if not location:
+                raise BlockedError("重定向缺少目标地址")
+            try:
+                url = urljoin(str(target), location)
+            except ValueError as error:
+                raise BlockedError("重定向目标地址无效") from error
+    raise BlockedError("重定向次数超过上限")
+
 
 # 正文容器候选：按优先级尝试
 CONTENT_SELECTORS: Sequence[str] = (
@@ -232,15 +336,33 @@ class RobotsPolicy:
       翻成可任意抓取。
     """
 
-    def __init__(self, user_agent: str = DEFAULT_UA, timeout: float = 10) -> None:
+    def __init__(self, user_agent: str = DEFAULT_UA, timeout: float = 10, *,
+                 blocked_domains: Sequence[str] = (), allow_local: bool = False,
+                 cancel_event: Optional[threading.Event] = None) -> None:
+        self.cancel_event = cancel_event
+        self.blocked_domains = quality.normalize_domains(blocked_domains)
+        self.allow_local = allow_local
         self.user_agent = user_agent
         self.timeout = timeout
         # 缓存与锁进程共享：见文件顶部 _SHARED_ROBOTS 的说明。
         self._cache: Dict[str, _RobotsEntry] = _SHARED_ROBOTS
         self._lock = _SHARED_ROBOTS_LOCK
 
-    def _load(self, scheme: str, host: str) -> Optional[_RobotsEntry]:
-        key = f"{scheme}://{host}"
+    def _key(self, scheme: str, host: str) -> str:
+        # 放宽过本机限制或配置了黑名单的抓取器不能互相借用重定向结果。
+        return f"{scheme}://{host}" + ("|loopback" if self.allow_local else "") + "".join(
+            "|" + domain for domain in self.blocked_domains
+        )
+
+    def _guard(self, url: str) -> tuple[httpx.URL, list[str]]:
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise BlockedError("本次抓取已取消")
+        target = _target(url, self.blocked_domains)
+        _check_cooldown(str(target))
+        return target, _resolve(target, self.allow_local)
+
+    def _load(self, scheme: str, host: str) -> _RobotsEntry:
+        key = self._key(scheme, host)
         now = time.time()
         with self._lock:
             entry = self._cache.get(key)
@@ -250,31 +372,45 @@ class RobotsPolicy:
         status = "error"
         retryable = False
         try:
-            address = f"{key}/robots.txt"
-            for _ in range(6):
-                if paused_reason(address):
-                    raise BlockedError(paused_reason(address))
-                response = httpx.get(
-                    address,
-                    headers={"User-Agent": self.user_agent},
-                    timeout=self.timeout,
-                    follow_redirects=False,
-                )
-                location = response.headers.get("Location")
-                if not response.is_redirect or not location:
-                    break
-                address = urljoin(address, location)
-            if response.status_code == 200 and response.text.strip():
-                parser = RobotFileParser()
-                parser.parse(response.text.splitlines())
-                status = "ok"
-            elif response.status_code in (404, 410) or response.status_code == 200:
-                # 404/410：站点没有 robots.txt；200 但空文件：同样等于没声明规则。
-                status = "missing"
-            else:
-                retryable = response.status_code in (408, 429) or response.status_code >= 500
+            address = f"{scheme}://{host}/robots.txt"
+            headers = {"User-Agent": self.user_agent, "Accept-Encoding": "identity"}
+            with (
+                httpx.Client(timeout=self.timeout, follow_redirects=False, trust_env=False,
+                             transport=_PinnedTransport()) as client,
+                _checked_stream(lambda: client, address, self._guard, headers) as response,
+            ):
+                if response.status_code == 200:
+                    # 已明确只接受 identity。避免解压器在交出第一块前膨胀到字节预算之外。
+                    if response.headers.get("content-encoding", "identity").lower() != "identity":
+                        raise BlockedError("robots.txt 返回了未请求的压缩格式")
+                    if int(response.headers.get("content-length", 0)) > ROBOTS_MAX_BYTES:
+                        raise BlockedError("robots.txt 超过 256 KB，已保守跳过")
+                    body = bytearray()
+                    deadline = time.monotonic() + self.timeout
+                    for chunk in response.iter_bytes():
+                        if self.cancel_event is not None and self.cancel_event.is_set():
+                            raise BlockedError("本次抓取已取消")
+                        if len(body) + len(chunk) > ROBOTS_MAX_BYTES:
+                            raise BlockedError("robots.txt 超过 256 KB，已保守跳过")
+                        if time.monotonic() > deadline:
+                            raise httpx.ReadTimeout("robots.txt 读取超时")
+                        body.extend(chunk)
+                    text = body.decode("utf-8-sig", errors="replace")
+                    if text.strip():
+                        parser = RobotFileParser()
+                        parser.parse(text.splitlines())
+                        status = "ok"
+                    else:
+                        status = "missing"
+                elif response.status_code in (404, 410):
+                    status = "missing"
+                else:
+                    retryable = response.status_code in (408, 429) or response.status_code >= 500
         except Exception as error:  # noqa: BLE001
-            retryable = isinstance(error, httpx.TransportError)
+            retryable = isinstance(error, httpx.TransportError) or getattr(error, "retryable", False)
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            # 用户取消不能把其他会话的该站规则也缓存成读取失败。
+            raise BlockedError("本次抓取已取消")
         entry = _RobotsEntry(status=status, parser=parser, fetched_at=now, retryable=retryable)
         with self._lock:
             self._cache[key] = entry
@@ -297,9 +433,9 @@ class RobotsPolicy:
             return "robots.txt 判定失败（URL 无法解析），已保守跳过"
         if not parts.scheme or not parts.hostname:
             return "robots.txt 判定失败（URL 缺少主机名），已保守跳过"
-        entry = self._load(parts.scheme, parts.hostname)
+        entry = self._load(parts.scheme, parts.netloc)
         if entry is None or entry.status == "error":
-            return "无法读取该站 robots.txt（网络错误或超时），按最保守处理：本轮不抓取该站"
+            return "无法读取该站 robots.txt（请求被拦截、超限或网络错误），按最保守处理：本轮不抓取该站"
         if entry.status == "missing":
             return "robots.txt 不存在（该站未声明任何规则），允许抓取"
         return "robots.txt 禁止抓取该地址"
@@ -311,12 +447,7 @@ class RobotsPolicy:
             return False
         if not parts.scheme or not parts.hostname:
             return False
-        if _is_local_host(parts.hostname):
-            # 本机地址不适用 robots.txt：没有「站点」可言，而且本机服务多半只是
-            # 测试/自建接口，根本没有 /robots.txt。否则「读不到 robots 就不抓」
-            # 会把所有 localhost 用例（自检里的本地 http.server）一起挡掉。
-            return True
-        entry = self._load(parts.scheme, parts.hostname)
+        entry = self._load(parts.scheme, parts.netloc)
         if entry is None or entry.status == "error":
             # 规则读不到（超时 / 5xx / 网络错误）就不抓：越权抓取的代价大于少抓一页。
             return False
@@ -336,7 +467,7 @@ class RobotsPolicy:
     def crawl_delay(self, url: str) -> float:
         try:
             parts = urlparse(url)
-            entry = self._load(parts.scheme, parts.hostname or "")
+            entry = self._load(parts.scheme, parts.netloc)
             if entry is None or entry.parser is None:
                 return 0.0
             delay = entry.parser.crawl_delay(self.user_agent)
@@ -347,12 +478,22 @@ class RobotsPolicy:
     def needs_retry(self, url: str) -> bool:
         try:
             parts = urlparse(url)
-            key = f"{parts.scheme}://{parts.hostname}"
+            key = self._key(parts.scheme, parts.netloc)
         except ValueError:
             return False
         with self._lock:
             entry = self._cache.get(key)
         return bool(entry and entry.retryable)
+
+
+def _check_cooldown(url: str) -> None:
+    with _SHARED_LOCK:
+        left = _SHARED_COOLDOWN.get(_host_of(url), 0.0) - time.time()
+    if left > 0:
+        raise BlockedError(
+            f"站点此前触发了访问限制，正在冷却中（约 {int(left)} 秒后恢复），本轮跳过",
+            retryable=True, retry_after=left,
+        )
 
 
 class Fetcher:
@@ -369,7 +510,10 @@ class Fetcher:
         cooldown_seconds: float = 600.0,
         slow_hosts: Optional[Sequence[str]] = None,
         slow_min_interval: float = 5.0,
+        allow_local: bool = False,
+        cancel_event: Optional[threading.Event] = None,
     ) -> None:
+        self.cancel_event = cancel_event
         self.user_agent = user_agent
         self.timeout = float(timeout)
         self.max_bytes = int(max_bytes)
@@ -382,7 +526,10 @@ class Fetcher:
         self.cooldown_seconds = float(cooldown_seconds)
         self.slow_hosts = [item.lower() for item in (slow_hosts or ())]
         self.slow_min_interval = float(slow_min_interval)
-        self.robots = RobotsPolicy(user_agent=self.user_agent, timeout=min(10, timeout))
+        self.allow_local = allow_local
+        self.robots = RobotsPolicy(user_agent=self.user_agent, timeout=min(10, timeout),
+                                   blocked_domains=self.blocked_domains, allow_local=allow_local,
+                                   cancel_event=cancel_event)
         # 共享状态：见文件顶部 _SHARED_* 的说明
         self._last_request = _SHARED_LAST_REQUEST
         self._cooldown = _SHARED_COOLDOWN
@@ -404,8 +551,8 @@ class Fetcher:
         with self._lock:
             if self._client is None:
                 self._client = httpx.Client(
-                    timeout=self.timeout, follow_redirects=True, headers=self.headers,
-                    event_hooks={"request": [_guard_paused_request]},
+                    timeout=self.timeout, follow_redirects=False, headers=self.headers,
+                    transport=_PinnedTransport(), trust_env=False,
                 )
             return self._client
 
@@ -442,15 +589,18 @@ class Fetcher:
             return f"目标站点服务端临时错误（HTTP {status}）"
         return f"HTTP {status}"
 
-    def _backoff(self, attempt: int, url: str) -> None:
-        """第 attempt+1 次尝试前的等待：丢连接、睡退避、再限速。
+    def _backoff(self, attempt: int) -> None:
+        """第 attempt+1 次尝试前的等待：丢连接、睡退避。每跳在发出前统一限速。
 
         连接池里可能留着一条已经死掉的 keep-alive，复用它会立刻再失败一次，
         所以退避前先丢掉连接池。
         """
         self.reset_client()
-        time.sleep(RETRY_DELAYS[min(attempt - 1, len(RETRY_DELAYS) - 1)])
-        self._throttle(url)
+        delay = RETRY_DELAYS[min(attempt - 1, len(RETRY_DELAYS) - 1)]
+        if self.cancel_event is None:
+            time.sleep(delay)
+        else:
+            self.cancel_event.wait(delay)
 
     # ------------------------------------------------------------------
 
@@ -483,10 +633,10 @@ class Fetcher:
             self._cooldown[host] = until
         return until - now
 
-    def _throttle(self, url: str) -> None:
+    def _throttle(self, url: str, *, check_robots: bool = True) -> None:
         host = _host_of(url)
         try:
-            declared = self.robots.crawl_delay(url)
+            declared = self.robots.crawl_delay(url) if check_robots else 0.0
         except Exception:  # noqa: BLE001 - 限速不该因为取 robots 失败而中断
             declared = 0.0
         # 只在 robots 明确要求时才真的按它睡：读不到 robots 时 crawl_delay 返回 0，
@@ -508,31 +658,25 @@ class Fetcher:
                     f"该站要求的抓取间隔为 {wait:.0f} 秒（超过 {MAX_CRAWL_DELAY:.0f} 秒上限），本轮跳过"
                 )
             self._last_request[host] = earliest if wait > 0 else now
-        if wait > 0:
+        if wait > 0 and self.cancel_event is not None:
+            self.cancel_event.wait(wait)
+        elif wait > 0:
             time.sleep(wait)
 
-    def _hop_guard(self, original: str, final: str, ignore_robots: bool) -> str:
-        """重定向落点检查：主机变了就重新过一遍闸门。返回原因，空串表示放行。
-
-        黑名单、robots、私网判定过去只在**初始 URL** 上做过，而 httpx 默认跟随
-        重定向（client() 里 follow_redirects=True）：一个 301/302 就能把抓取送到
-        被屏蔽的域、robots 禁止抓的位置，甚至送到本机服务上（本应用自己就跑着
-        一个 FastAPI），然后把 body 拉进知识库。这里在拿到最终 URL 后补一次同口径检查。
-        """
-        origin_host = _host_of(original)
-        final_host = _host_of(final)
-        if not final_host or final_host == origin_host:
-            return ""
-        if quality.is_blocked(final, self.blocked_domains, include_baseline=False):
-            return f"该地址重定向到你的来源黑名单域名（{final_host}），已丢弃"
-        baseline = quality.baseline_block_reason(final)
-        if baseline:
-            return f"该地址重定向到已屏蔽的站点（{final_host}）：{baseline}"
-        if _is_local_host(final_host) and not _is_local_host(origin_host):
-            return f"该地址重定向到本机/内网地址（{final_host}），已丢弃"
-        if self.respect_robots and not ignore_robots and not self.robots.allowed(final):
-            return f"该地址重定向到 robots.txt 不允许抓取的位置（{final_host}），已丢弃"
-        return ""
+    def _guard(self, url: str, ignore_robots: bool = False) -> tuple[httpx.URL, list[str]]:
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise BlockedError("本次抓取已取消")
+        target = _target(url, self.blocked_domains)
+        address = str(target)
+        _check_cooldown(address)
+        addresses = _resolve(target, self.allow_local)
+        check_robots = self.respect_robots and not ignore_robots
+        if check_robots and not self.robots.allowed(address):
+            raise BlockedError(self.robots.note(address), retryable=self.robots.needs_retry(address))
+        self._throttle(address, check_robots=check_robots)
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise BlockedError("本次抓取已取消")
+        return target, addresses
 
     def fetch(
         self,
@@ -543,102 +687,64 @@ class Fetcher:
         result = FetchResult(url=url)
         result.site = _host_of(url)
 
-        # 用户黑名单优先于一切：命中即跳过，不发起任何请求
-        if quality.is_blocked(url, self.blocked_domains, include_baseline=False):
-            result.skipped = True
-            result.error = "该域名在你的来源黑名单中，已跳过"
-            return result
-
-        # 预置基线（字典站、视频页）：同样在发请求之前拦掉，理由写清楚
-        baseline = quality.baseline_block_reason(url)
-        if baseline:
-            result.skipped = True
-            result.error = baseline
-            return result
-
-        # 冷却判定放在 robots 之前：既然已经决定避让这个站点，就不该再为它发任何请求
-        # （读 /robots.txt 本身也是一次请求）。顺序固定下来还有个副作用是有益的——
-        # 这道门变成**可离线复现**的，不再取决于当时能不能读到 robots.txt。
-        left = self.cooldown_left(url)
-        if left > 0:
-            result.skipped = True
-            result.retryable = True
-            result.retry_after = left
-            result.error = f"站点此前触发了访问限制，正在冷却中（约 {int(left)} 秒后恢复），本轮跳过"
-            return result
-
-        if self.respect_robots and not ignore_robots and not self.robots.allowed(url):
-            result.skipped = True
-            result.retryable = self.robots.needs_retry(url)
-            result.error = self.robots.note(url)
-            return result
-
-        try:
-            self._throttle(url)
-        except BlockedError as error:
-            # 该站要求的间隔太长（见 _throttle 的上限说明）：放弃这一页
-            result.skipped = True
-            result.error = str(error)
-            return result
         last_status = 0
         for attempt in range(self.retries + 1):
             if attempt:
-                self._backoff(attempt, url)
+                self._backoff(attempt)
             try:
-                client = self.client()
-                with client.stream("GET", url) as response:
-                        result.status = response.status_code
-                        result.final_url = str(response.url)
-                        last_status = response.status_code
-                        # 重定向落点检查：见 _hop_guard 的说明
-                        hop = self._hop_guard(url, result.final_url, ignore_robots)
-                        if hop:
-                            result.error = hop
+                with _checked_stream(self.client, url, lambda hop: self._guard(hop, ignore_robots),
+                                     self.headers) as response:
+                    result.status = response.status_code
+                    result.final_url = str(response.url)
+                    last_status = response.status_code
+                    cooldown = self._enter_cooldown(
+                        result.final_url, response.status_code, response.headers.get("Retry-After", ""),
+                    )
+                    if response.status_code in COOLDOWN_STATUSES or cooldown > 0:
+                        # WAF 拦截 / 限流不是瞬时抖动，重试只会让封禁更深：
+                        # 立即进入域级冷却并返回，不再把同一个 URL 打 4 遍。
+                        result.error = self._status_hint(response.status_code)
+                        result.retryable = response.status_code in (429, 503, 567)
+                        result.retry_after = cooldown if result.retryable else 0.0
+                        return result
+                    if self._retryable(response.status_code) and attempt < self.retries:
+                        continue
+                    if response.status_code >= 400:
+                        result.error = self._status_hint(response.status_code)
+                        result.retryable = response.status_code == 408 or self._retryable(response.status_code)
+                        return result
+                    # Content-Type 的大小写不保证（实测有站点返回 `TEXT/HTML`）：
+                    # 先小写再按类型分流。JSON 绝不能过 HTML 抽取（wikitext 原文里
+                    # 带 <br>、<span>，会被当成标签把尾部整段吃掉）；反过来
+                    # `text/plain` 大多是纯文本接口，走 HTML 抽取只会得到空正文。
+                    content_type = response.headers.get("content-type", "").lower()
+                    if "json" in content_type:
+                        kind = "json"
+                    elif "html" in content_type or "xml" in content_type:
+                        kind = "html"
+                    elif "text" in content_type:
+                        kind = "text"
+                    else:
+                        result.error = f"不支持的内容类型：{content_type[:60]}"
+                        return result
+                    buffer = bytearray()
+                    # 整体时限：httpx 的标量 timeout 是「每个阶段」的超时，
+                    # 服务器每 30 秒滴一个字节也能永远吊住这次抓取。这里给整次
+                    # 请求一个墙钟预算，超了就当作超时丢弃这一页。
+                    deadline = time.monotonic() + self.timeout
+                    for piece in response.iter_bytes():
+                        if self.cancel_event is not None and self.cancel_event.is_set():
+                            raise BlockedError("本次抓取已取消")
+                        buffer.extend(piece)
+                        if len(buffer) > self.max_bytes:
+                            # 不完整的响应不能替换知识库中已有的正文。
+                            result.truncated = True
+                            result.bytes_read = len(buffer)
+                            result.error = f"页面正文超过 {self.max_bytes // 1000} KB，未入库"
                             return result
-                        cooldown = self._enter_cooldown(url, response.status_code, response.headers.get("Retry-After", ""))
-                        if response.status_code in COOLDOWN_STATUSES or cooldown > 0:
-                            # WAF 拦截 / 限流不是瞬时抖动，重试只会让封禁更深：
-                            # 立即进入域级冷却并返回，不再把同一个 URL 打 4 遍。
-                            result.error = self._status_hint(response.status_code)
-                            result.retryable = response.status_code in (429, 503, 567)
-                            result.retry_after = cooldown if result.retryable else 0.0
-                            return result
-                        if self._retryable(response.status_code) and attempt < self.retries:
-                            continue
-                        if response.status_code >= 400:
-                            result.error = self._status_hint(response.status_code)
-                            result.retryable = response.status_code == 408 or self._retryable(response.status_code)
-                            return result
-                        # Content-Type 的大小写不保证（实测有站点返回 `TEXT/HTML`）：
-                        # 先小写再按类型分流。JSON 绝不能过 HTML 抽取（wikitext 原文里
-                        # 带 <br>、<span>，会被当成标签把尾部整段吃掉）；反过来
-                        # `text/plain` 大多是纯文本接口，走 HTML 抽取只会得到空正文。
-                        content_type = response.headers.get("content-type", "").lower()
-                        if "json" in content_type:
-                            kind = "json"
-                        elif "html" in content_type or "xml" in content_type:
-                            kind = "html"
-                        elif "text" in content_type:
-                            kind = "text"
-                        else:
-                            result.error = f"不支持的内容类型：{content_type[:60]}"
-                            return result
-                        buffer = bytearray()
-                        # 整体时限：httpx 的标量 timeout 是「每个阶段」的超时，
-                        # 服务器每 30 秒滴一个字节也能永远吊住这次抓取。这里给整次
-                        # 请求一个墙钟预算，超了就当作超时丢弃这一页。
-                        deadline = time.monotonic() + self.timeout
-                        for piece in response.iter_bytes():
-                            buffer.extend(piece)
-                            if len(buffer) > self.max_bytes:
-                                # 不完整的响应不能替换知识库中已有的正文。
-                                result.truncated = True
-                                result.bytes_read = len(buffer)
-                                result.error = f"页面正文超过 {self.max_bytes // 1000} KB，未入库"
-                                return result
-                            if time.monotonic() > deadline:
-                                raise httpx.ReadTimeout("响应体读取超出整体时限")
-                        encoding = response.encoding
+                        if time.monotonic() > deadline:
+                            raise httpx.ReadTimeout("响应体读取超出整体时限")
+                    encoding = response.encoding
                 result.bytes_read = len(buffer)
                 raw = bytes(buffer)
                 result.final_url = result.final_url or url
@@ -671,6 +777,8 @@ class Fetcher:
                 return result
             except BlockedError as error:
                 result.skipped = True
+                result.retryable = error.retryable
+                result.retry_after = error.retry_after
                 result.error = str(error)
                 return result
             except httpx.TimeoutException:
@@ -698,30 +806,31 @@ class Fetcher:
         url: str,
         headers: Dict[str, str],
         params: Optional[Dict[str, Any]] = None,
+        ignore_robots: bool = False,
     ) -> httpx.Response:
         """带退避重试的 GET，供 JSON/HTML 接口复用。"""
         last_error: Optional[Exception] = None
-        # 首次请求同样需要遵守主机间隔。后续重试由 _backoff 限速。
-        self._throttle(url)
         for attempt in range(self.retries + 1):
             if attempt:
-                self._backoff(attempt, url)
+                self._backoff(attempt)
             try:
                 # 复用连接池：这里是所有 MediaWiki / 玩一玩接口流量走的路径，
                 # 每次尝试新建 client 会让一次抓取多出几千次 TLS 握手。
                 # 边收边判大小：过去用 client.get() 先把整个响应读进内存、再比较
                 # len(response.content)，于是 max_bytes 这道内存上限对这两条主路径
                 # 实际上不生效——一个超大或无限滴灌的风控页就能把进程吃满。
-                client = self.client()
-                with client.stream("GET", url, headers=headers, params=params) as streamed:
+                with _checked_stream(self.client, url, lambda hop: self._guard(hop, ignore_robots),
+                                     headers, params) as streamed:
                     cooldown = self._enter_cooldown(
-                        url, streamed.status_code, streamed.headers.get("Retry-After", ""),
+                        str(streamed.url), streamed.status_code, streamed.headers.get("Retry-After", ""),
                     )
                     if streamed.status_code in COOLDOWN_STATUSES or cooldown > 0:
                         raise BlockedError(self._status_hint(streamed.status_code))
                     buffer = bytearray()
                     deadline = time.monotonic() + self.timeout
                     for piece in streamed.iter_bytes():
+                        if self.cancel_event is not None and self.cancel_event.is_set():
+                            raise BlockedError("本次抓取已取消")
                         buffer.extend(piece)
                         if len(buffer) > self.max_bytes:
                             raise BlockedError(
@@ -754,34 +863,10 @@ class Fetcher:
             raise last_error
         raise BlockedError(secrets.scrub(f"请求失败：{last_error}"))
 
-    def _guard(self, url: str, ignore_robots: bool) -> None:
-        if quality.is_blocked(url, self.blocked_domains, include_baseline=False):
-            raise RuntimeError("该域名在你的来源黑名单中，已跳过")
-        baseline = quality.baseline_block_reason(url)
-        if baseline:
-            raise RuntimeError(baseline)
-        # 冷却检查必须放在这里，不能只在 fetch() 里查：
-        # get_json()/get_html() 走的是 _get_with_retry()，只经过 _guard()，
-        # 而 MediaWiki API 与玩一玩这类来源正是走这两条路。过去站点已经进入
-        # 600 秒冷却后，批量 API 仍会持续请求，越抓越被封。
-        # 顺序上它排在 robots 之前：冷却中不为该站发任何请求（/robots.txt 也算一次）。
-        left = self.cooldown_left(url)
-        if left > 0:
-            raise BlockedError(
-                f"站点此前触发了访问限制，正在冷却中（约 {int(left)} 秒后恢复），本轮跳过"
-            )
-        if self.respect_robots and not ignore_robots and not self.robots.allowed(url):
-            raise RuntimeError(self.robots.note(url))
-
     def get_json(self, url: str, ignore_robots: bool = False, params: Optional[Dict[str, Any]] = None) -> Any:
-        self._guard(url, ignore_robots)
         response = self._get_with_retry(
-            url, {**self.headers, "Accept": "application/json,text/plain,*/*"}, params
+            url, {**self.headers, "Accept": "application/json,text/plain,*/*"}, params, ignore_robots
         )
-        # 重定向落点检查：接口这条路径同样可能被 301/302 带到别处
-        hop = self._hop_guard(url, str(response.url), ignore_robots)
-        if hop:
-            raise BlockedError(hop)
         # 返回体也要有上限：接口正常时都很小，但风控页/错误页可能是个大 HTML。
         if len(response.content) > self.max_bytes:
             raise BlockedError(f"接口返回内容过大（超过 {self.max_bytes // 1000} KB），已放弃解析")
@@ -796,11 +881,7 @@ class Fetcher:
             ) from error
 
     def get_html(self, url: str, ignore_robots: bool = False) -> str:
-        self._guard(url, ignore_robots)
-        response = self._get_with_retry(url, self.headers)
-        hop = self._hop_guard(url, str(response.url), ignore_robots)
-        if hop:
-            raise BlockedError(hop)
+        response = self._get_with_retry(url, self.headers, ignore_robots=ignore_robots)
         if len(response.content) > self.max_bytes:
             raise BlockedError(f"页面过大（超过 {self.max_bytes // 1000} KB），已跳过")
         return _decode(response.content, response.encoding)

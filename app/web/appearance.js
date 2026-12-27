@@ -174,6 +174,9 @@ async function updateArtwork(slot, file) {
       } finally {
         URL.revokeObjectURL(url);
       }
+      if (img.naturalWidth > 2048 || img.naturalHeight > 2048) {
+        throw new Error('图片宽高都不能超过 2048 像素，请缩小后重试');
+      }
       options = { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: file };
     }
     await api('/api/ui/artwork/' + slot, options);
@@ -193,7 +196,20 @@ async function updateArtwork(slot, file) {
   }
 }
 
+function closeOnBackdrop(dialog) {
+  dialog.addEventListener('click', event => {
+    if (event.target !== dialog) return;
+    // 原生对话框的内边距与 backdrop 都以 dialog 为事件目标。
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+      dialog.close();
+    }
+  });
+}
+
 function bindAppearance() {
+  closeOnBackdrop($('cover-picker'));
+  closeOnBackdrop($('history-dialog'));
   $('appearance-jump').addEventListener('click', () => {
     $('appearance').focus({ preventScroll: true });
     $('appearance').scrollIntoView({ block: 'start' });

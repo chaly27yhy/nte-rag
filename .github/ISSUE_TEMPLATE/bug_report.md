@@ -44,7 +44,7 @@ assignees: ''
 - 便携 ZIP 解压版或单文件版，在 NTE-RAG.exe 所在目录运行 .\NTE-RAG.exe --selftest
 - 源码版，在仓库根目录运行 .\.venv\Scripts\python.exe run.py --selftest
 
-若窗口关闭太快，可在实际数据目录查看 selftest_report.json。只摘录 failed_checks 和相关错误，无法自检时说明现象即可。
+若窗口关闭太快，可查看 `%TEMP%\NTE-RAG\selftest_report.json`。若设置了 `NTE_RAG_DATA_DIR`，报告保存在该目录。请只摘录 `failed_checks` 和相关错误，无法自检时说明现象即可。
 日志位于该目录的 logs\app.log。程序会尝试自动脱敏，粘贴前仍请检查并删除个人信息，只保留问题发生前后的必要几行。
 -->
 

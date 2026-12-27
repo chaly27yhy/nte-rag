@@ -118,7 +118,7 @@ function renderFact(fact) {
     + '<div class="item-meta">' + esc([fact.topic || '未分类', fact.version, fact.effective_from, fact.basis,
       '参考分 ' + (fact.confidence || 0).toFixed(2), fmtTime(fact.updated_at)].filter(Boolean).join(' · ')) + badges + '</div></div>'
     + '<div class="item-actions">' + packChoice('fact', fact) + (fact.status === 'active' ? '<button data-edit-fact="' + Number(fact.id) + '">编辑</button>' : '')
-    + '<button data-del-fact="' + fact.id + '" class="danger">删除</button></div></div>'
+    + '<button data-del-fact="' + fact.id + '" data-reading="' + esc(fact.reading) + '" class="danger">删除</button></div></div>'
     + '<div class="item-body">' + esc(fact.answer) + '</div>'
     + (fact.source_url ? '<div class="item-meta">' + sourceAnchor(fact.source_url)
       + (fact.supporting_urls || []).map(url => sourceAnchor(url, '交叉依据 · ' + shortUrl(url))).join('') + '</div>' : '')
@@ -131,22 +131,69 @@ function renderDocument(doc) {
       + '<div class="item-meta">' + sourceTag(doc.source_type) + ' · ' + (doc.chunk_count || 0) + ' 段'
       + (doc.published_at ? ' · 发布于 ' + esc(doc.published_at) : '') + ' · 更新于 ' + esc(fmtTime(doc.updated_at))
       + (doc.status === 'revoked' ? ' · 已停用' : '') + '</div></div>'
-      + '<div class="item-actions">' + packChoice('document', doc) + '<button data-del-doc="' + doc.id + '" class="danger">删除</button></div></div>'
+      + '<div class="item-actions">' + packChoice('document', doc) + '<button data-del-doc="' + doc.id + '" data-reading="' + esc(doc.reading) + '" class="danger">删除</button></div></div>'
       + '<div class="item-meta">' + linkOrText(doc.url, esc(String(doc.url).slice(0, 100))) + '</div>'
       + '<details class="references" data-chunks="' + Number(doc.id) + '"><summary>查看本地正文</summary><div></div></details>'
       + '</div>';
 }
 
+const FACT_FIELDS = ['title', 'tags', 'answer', 'topic', 'url'];
 let editingFact = null;
+let factEditSeq = 0;
+
 function editFact(fact) {
+  ++factEditSeq;
+  $('fact-save').disabled = false;
   editingFact = fact || null;
   $('editor-title').textContent = fact ? '编辑条目' : '手动添加';
-  for (const key of ['title', 'tags', 'answer', 'topic', 'url']) {
+  for (const key of FACT_FIELDS) {
     $('fact-' + key).value = fact ? (fact[key === 'url' ? 'source_url' : key] || '') : '';
   }
   $('fact-editor').classList.remove('hidden');
   $('fact-editor').scrollIntoView({block:'center'});
   $('fact-title').focus({preventScroll:true});
+}
+
+function closeFactEditor() {
+  ++factEditSeq;
+  editingFact = null;
+  $('fact-save').disabled = false;
+  for (const key of FACT_FIELDS) $('fact-' + key).value = '';
+  $('fact-editor').classList.add('hidden');
+}
+
+async function saveFactDraft() {
+  const button = $('fact-save');
+  if (button.disabled) return;
+  const seq = factEditSeq;
+  const entry = editingFact;
+  const draft = Object.fromEntries(FACT_FIELDS.map(key => [key, $('fact-' + key).value]));
+  const body = { title: draft.title.trim(), answer: draft.answer.trim(), topic: draft.topic.trim(),
+    tags: draft.tags.trim(), source_url: draft.url.trim() };
+  if (!body.title || !body.answer) { toast('标题与内容都不能为空', 'error'); return; }
+  button.disabled = true;
+  try {
+    const saved = entry
+      ? await api('/api/kb/facts/' + entry.id, {method:'PUT', body: {...body, updated_at:entry.updated_at, reading:entry.reading}})
+      : await api('/api/kb/facts', {method:'POST', body});
+    if (seq === factEditSeq) {
+      if (FACT_FIELDS.every(key => $('fact-' + key).value === draft[key])) {
+        closeFactEditor();
+        toast(entry ? '已保存。可从快照恢复编辑前记录。' : '已添加', 'ok');
+      } else {
+        // 保存期间继续输入时，下一次应更新刚保存的版本，避免重复添加或撞上自己的旧指纹。
+        editingFact = {id: saved.id, reading: saved.reading, updated_at: saved.updated_at};
+        $('editor-title').textContent = '编辑条目';
+        toast('已保存上次提交的内容，后续修改仍在草稿中');
+      }
+    }
+  } catch (error) {
+    toast('保存失败：' + describeError(error), 'error');
+    return;
+  } finally {
+    if (seq === factEditSeq) button.disabled = false;
+  }
+  loadFacts(); loadStats(); loadPlayer(); refreshLibrary();
 }
 
 async function revealDocument(section) {
@@ -216,10 +263,10 @@ function loadDocuments(append) {
 
 /* 删除动作抽成函数：列表用事件委托调用（见 bindEvents），
    以前是渲染完逐行绑监听器。三处都带确认与失败提示。 */
-async function deleteFact(id) {
+async function deleteFact(id, reading) {
   if (!confirm('删除该条目？操作前会自动创建快照。')) return;
   try {
-    await api('/api/kb/facts/' + encodeURIComponent(id), { method: 'DELETE' });
+    await api('/api/kb/facts/' + encodeURIComponent(id) + '?reading=' + encodeURIComponent(reading), { method: 'DELETE' });
   } catch (error) {
     toast('删除失败：' + describeError(error), 'error');
     return;
@@ -228,10 +275,10 @@ async function deleteFact(id) {
   loadFacts(); loadStats(); loadPlayer(); refreshLibrary();
 }
 
-async function deleteDocument(id) {
-  if (!confirm('删除该资料及其所有片段？操作前会自动创建快照。')) return;
+async function deleteDocument(id, reading) {
+  if (!confirm('删除该资料及其所有片段，并停用从正文自动提取的条目？操作前会自动创建快照。')) return;
   try {
-    await api('/api/kb/documents/' + encodeURIComponent(id), { method: 'DELETE' });
+    await api('/api/kb/documents/' + encodeURIComponent(id) + '?reading=' + encodeURIComponent(reading), { method: 'DELETE' });
   } catch (error) {
     toast('删除失败：' + describeError(error), 'error');
     return;
@@ -342,6 +389,17 @@ function loadUpdateStatus(priority) {
   });
 }
 
+async function deleteQueuedTopic(id) {
+  if (!confirm('移除此补查任务和它的重试记录？同名的手动更新主题会保留。')) return;
+  try {
+    await api('/api/topics/queue/' + encodeURIComponent(id), { method: 'DELETE' });
+    toast('已移除补查任务', 'ok');
+    await loadTopics();
+  } catch (error) {
+    toast('移除补查任务失败：' + describeError(error), 'error');
+  }
+}
+
 function loadTopics() {
   return latestOnly('topics', async (isStale) => {
     const data = await api('/api/topics');
@@ -351,7 +409,9 @@ function loadTopics() {
       || '<span class="muted small">还没有配置主题</span>';
     const queue = data.queue || [];
     $('topic-queue').innerHTML = queue.length
-      ? queue.map((row) => '<div class="item"><div class="item-title">' + esc(row.topic) + '</div>'
+      ? queue.map((row) => '<div class="item"><div class="item-head"><div class="item-title">' + esc(row.topic) + '</div>'
+        + '<button type="button" class="ghost danger" data-del-queued-topic="' + esc(row.id)
+        + '" aria-label="移除补查任务 ' + esc(row.topic) + '">删除</button></div>'
         + '<div class="item-meta">来源 ' + esc(row.origin) + ' · 命中 ' + (row.hits || 0) + ' 次'
         + (row.extraction_paused ? ' · 待恢复模型后补抽'
           : row.last_run ? ' · 上次 ' + esc(fmtTime(row.last_run)) : ' · 待处理') + '</div></div>').join('')

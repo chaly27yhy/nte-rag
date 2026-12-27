@@ -177,7 +177,10 @@ class LibraryControls(TemporaryLibrary):
             self.assertIn("新值", text)
             self.assertNotIn("私人", text)
             self.assertNotIn("db_path", text)
-            self.assertEqual(client.delete(individual).status_code, 200)
+            self.assertEqual(client.delete(individual).status_code, 409)
+            self.assertEqual(client.delete(individual, params={"reading": old}).status_code, 409)
+            fresh = client.get(endpoint).json()["items"][0]["reading"]
+            self.assertEqual(client.delete(individual, params={"reading": fresh}).status_code, 200)
             self.assertEqual(len(ctx.library.backups.catalog()), 2)
 
     def test_logical_size_includes_uncheckpointed_pages(self):

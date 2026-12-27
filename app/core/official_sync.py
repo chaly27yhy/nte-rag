@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from datetime import datetime, timezone
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from . import curation, ingest, notice_cards, provenance, quality, secrets, sources, versioning
@@ -13,12 +14,32 @@ from . import curation, ingest, notice_cards, provenance, quality, secrets, sour
 CHANNELS = ("official_broad", "official_news")
 DETAIL_LIMIT = 8
 RECHECK_LIMIT = 3
+REVIEW_ROUNDS = "official_detail_rounds"
 _FOOTER = re.compile(r"(?m)^\s*(?:《异环》项目组\s*$|《异环》是Hotta Studio|已阅读并同意\s*《完美世界)")
 _HEADER = re.compile(r"^(?:异环>情报速递>[^\n]*\n)?(?:20\d\d[./-]\d\d[./-]\d\d\s*\n)?")
 _REJECTED = re.compile(r"验证以继续|请完成安全验证|访问过于频繁|访问被拒绝|页面不存在|系统繁忙请稍后|captcha", re.I)
 
 
+class _Reference(NamedTuple):
+    url: str
+    digest: str
+    kind: str
+    last_round: int
+
+
+def _rounds(kb):
+    # 一轮可能短于一秒，也可能遇到系统时钟回拨。只需要记录最近核对的先后顺序。
+    try:
+        data = json.loads(kb.get_meta(REVIEW_ROUNDS, "{}"))
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if type(v) is int and v > 0}
+
+
 def index(kb):
+    rounds = _rounds(kb)
     # 旧摘要、手动编辑、用户隔离过的页面和独立抓取的完整文档都不由后台改写。
     entries = {}
     for row in kb._conn.execute(
@@ -31,7 +52,7 @@ def index(kb):
                    and meta.get("connector") == "official_sync")
         key = provenance.article_key(row["url"])
         if managed:
-            entries.setdefault(key, (row["url"], row["content_hash"], "body"))
+            entries.setdefault(key, _Reference(row["url"], row["content_hash"], "body", rounds.get(key, 0)))
         else:
             entries[key] = ""
         if mirror := provenance.notice_mirror(row["url"], row["title"], opposite=True):
@@ -43,14 +64,15 @@ def index(kb):
                               and row["source_type"] == "official" and row["status"] == "active"
                               and "更新公告" in row["title"] and not curation.paused_reason(row["url"])
                               and versioning.notice_date("", alias) == versioning.notice_date("", row["url"]))
-                ref = (row["url"], row["content_hash"], "summary") if supplement else ""
-                entries.setdefault(provenance.article_key(alias), ref)
+                key = provenance.article_key(alias)
+                ref = _Reference(row["url"], row["content_hash"], "summary", rounds.get(key, 0)) if supplement else ""
+                entries.setdefault(key, ref)
     return entries
 
 
 def _supplement(kb, config, reference, url, published, title, body):
     """以原摘要指纹为锚，只补同一公告中已收录排期之外的活动。"""
-    parent, digest, _ = reference
+    parent, digest = reference.url, reference.digest
     raw = json.loads(kb.get_meta("events", "[]"))
     linked = [e for e in raw if e["source_url"] == parent and e["content_hash"] == digest]
     version = versioning.extract_version(title)
@@ -86,20 +108,36 @@ def _save(kb, config, page, url, previous):
     if (not published or not title or not body or _REJECTED.search(title + "\n" + body)
             or not versioning.same_region("国服", title + "\n" + body)):
         return "无法核实国服公告正文或发布日期"
-    if previous and previous[2] == "summary":
+    if previous and previous.kind == "summary":
         return _supplement(kb, config, previous, url, published, title, body)
     if previous:
         # 同一地址突然变为很短的提示页时，不把已存的完整公告覆盖掉。
         old_size = kb._conn.execute(
             """SELECT SUM(length(c.text)) FROM documents d JOIN chunks c ON c.doc_id=d.id
-               WHERE d.url=? AND c.status='active'""", (previous[0],)).fetchone()[0] or 0
+               WHERE d.url=? AND c.status='active'""", (previous.url,)).fetchone()[0] or 0
         if old_size > 1000 and len(body)*3 < old_size:
             return "正文长度明显异常，已保留原公告"
     stored = ingest.store_page(
-        kb, config, url=previous[0] if previous else url, title=title, text=body, source_type="official",
+        kb, config, url=previous.url if previous else url, title=title, text=body, source_type="official",
         published=published, meta={"connector": "official_sync", "source_name": page.meta["source_name"],
                                    "region": "国服", "timezone": "UTC+08:00"})
     return stored["rejected"]
+
+
+def _prioritize(candidates):
+    """新稿和近期修订优先，每轮至少给最久未核对的可复查公告一个详情名额。"""
+    ordered = sorted(candidates.values(), key=lambda row: -int(row[0]))
+    new = [row for row in ordered if not row[4]]
+    old = [row for row in ordered if row[4]]
+    if not old or not RECHECK_LIMIT or not DETAIL_LIMIT:
+        return new + old
+    # 最新若干篇仍按发布日期排列。剩余候选按复查轮次、发布日期从旧到新取一篇。
+    latest = min(RECHECK_LIMIT - 1, max(0, DETAIL_LIMIT - len(new) - 1))
+    if latest < len(old):
+        oldest = min(range(latest, len(old)), key=lambda i: (old[i][4].last_round, old[i][0]))
+        old.insert(latest, old.pop(oldest))
+    limit = DETAIL_LIMIT - 1
+    return new[:limit] + old + new[limit:]
 
 
 def scan(known, config, fetcher, cancelled):
@@ -109,12 +147,14 @@ def scan(known, config, fetcher, cancelled):
     candidates = {}
     feeds = {}
     articles = {}
+    reused = set()
+    attempts = set()
     checked = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for key in CHANNELS:
         if cancelled():
             raise InterruptedError
         source = sources.get_source(key)
-        metrics = health[key] = dict(links=0, reused=0, pages=0, dropped=0, checked_at=checked, message="")
+        metrics = health[key] = dict(links=0, reused=0, pages=0, rechecked=0, dropped=0, checked_at=checked, message="")
         if not source or not source.get("enabled") or source.get("paused_reason"):
             metrics.update(dropped=1, message="该官网入口已暂停")
             continue
@@ -137,13 +177,14 @@ def scan(known, config, fetcher, cancelled):
             identity = provenance.article_key(url)
             if known.get(identity) == "" or (identity not in known and provenance.notice_mirror(url, link["title"]) in known):
                 metrics["reused"] += 1
+                reused.add(identity)
                 continue
             feeds.setdefault(identity, set()).add(key)
             candidates.setdefault(identity, (match[1], source, url, link["title"], known.get(identity)))
         if not metrics["links"] and not metrics["message"]:
             metrics.update(dropped=1, message="官网列表未解析出有效公告")
     refreshed = requests = 0
-    for _, source, url, title, previous in sorted(candidates.values(), key=lambda r: (bool(r[4]), -int(r[0]))):
+    for _, source, url, title, previous in _prioritize(candidates):
         if cancelled():
             raise InterruptedError
         identity = provenance.article_key(url)
@@ -151,6 +192,7 @@ def scan(known, config, fetcher, cancelled):
             for channel in feeds[identity]:
                 metrics = health[channel]
                 if previous:
+                    reused.add(identity)
                     metrics["reused"] += 1
                 else:
                     # 大批新公告按轮次补齐。仍有新稿待取时不能把收录进度标成已核对。
@@ -162,6 +204,7 @@ def scan(known, config, fetcher, cancelled):
                 health[channel].update(dropped=health[channel]["dropped"]+1, message="官网处于访问冷却期")
             break
         requests += 1
+        attempts.add(identity)
         refreshed += int(bool(previous))
         problems = []
         try:
@@ -176,7 +219,8 @@ def scan(known, config, fetcher, cancelled):
                 metrics = health[channel]
                 metrics["dropped"] += 1
                 metrics["message"] = metrics["message"] or (problems[0][:160] if problems else "公告正文抓取失败")
-    return dict(health=health, requests=requests, articles=articles, feeds=feeds)
+    return dict(health=health, requests=requests, articles=articles, feeds=feeds,
+                attempts=attempts, reused=reused)
 
 
 def merge(kb, config, fetched):
@@ -184,13 +228,25 @@ def merge(kb, config, fetched):
     known = index(kb)
     failures = []
     health = fetched["health"]
-    for identity, (source, url, page, previous) in fetched["articles"].items():
+    reused = fetched["reused"]
+    pages = rechecked = 0
+    # 单次读取失败也轮到下一篇，避免坏页永久占住轮转名额；失败不算核对成功。
+    rounds = {k: ref.last_round for k, ref in known.items() if ref and ref.last_round}
+    current = max(rounds.values(), default=0) + 1
+    for identity in fetched["attempts"]:
+        if known.get(identity):
+            rounds[identity] = current
+    for identity, (_, url, page, previous) in fetched["articles"].items():
         if known.get(identity) != previous or (not previous and provenance.notice_mirror(url, page.title) in known):
+            reused.add(identity)
             for channel in fetched["feeds"][identity]:
                 health[channel]["reused"] += 1
             continue
         reason = _save(kb, config, page, url, previous)
         if not reason:
+            pages += 1
+            rechecked += int(bool(previous))
+            rounds[identity] = current
             if mirror := provenance.notice_mirror(url, page.title, opposite=True):
                 known[mirror] = ""
         for channel in fetched["feeds"][identity]:
@@ -199,7 +255,9 @@ def merge(kb, config, fetched):
                 metrics["dropped"] += 1
                 metrics["message"] = metrics["message"] or reason[:160]
             else:
-                metrics["pages" if channel == source else "reused"] += 1
+                metrics["pages"] += 1
+                metrics["rechecked"] += int(bool(previous))
+    kb.set_meta(REVIEW_ROUNDS, json.dumps(rounds, sort_keys=True))
     for key, m in health.items():
         old = json.loads(kb.get_meta("source_health:" + key, "{}"))
         ok = m["pages"] + m["reused"]
@@ -210,5 +268,4 @@ def merge(kb, config, fetched):
             failures.append(m["message"])
     return dict(health=health, errors=failures, requests=fetched["requests"],
                 links=sum(m["links"] for m in health.values()),
-                reused=sum(m["reused"] for m in health.values()),
-                pages=sum(m["pages"] for m in health.values()))
+                reused=len(reused), pages=pages, rechecked=rechecked)

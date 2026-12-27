@@ -20,6 +20,7 @@ import queue
 import re
 import threading
 import time
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
@@ -321,6 +322,22 @@ class RagEngine:
         self.search = search
         self.fetcher = fetcher
         self.allow_model = allow_model
+        self._workers_lock = threading.Lock()
+        self._workers: dict[threading.Thread, threading.Event] = {}
+        self._closed = False
+
+    def close(self, wait: float = 5.0) -> bool:
+        """取消仍在进行的检索，并报告是否能安全关闭数据库。"""
+        with self._workers_lock:
+            self._closed = True
+            workers = list(self._workers)
+            for signal in self._workers.values():
+                signal.set()
+        deadline = time.monotonic() + max(0, wait)
+        for worker in workers:
+            if worker is not threading.current_thread():
+                worker.join(timeout=max(0.0, deadline - time.monotonic()))
+        return not any(worker.is_alive() for worker in workers)
 
     # ------------------------------------------------------------------
     # 依赖（每次读取最新配置，改设置后立即生效）
@@ -337,11 +354,11 @@ class RagEngine:
 
         return self.search or build_search(self.config)
 
-    def fetcher_client(self) -> Fetcher:
+    def fetcher_client(self, cancel_event: Optional[threading.Event] = None) -> Fetcher:
         if self.fetcher is not None:
             return self.fetcher
         # 统一走 build_fetcher：它会带上「来源黑名单」等配置
-        return build_fetcher(self.config)
+        return build_fetcher(self.config, cancel_event=cancel_event)
 
     # ------------------------------------------------------------------
     # 检索
@@ -500,6 +517,7 @@ class RagEngine:
         top_k: Optional[int] = None,
         allow_web: Optional[bool] = None,
         on_status: Optional[Any] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Dict[str, Any]:
         """检索本地；必要时联网补齐后重新检索。"""
 
@@ -528,15 +546,15 @@ class RagEngine:
             bool(missing) if comparison else local["best_score"] < threshold
         )
         needs_reference = local.get("previous_version") and local.get("current_version")
-        if allow_web and needs_web and not needs_reference:
+        if allow_web and needs_web and not needs_reference and not (cancel_event and cancel_event.is_set()):
             web_info["attempted"] = True
             status("本地资料不足，正在联网检索…")
             try:
                 web_query = question
                 if missing and comparison and not local.get("missing_versions"):
                     web_query = f"{'和'.join(missing)}的{comparison[1]}"
-                web_info.update(self.web_fill(web_query, on_status=on_status))
-                if web_info.get("pages"):
+                web_info.update(self.web_fill(web_query, on_status=on_status, cancel_event=cancel_event))
+                if web_info.get("pages") and not (cancel_event and cancel_event.is_set()):
                     status("已抓取新资料，正在重新检索…")
                     local = self.retrieve(question, top_k)
                     # 抓到网页不等于选中了它，尤其可能只抓到其他版本的公告。
@@ -611,12 +629,18 @@ class RagEngine:
                 break
         return question, "你指的是哪位角色或哪个对象？请告诉我名称。"
 
-    def web_fill(self, question: str, on_status: Optional[Any] = None) -> Dict[str, Any]:
+    def web_fill(self, question: str, on_status: Optional[Any] = None, *,
+                 cancel_event: Optional[threading.Event] = None) -> Dict[str, Any]:
         """按问题联网搜索并抓取正文，写入知识库（chunks），返回统计。"""
         answer_cfg = self.config.section("answer")
         max_pages = int(answer_cfg.get("max_web_pages", 4))
+
+        def cancelled() -> bool:
+            return cancel_event is not None and cancel_event.is_set()
+
+        if cancelled():
+            return {"attempted": False, "pages": 0, "errors": []}
         client = self.search_client()
-        fetcher = self.fetcher_client()
 
         results = client.search(question, max_results=max(max_pages * 2, 6))
         stats = {
@@ -632,39 +656,51 @@ class RagEngine:
             stats["errors"].append("搜索没有返回结果")
             return stats
 
-        for item in results[:max_pages]:
-            if on_status:
-                try:
-                    on_status(f"正在抓取：{item.title[:40] or item.url}")
-                except Exception:
-                    pass
-            fetched = fetcher.fetch(item.url)
-            if getattr(fetched, "skipped", False):
-                stats["skipped_by_policy"] = stats.get("skipped_by_policy", 0) + 1
-                continue
-            if not fetched.ok:
-                stats["failed"] += 1
-                stats["errors"].append(f"{item.url}：{fetched.error or '未能取得正文'}")
-                continue
-            url = fetched.final_url or item.url
-            doc_id = self.store_page(
-                url=url,
-                title=page_title(fetched.title, item.title),
-                text=fetched.text,
-                source_type=classify_source(url),
-                published=fetched.published,
-                meta={"provider": item.provider, "snippet": item.snippet[:300], "query": question},
-            )
-            if doc_id is None:
-                stats["filtered"] = int(stats.get("filtered", 0)) + 1
+        if cancelled():
+            return stats
+        # 注入的抓取器归调用方持有。自行创建的连接池在正常、异常和取消路径都关闭。
+        fetcher = self.fetcher_client(cancel_event)
+        with (closing(fetcher) if self.fetcher is None else nullcontext(fetcher)):
+            for item in results[:max_pages]:
+                if cancelled():
+                    break
                 if on_status:
                     try:
-                        on_status(f"已过滤低质量页面：{item.url[:60]}")
+                        on_status(f"正在抓取：{item.title[:40] or item.url}")
                     except Exception:
                         pass
-                continue
-            stats["doc_ids"].append(doc_id)
-            stats["pages"] += 1
+                if cancelled():
+                    break
+                fetched = fetcher.fetch(item.url)
+                if cancelled():
+                    break
+                if getattr(fetched, "skipped", False):
+                    stats["skipped_by_policy"] = stats.get("skipped_by_policy", 0) + 1
+                    continue
+                if not fetched.ok:
+                    stats["failed"] += 1
+                    stats["errors"].append(f"{item.url}：{fetched.error or '未能取得正文'}")
+                    continue
+                url = fetched.final_url or item.url
+                doc_id = self.store_page(
+                    url=url,
+                    title=page_title(fetched.title, item.title),
+                    text=fetched.text,
+                    source_type=classify_source(url),
+                    published=fetched.published,
+                    meta={"provider": item.provider, "snippet": item.snippet[:300]},
+                    cancel_event=cancel_event,
+                )
+                if doc_id is None:
+                    stats["filtered"] = int(stats.get("filtered", 0)) + 1
+                    if on_status:
+                        try:
+                            on_status(f"已过滤低质量页面：{item.url[:60]}")
+                        except Exception:
+                            pass
+                    continue
+                stats["doc_ids"].append(doc_id)
+                stats["pages"] += 1
 
         return stats
 
@@ -676,11 +712,12 @@ class RagEngine:
         source_type: str = "community",
         published: str = "",
         meta: Optional[Dict[str, Any]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Optional[int]:
         """通过与定时更新相同的规则校验和保存正文。"""
         return store_page(
             self.kb, self.config, url, title, text,
-            source_type=source_type, published=published, meta=meta,
+            source_type=source_type, published=published, meta=meta, cancel_event=cancel_event,
         )["doc_id"]
 
     # ------------------------------------------------------------------
@@ -993,14 +1030,22 @@ class RagEngine:
     # 作答
     # ------------------------------------------------------------------
 
+    @contextmanager
     def _generation(
         self, question: str, retrieval: Dict[str, Any], evidence: List[Dict[str, Any]],
         history: Optional[Sequence[Dict[str, str]]], cite_sources: bool, warnings: List[str],
-    ) -> Optional[_Generation]:
-        """同步和流式路径只构造一次相同的输入与引用清单。"""
+    ) -> Iterator[Optional[_Generation]]:
+        """资源范围覆盖上下文裁剪、来源事件以及生成中断。"""
         if not evidence or _needs_excerpt(retrieval) or not self.llm_ready():
-            return None
-        client = self.llm()
+            yield None
+            return
+        with closing(self.llm()) as client:
+            yield self._prepare_generation(client, question, retrieval, evidence, history, cite_sources, warnings)
+
+    def _prepare_generation(
+        self, client: LLMClient, question: str, retrieval: Dict[str, Any], evidence: List[Dict[str, Any]],
+        history: Optional[Sequence[Dict[str, str]]], cite_sources: bool, warnings: List[str],
+    ) -> Optional[_Generation]:
         context = self.render_context(evidence, question=question)
         messages = self.build_messages(
             question, evidence, history, cite_sources=cite_sources, rendered_context=context,
@@ -1066,30 +1111,27 @@ class RagEngine:
         evidence = self.build_evidence(retrieval)
         cite_sources = bool(self.config.get("answer", "cite_sources", True))
         warnings = _retrieval_warnings(retrieval)
-        plan = self._generation(question, retrieval, evidence, history, cite_sources, warnings)
-        if plan:
-            evidence = plan.evidence
-        if on_evidence:
-            on_evidence(evidence, plan.context if plan else None)
-        all_citations = [_citation(item) for item in evidence] if cite_sources else []
-        text = ""
-        model = ""
-        generated = False
-        if plan:
-            try:
-                reply = plan.client.chat(plan.messages)
-                text = (reply.text or "").strip()
-                if not text:
-                    raise LLMError("模型没有返回正文。")
-                model = reply.model
-                generated = True
-            except LLMError as error:
-                if getattr(plan.client, "local", False) is not True:
-                    raise
-                warnings.append(_local_failure(error))
-            finally:
-                if isinstance(plan.client, LLMClient):
-                    plan.client.close()
+        with self._generation(question, retrieval, evidence, history, cite_sources, warnings) as plan:
+            if plan:
+                evidence = plan.evidence
+            if on_evidence:
+                on_evidence(evidence, plan.context if plan else None)
+            all_citations = [_citation(item) for item in evidence] if cite_sources else []
+            text = ""
+            model = ""
+            generated = False
+            if plan:
+                try:
+                    reply = plan.client.chat(plan.messages)
+                    text = (reply.text or "").strip()
+                    if not text:
+                        raise LLMError("模型没有返回正文。")
+                    model = reply.model
+                    generated = True
+                except LLMError as error:
+                    if getattr(plan.client, "local", False) is not True:
+                        raise
+                    warnings.append(_local_failure(error))
         if not generated:
             text = (_offline_answer(evidence, cite_sources, retrieval=retrieval) if evidence
                     else _no_evidence_answer(retrieval))
@@ -1115,6 +1157,7 @@ class RagEngine:
         history: Optional[Sequence[Dict[str, str]]] = None,
         allow_web: Optional[bool] = None,
         top_k: Optional[int] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Iterator[Dict[str, Any]]:
         """流式作答：依次产出 status / sources / token / done / error 事件。"""
         started = time.perf_counter()
@@ -1131,6 +1174,7 @@ class RagEngine:
         # 状态事件必须**边产生边发**：过去只是 append 进一个列表，等 collect_evidence
         # 整个返回（联网抓取可能要几十秒）才一次性吐出来，界面在最长的那段等待里
         # 一直空转。这里把检索放进独立线程，主生成器边排空队列边 yield。
+        cancelled = cancel_event or threading.Event()
         status_queue: "queue.Queue[Any]" = queue.Queue()
         box: Dict[str, Any] = {}
 
@@ -1140,22 +1184,43 @@ class RagEngine:
         def retrieve() -> None:
             try:
                 box["retrieval"] = self.collect_evidence(
-                    question, top_k=top_k, allow_web=allow_web, on_status=on_status
+                    question, top_k=top_k, allow_web=allow_web, on_status=on_status, cancel_event=cancelled
                 )
             except Exception as error:  # noqa: BLE001
                 box["error"] = error
             finally:
-                # 哨兵必须无条件放：否则生成器会永远堵在 get() 上（finally 里最稳）
                 status_queue.put(None)
+                with self._workers_lock:
+                    self._workers.pop(threading.current_thread(), None)
 
         worker = threading.Thread(target=retrieve, name="nte-rag-retrieve", daemon=True)
-        worker.start()
-        while True:
-            event = status_queue.get()
-            if event is None:
-                break
-            yield event
-        worker.join(timeout=1.0)
+        with self._workers_lock:
+            if self._closed or cancelled.is_set():
+                return
+            self._workers[worker] = cancelled
+            try:
+                worker.start()
+            except Exception:
+                self._workers.pop(worker, None)
+                raise
+        complete = False
+        try:
+            while not cancelled.is_set():
+                try:
+                    event = status_queue.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if event is None:
+                    complete = True
+                    break
+                yield event
+        finally:
+            if not complete:
+                cancelled.set()
+            # 用户可立即离开。尚未返回的网络调用由 close() 在关库前等待。
+            worker.join(timeout=0.2)
+        if cancelled.is_set():
+            return
         if "error" in box:
             yield {"type": "error", "message": secrets.scrub(str(box["error"]))}
             return
@@ -1164,51 +1229,50 @@ class RagEngine:
         evidence = self.build_evidence(retrieval)
         cite_sources = bool(self.config.get("answer", "cite_sources", True))
         warnings = _retrieval_warnings(retrieval)
-        plan = self._generation(question, retrieval, evidence, history, cite_sources, warnings)
-        if plan:
-            evidence = plan.evidence
-        citations = [_citation(item) for item in evidence] if cite_sources else []
-        web_used = bool((retrieval.get("web") or {}).get("used"))
-        # sources 事件必须在拿到回答全文之前发出去（前端要立刻显示来源），所以这里
-        # 先给完整清单；等 done 时再补一份「按真正引用过的编号收窄过」的清单。
-        yield {"type": "sources", "citations": citations, "web_used": web_used, "warnings": warnings,
-               "notice_freshness": retrieval.get("notice_freshness", {}),
-               "version_context": retrieval.get("version_context", "")}
+        with self._generation(question, retrieval, evidence, history, cite_sources, warnings) as plan:
+            if plan:
+                evidence = plan.evidence
+            citations = [_citation(item) for item in evidence] if cite_sources else []
+            web_used = bool((retrieval.get("web") or {}).get("used"))
+            # sources 事件必须在拿到回答全文之前发出去（前端要立刻显示来源），所以这里
+            # 先给完整清单；等 done 时再补一份「按真正引用过的编号收窄过」的清单。
+            yield {"type": "sources", "citations": citations, "web_used": web_used, "warnings": warnings,
+                   "notice_freshness": retrieval.get("notice_freshness", {}),
+                   "version_context": retrieval.get("version_context", "")}
 
-        if not evidence:
-            yield {"type": "token", "text": _no_evidence_answer(retrieval)}
-            yield {
-                "type": "done",
-                "latency_ms": int((time.perf_counter() - started) * 1000),
-                "degraded": not self.llm_ready(),
-                "warnings": warnings,
-                "citations": [],
-                "candidate_sources": [],
-                "retrieval": _diagnostics(retrieval),
-            }
-            return
-
-        collected: List[str] = []
-        if plan:
-            try:
-                for piece in plan.client.stream(plan.messages):
-                    if piece:
-                        collected.append(piece)
-                        yield {"type": "token", "text": piece}
-                if not collected:
-                    raise LLMError("模型没有返回正文。")
-            except LLMError as error:
-                # 已送出正文后不能把另一份回答接在半句话后面。
-                if getattr(plan.client, "local", False) is not True or collected:
-                    yield {"type": "error", "message": secrets.scrub(str(error))}
-                    return
-                warnings.append(_local_failure(error))
-            except Exception as error:  # noqa: BLE001
-                yield {"type": "error", "message": secrets.scrub(f"生成回答失败：{error}")}
+            if not evidence:
+                yield {"type": "token", "text": _no_evidence_answer(retrieval)}
+                yield {
+                    "type": "done",
+                    "latency_ms": int((time.perf_counter() - started) * 1000),
+                    "degraded": not self.llm_ready(),
+                    "warnings": warnings,
+                    "citations": [],
+                    "candidate_sources": [],
+                    "retrieval": _diagnostics(retrieval),
+                }
                 return
-            finally:
-                if isinstance(plan.client, LLMClient):
-                    plan.client.close()
+
+            collected: List[str] = []
+            if plan:
+                try:
+                    for piece in plan.client.stream(plan.messages):
+                        if cancelled.is_set():
+                            return
+                        if piece:
+                            collected.append(piece)
+                            yield {"type": "token", "text": piece}
+                    if not collected:
+                        raise LLMError("模型没有返回正文。")
+                except LLMError as error:
+                    # 已送出正文后不能把另一份回答接在半句话后面。
+                    if getattr(plan.client, "local", False) is not True or collected:
+                        yield {"type": "error", "message": secrets.scrub(str(error))}
+                        return
+                    warnings.append(_local_failure(error))
+                except Exception as error:  # noqa: BLE001
+                    yield {"type": "error", "message": secrets.scrub(f"生成回答失败：{error}")}
+                    return
 
         if not collected:
             text = _offline_answer(evidence, cite_sources, retrieval=retrieval)

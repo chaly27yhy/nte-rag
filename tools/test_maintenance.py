@@ -1088,7 +1088,7 @@ class StreamResponseCases(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                with Fetcher(min_interval=0, timeout=5, respect_robots=False) as fetch:
+                with Fetcher(min_interval=0, timeout=5, respect_robots=False, allow_local=True) as fetch:
                     fetch.retries = 0
                     with patch.object(fetch, "_throttle", wraps=fetch._throttle) as calls:
                         for enc in ("plain", "gzip", "deflate"):
@@ -1105,6 +1105,13 @@ class StreamResponseCases(unittest.TestCase):
 
 
 class UpdateCases(Sandbox):
+    def test_web_fill_does_not_store_the_question_in_document_metadata(self):
+        result = self.engine.web_fill("仅用于本次搜索的私人问题")
+        self.assertEqual(result["pages"], 1)
+        raw = self.kb._conn.execute("SELECT meta FROM documents WHERE id=?", (result["doc_ids"][0],)).fetchone()[0]
+        self.assertNotIn("query", json.loads(raw))
+        self.assertNotIn("私人问题", raw)
+
     def update(self, llm=None, **kwargs):
         return ingest.update_topic(self.kb, self.config, "异环", self.search, self.fetch, llm=llm, **kwargs)
 

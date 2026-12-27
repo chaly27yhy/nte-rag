@@ -238,7 +238,7 @@ function humanizeError(error) {
 }
 
 /* 极简 Markdown 渲染：先转义再套用有限语法，避免 XSS；保护代码块、支持表格与有序列表 */
-function renderMarkdown(text) {
+function renderMarkdown(text, citations = null) {
   let html = esc(text || '');
   const saved = [];
   const stash = (fragment) => {
@@ -255,8 +255,16 @@ function renderMarkdown(text) {
   html = html.replace(/^## (.*)$/gm, '<h2>$1</h2>');
   html = html.replace(/^# (.*)$/gm, '<h1>$1</h1>');
   html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/\[(\d{1,3})\]/g,
-    '<button type="button" class="cite-chip" data-cite-idx="$1" title="查看第 $1 条来源">[$1]</button>');
+  const indices = citations && new Set(citations.map(item => item.index));
+  html = html.replace(/\[([1-9]\d{0,2})\]/g, (match, index) => {
+    if (indices && !indices.has(Number(index))) return match;
+    return '<button type="button" class="cite-chip" data-cite-idx="' + index
+      + '" title="查看第 ' + index + ' 条来源">' + match + '</button>';
+  });
+  // 引用块在转义和保护代码之后识别。前后补空行，避免相邻段落吞掉块级标签。
+  html = html.replace(/(?:^ {0,3}&gt;[^\n]*(?:\n|$))+/gm, block =>
+    '\n\n<blockquote>' + block.trimEnd().replace(/^ {0,3}&gt;[ \t]?/gm, '').replace(/\n/g, '<br />')
+      + '</blockquote>\n\n');
   // 3) Markdown 表格（表头 + 分隔行 + 数据行）
   const splitRow = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
   html = html.replace(
@@ -291,7 +299,7 @@ function renderMarkdown(text) {
   html = html.split(/\n{2,}/).map((block) => {
     const trimmed = block.trim();
     if (!trimmed) return '';
-    if (/^<(h\d|ul|ol|pre|li|div|table)/.test(trimmed) || /^\u0002B\d+\u0003$/.test(trimmed)) return trimmed;
+    if (/^<(h\d|ul|ol|pre|li|div|table|blockquote)/.test(trimmed) || /^\u0002B\d+\u0003$/.test(trimmed)) return trimmed;
     return '<p>' + trimmed.replace(/\n/g, '<br />') + '</p>';
   }).filter(Boolean).join('');
   html = html.replace(/\u0002B(\d+)\u0003/g, (m, i) => saved[Number(i)]);

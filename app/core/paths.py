@@ -16,8 +16,9 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 from . import env as env_mod
 
@@ -100,6 +101,53 @@ def data_dir() -> Path:
     target.mkdir(parents=True, exist_ok=True)
     _data_dir_cache = target
     return target
+
+
+class InstanceBusy(RuntimeError):
+    """该数据目录已经由另一进程使用。"""
+
+
+@contextmanager
+def instance_lock(directory: Path) -> Iterator[None]:
+    """锁定实际目录内同一文件。进程退出由系统释放，不依赖 PID 或删除锁文件。"""
+    root = directory.expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    lockfile = root / ".nte-rag.lock"
+    if lockfile.is_symlink():
+        raise OSError("数据目录锁文件不能是链接")
+    with lockfile.open("a+b") as handle:
+        handle.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (PermissionError, BlockingIOError) as error:
+            raise InstanceBusy(f"此数据目录已在使用，请先退出已有实例。目录为 {root}") from error
+        yield
+
+
+@contextmanager
+def isolated_data_dir() -> Iterator[Path]:
+    """自检专用。服务和探测子进程均只看到本次的全新目录。"""
+    global _data_dir_cache
+    previous_dir = _data_dir_cache
+    previous_env = os.environ.get(env_mod.DATA_DIR)
+    with tempfile.TemporaryDirectory(prefix="nte-rag-selftest-") as temp:
+        _data_dir_cache = Path(temp).resolve()
+        os.environ[env_mod.DATA_DIR] = str(_data_dir_cache)
+        try:
+            yield _data_dir_cache
+        finally:
+            _data_dir_cache = previous_dir
+            if previous_env is None:
+                os.environ.pop(env_mod.DATA_DIR, None)
+            else:
+                os.environ[env_mod.DATA_DIR] = previous_env
 
 
 def config_path() -> Path:

@@ -61,26 +61,45 @@ def _atomic_write(path: Path, data: bytes) -> None:
         pass
 
 
+class HistoryError(RuntimeError):
+    """历史文件无法安全读取或写回。不得据此推断用户没有历史。"""
+
+
 def _load_all() -> List[Dict[str, Any]]:
     path = _file_path()
-    if not path.is_file():
-        return []
     try:
-        raw = path.read_bytes()
-        if not raw or len(raw) > MAX_FILE_BYTES:
-            return []
+        if path.is_symlink():
+            raise HistoryError("本机对话历史指向链接，已停止读写。请检查 chat_history.json")
+        with path.open("rb") as handle:
+            raw = handle.read(MAX_FILE_BYTES + 1)
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        raise HistoryError("无法读取本机对话历史，原文件已保留。请检查 chat_history.json 的访问权限") from error
+    if len(raw) > MAX_FILE_BYTES:
+        raise HistoryError("本机对话历史超过 2 MB，已停止写入。请先备份并检查 chat_history.json")
+    try:
         payload = json.loads(raw.decode("utf-8-sig"))
-    except (OSError, ValueError, UnicodeError, RecursionError):
-        return []
-    items = payload.get("sessions") if isinstance(payload, dict) else None
-    if not isinstance(items, list):
-        return []
-    cleaned = [
-        item for item in items
-        if isinstance(item, dict) and _valid_id(item.get("id")) and isinstance(item.get("messages"), list)
-    ]
-    cleaned.sort(key=lambda row: str(row.get("updated_at") or ""), reverse=True)
-    return cleaned[:MAX_SESSIONS]
+        if not isinstance(payload, dict) or payload.get("version", 1) != 1:
+            raise ValueError
+        items = payload.get("sessions")
+        if not isinstance(items, list) or len(items) > MAX_SESSIONS:
+            raise ValueError
+        ids = set()
+        for row in items:
+            if not isinstance(row, dict) or not _valid_id(row.get("id")) or row["id"] in ids:
+                raise ValueError
+            ids.add(row["id"])
+            messages = row.get("messages")
+            if not isinstance(messages, list) or not 0 < len(messages) <= MAX_MESSAGES:
+                raise ValueError
+            for msg in messages:
+                if (not isinstance(msg, dict) or msg.get("role") not in ("user", "assistant")
+                        or not isinstance(msg.get("content"), str)):
+                    raise ValueError
+    except (ValueError, RecursionError) as error:
+        raise HistoryError("本机对话历史损坏或格式不受支持，原文件已保留。请先备份并检查 chat_history.json") from error
+    return sorted(items, key=lambda row: str(row.get("updated_at") or ""), reverse=True)
 
 
 def _save_all(sessions: List[Dict[str, Any]]) -> None:
@@ -93,7 +112,10 @@ def _save_all(sessions: List[Dict[str, Any]]) -> None:
         encoded = json.dumps({"version": 1, "sessions": trimmed}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(encoded) > MAX_FILE_BYTES:
         raise ValueError("单条对话内容过长，超出本机历史存储上限")
-    _atomic_write(_file_path(), encoded)
+    try:
+        _atomic_write(_file_path(), encoded)
+    except OSError as error:
+        raise HistoryError("无法保存本机对话历史，请检查数据目录权限与可用空间") from error
 
 
 def _summary(session: Dict[str, Any]) -> Dict[str, Any]:
@@ -250,4 +272,5 @@ def delete_session(session_id: str) -> bool:
 
 def clear_sessions() -> None:
     with _LOCK:
+        _load_all()  # 损坏的文件不能被一次清空请求覆盖
         _save_all([])

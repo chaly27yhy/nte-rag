@@ -118,6 +118,7 @@ code {
   overflow-wrap: anywhere;
 }
 .wrap { width: min(calc(100% - 2 * var(--gutter)), var(--wrap)); margin-inline: auto; }
+[hidden], .hero-credit:empty { display: none !important; }
 .symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
 .icon {
   width: 1.15em;

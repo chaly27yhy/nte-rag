@@ -33,6 +33,38 @@ class ArtworkCases(TemporaryLibrary):
     def upload(self, slot, raw=PNG, media="image/png"):
         return self.client.post(ART + "/" + slot, content=raw, headers={"Content-Type": media, **self.auth})
 
+    def test_wallpaper_validation_and_atomic_rollback(self):
+        route = "/api/ui/wallpaper"
+        png = self.folder / "wallpaper.png"
+        gif = self.folder / "wallpaper.gif"
+        tiny = (b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff,"
+                b"\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
+
+        def upload(data, mime="image/png"):
+            return self.client.post(route, content=data, headers={"Content-Type": mime, **self.auth})
+
+        self.assertEqual(upload(PNG).status_code, 200)
+        for raw, media in ((b"not an image", "image/png"), (PNG, "image/webp"), (PNG[:64], "image/png"),
+                           (tiny[:12], "image/gif"), (b"RIFF\x00\x00\x00\x00WEBP", "image/webp")):
+            self.assertEqual(upload(raw, media).status_code, 400)
+            self.assertEqual(png.read_bytes(), PNG)
+        with patch.object(Path, "replace", side_effect=OSError("disk")):
+            self.assertEqual(upload(tiny, "image/gif").status_code, 500)
+        with patch("app.config._atomic_write", side_effect=OSError("config")):
+            self.assertEqual(upload(tiny, "image/gif").status_code, 500)
+        self.assertFalse(gif.exists())
+        self.assertEqual(self.client.get(route, headers=self.auth).content, PNG)
+        self.assertEqual(upload(tiny, "image/gif").status_code, 200)
+        self.assertFalse(png.exists())
+        self.assertEqual(gif.read_bytes(), tiny)
+        self.assertEqual(self.client.get(route, headers=self.auth).content, tiny)
+        with patch.object(Path, "is_symlink", lambda path: path == gif):
+            self.assertEqual(self.client.get(route, headers=self.auth).status_code, 400)
+            self.assertEqual(upload(tiny, "image/gif").status_code, 400)
+            self.assertEqual(self.client.delete(route, headers=self.auth).status_code, 200)
+        self.assertEqual(gif.read_bytes(), tiny)
+        self.assertFalse(any(p.name.startswith("tmp") for p in self.folder.iterdir()))
+
     def test_auth_and_private_delivery(self):
         self.assertEqual(self.client.get(ART).status_code, 403)
         self.assertEqual(self.upload("avatar").status_code, 200)

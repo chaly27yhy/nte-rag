@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import chunk as chunkmod
-from . import curation, editions
+from . import curation, editions, provenance
 from . import paths
 from . import versioning
 from .chunk import simhash64
@@ -54,6 +54,15 @@ def topic_retry_key(topic: str) -> str:
 # 只影响 SQL 粗筛：_score_fact/_score_chunk 仍按完整 tokens 算覆盖率，
 # 所以「长问题被截断」只体现在召回面，不体现在打分口径上。
 _LIKE_MAX_TOKENS = 200
+
+
+def _like_pattern(value: str) -> str:
+    """关键词作字面子串，先转义转义符本身。"""
+    return "%" + value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+_FACT_LIKE = r"title LIKE ? ESCAPE '\' OR answer LIKE ? ESCAPE '\' OR tags LIKE ? ESCAPE '\'"
+
 
 _SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -454,13 +463,12 @@ class KnowledgeBase:
         return row["value"] if row else default
 
     def set_meta(self, key: str, value: str) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 "INSERT INTO meta(key, value) VALUES(?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (key, str(value)),
             )
-            self._conn.commit()
 
     # ------------------------------------------------------------------
     # documents
@@ -544,17 +552,7 @@ class KnowledgeBase:
                     ),
                 )
                 if content_changed:
-                    # 两端任一正文被替换，旧的交叉依据都必须重新建立。
-                    self._unlink_document(url)
-                    # 这些条目来自上一版正文。新切片和旧条目退出检索须同时生效。
-                    # API 模板字段由独立采集流程维护，手写条目也不随网页正文变更。
-                    self._conn.execute(
-                        """UPDATE facts SET status='superseded', updated_at=?
-                           WHERE source_url=? AND source_type<>'manual'
-                             AND extraction IN ('', 'llm', 'table')
-                             AND status IN ('active', 'conflict')""",
-                        (now, url),
-                    )
+                    self._retire_document(url)
             if changed and chunks is not None:
                 self._replace_chunks(doc_id, chunks, None)
             return doc_id, changed
@@ -599,8 +597,8 @@ class KnowledgeBase:
         sql = ["FROM usable_documents d WHERE 1=1"]
         params: List[Any] = []
         if keyword:
-            sql.append("AND (d.title LIKE ? OR d.url LIKE ?)")
-            params.extend([f"%{keyword}%", f"%{keyword}%"])
+            sql.append(r"AND (d.title LIKE ? ESCAPE '\' OR d.url LIKE ? ESCAPE '\')")
+            params.extend([_like_pattern(keyword)] * 2)
         if source_type:
             sql.append("AND d.source_type=?")
             params.append(source_type)
@@ -628,15 +626,27 @@ class KnowledgeBase:
         return {"items": [dict(row) for row in rows], "total": total}
 
     def _unlink_document(self, url: str) -> None:
+        """两端任一正文变动都会使交叉依据过期。沿用调用方的事务。"""
+        where = "source_url=? OR fact_id IN (SELECT id FROM facts WHERE source_url=?)"
+        affected = self._conn.execute(
+            f"SELECT DISTINCT fact_id FROM fact_links WHERE {where}", (url, url)).fetchall()
+        self._conn.execute(f"DELETE FROM fact_links WHERE {where}", (url, url))
+        for row in affected:
+            provenance.refresh_credit(self, row[0])
+
+    def _retire_document(self, url: str, status: str = "superseded") -> None:
+        self._unlink_document(url)
+        # 手工条目、独立 API 模板等不依赖此版网页正文。
         self._conn.execute(
-            "DELETE FROM fact_links WHERE source_url=? OR fact_id IN (SELECT id FROM facts WHERE source_url=?)",
-            (url, url))
+            """UPDATE facts SET status=?,updated_at=?
+               WHERE source_url=? AND source_type<>'manual' AND extraction IN ('', 'llm', 'table')
+                 AND status IN ('active', 'conflict')""", (status, _now(), url))
 
     def delete_document(self, doc_id: int) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             doc = self.get_document(doc_id)
             if doc:
-                self._unlink_document(doc["url"])
+                self._retire_document(doc["url"])
             if self.fts_enabled:
                 self._conn.execute(
                     "DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE doc_id=?)",
@@ -644,7 +654,6 @@ class KnowledgeBase:
                 )
             self._conn.execute("DELETE FROM chunks WHERE doc_id=?", (doc_id,))
             self._conn.execute("DELETE FROM documents WHERE id=?", (doc_id,))
-            self._conn.commit()
 
     def revoke_source(self, url: str) -> Dict[str, int]:
         """按来源 URL 软撤回它的正文、切片与条目（保留审计痕迹）。
@@ -658,13 +667,19 @@ class KnowledgeBase:
         if not target:
             return counts
         now = _now()
-        with self._lock:
+        with self._lock, self._conn:
             # URL 在库里有编码/未编码两种写法，比较前统一归一化，否则会漏。
             doc_ids = [
                 int(row["id"])
                 for row in self._conn.execute("SELECT id, url FROM documents").fetchall()
                 if curation.canonical_url(row["url"]) == target
             ]
+            # 链接可能只有网址而没有对应的本地文档，亦需按归一化网址撤回。
+            urls = self._conn.execute("SELECT source_url FROM fact_links UNION SELECT url FROM documents "
+                                      "UNION SELECT source_url FROM facts")
+            for item in urls.fetchall():
+                if curation.canonical_url(item[0]) == target:
+                    self._unlink_document(item[0])
             for doc_id in doc_ids:
                 cursor = self._conn.execute(
                     "UPDATE chunks SET status='revoked', updated_at=? WHERE doc_id=? AND status<>'revoked'",
@@ -686,7 +701,6 @@ class KnowledgeBase:
                     (now, int(row["id"])),
                 )
                 counts["facts"] += int(cursor.rowcount or 0)
-            self._conn.commit()
         return counts
 
     # ------------------------------------------------------------------
@@ -769,7 +783,7 @@ class KnowledgeBase:
     ) -> int:
         now = _now()
         fingerprint = simhash64(f"{title} {answer}")
-        with self._lock:
+        with self._lock, self._conn:
             cursor = self._conn.execute(
                 """INSERT INTO facts
                    (topic, title, answer, tags, source_url, source_type, confidence, extraction,
@@ -790,8 +804,33 @@ class KnowledgeBase:
                 self._conn.execute(
                     "INSERT INTO facts_fts(rowid, tokens) VALUES (?, ?)", (fact_id, tokens)
                 )
-            self._conn.commit()
         return fact_id
+
+    def _refresh_fact_fts(self, fact_id: int) -> None:
+        """全部写入路径共用相同分词与索引，禁止在这里提前提交外层事务。"""
+        if not self.fts_enabled:
+            return
+        row = self._conn.execute("SELECT title,topic,tags,answer FROM facts WHERE id=?", (fact_id,)).fetchone()
+        self._conn.execute("DELETE FROM facts_fts WHERE rowid=?", (fact_id,))
+        if row:
+            tokens = chunkmod.tokens_to_index(chunkmod.tokenize(" ".join(row)))
+            self._conn.execute("INSERT INTO facts_fts(rowid, tokens) VALUES (?, ?)", (fact_id, tokens))
+
+    def _unlink_fact(self, row: dict) -> None:
+        """撤销这条读数及以它为依据的同题反向佐证，保留同页其他字段的证据。"""
+        idx, url = row["id"], row["source_url"]
+        if url and not editions.protected(row) and row["status"] == "active":
+            others = self._conn.execute(
+                """SELECT f.*,l.reading FROM fact_links l JOIN facts f ON f.id=l.fact_id
+                   WHERE l.source_url=? AND f.title=? AND f.id<>?""", (url, row["title"], idx)).fetchall()
+            for other in map(dict, others):
+                if not provenance.same_reading(row, other):
+                    continue
+                self._conn.execute("DELETE FROM fact_links WHERE fact_id=? AND source_url=? AND reading=?",
+                                   (other["id"], url, other["reading"]))
+                provenance.refresh_credit(self, other["id"])
+        self._conn.execute("DELETE FROM fact_links WHERE fact_id=?", (idx,))
+        provenance.refresh_credit(self, idx)
 
     def update_fact(self, fact_id: int, **fields: Any) -> None:
         allowed = {"title", "answer", "topic", "tags", "source_url", "source_type",
@@ -800,28 +839,28 @@ class KnowledgeBase:
         if not updates:
             return
         updates["updated_at"] = _now()
-        with self._lock:
+        with self._lock, self._conn:
+            before = self.get_fact(fact_id)
+            if not before:
+                return
+            after = {**before, **updates}
+            invalidated = (provenance.fingerprint(before) != provenance.fingerprint(after)
+                           or provenance.conditions(before) != provenance.conditions(after)
+                           or any(before[k] != after[k] for k in ("source_type", "extraction", "status")))
+            if invalidated:
+                self._unlink_fact(before)
+                if "tags" in updates:
+                    updates["tags"] = provenance.without_credit(updates["tags"])
+                if updates.get("confidence") == before["confidence"]:
+                    updates.pop("confidence")
             assignments = ", ".join(f"{k}=?" for k in updates)
             self._conn.execute(
                 f"UPDATE facts SET {assignments} WHERE id=?", (*updates.values(), fact_id)
             )
-            if self.fts_enabled:
-                row = self._conn.execute(
-                    "SELECT topic, title, tags, answer FROM facts WHERE id=?", (fact_id,)
-                ).fetchone()
-                if row:
-                    # 必须先 tokenize 再 tokens_to_index：tokens_to_index 只负责把「已经切好的
-                    # token 列表」拼成空格串，直接喂原文会把整段文字按单字切开——那样这条
-                    # 条目就再也匹配不上任何双字查询了（实测：改过一次的条目从检索结果里消失）。
-                    tokens = chunkmod.tokens_to_index(
-                        chunkmod.tokenize(
-                            f"{row['title']} {row['topic']} {row['tags']} {row['answer']}"
-                        )
-                    )
-                    self._conn.execute("DELETE FROM facts_fts WHERE rowid=?", (fact_id,))
-                    self._conn.execute(
-                        "INSERT INTO facts_fts(rowid, tokens) VALUES (?, ?)", (fact_id, tokens)
-                    )
+            self._refresh_fact_fts(fact_id)
+            if not invalidated and ("tags" in updates or "confidence" in updates):
+                base = after["confidence"] if after["confidence"] != before["confidence"] else None
+                provenance.refresh_credit(self, fact_id, new_base=base)
             if "title" in updates or "answer" in updates:
                 # 指纹随内容变化：桶不同步的话，这条条目就再也参与不了近邻预筛
                 row = self._conn.execute(
@@ -833,15 +872,16 @@ class KnowledgeBase:
                         "UPDATE facts SET simhash=?, sim_bucket=? WHERE id=?",
                         (_to_db_int(fingerprint), simhash_bucket(fingerprint), fact_id),
                     )
-            self._conn.commit()
 
     def supersede_fact(self, old_id: int, new_id: int) -> None:
-        with self._lock:
+        with self._lock, self._conn:
+            old = self.get_fact(old_id)
+            if old:
+                self._unlink_fact(old)
             self._conn.execute(
                 "UPDATE facts SET status='superseded', updated_at=? WHERE id=?", (_now(), old_id)
             )
-            self._conn.execute("UPDATE facts SET supersedes_id=? WHERE id=?", (old_id, new_id))
-            self._conn.commit()
+            self._conn.execute("UPDATE facts SET supersedes_id=?,updated_at=? WHERE id=?", (old_id, _now(), new_id))
 
     def get_fact(self, fact_id: int) -> Optional[Dict[str, Any]]:
         with self._lock:
@@ -923,8 +963,8 @@ class KnowledgeBase:
             sql.append("AND topic=?")
             params.append(topic)
         if keyword:
-            sql.append("AND (title LIKE ? OR answer LIKE ? OR tags LIKE ?)")
-            params.extend([f"%{keyword}%"] * 3)
+            sql.append(f"AND ({_FACT_LIKE})")
+            params.extend([_like_pattern(keyword)] * 3)
         if status:
             sql.append("AND status=?")
             params.append(status)
@@ -951,12 +991,18 @@ class KnowledgeBase:
             rows = self._conn.execute(" ".join(sql), params).fetchall()
         return [dict(r) for r in rows]
 
+    def _delete_fact(self, fact_id: int) -> None:
+        row = self.get_fact(fact_id)
+        if not row:
+            return
+        self._unlink_fact(row)
+        if self.fts_enabled:
+            self._conn.execute("DELETE FROM facts_fts WHERE rowid=?", (fact_id,))
+        self._conn.execute("DELETE FROM facts WHERE id=?", (fact_id,))
+
     def delete_fact(self, fact_id: int) -> None:
-        with self._lock:
-            if self.fts_enabled:
-                self._conn.execute("DELETE FROM facts_fts WHERE rowid=?", (fact_id,))
-            self._conn.execute("DELETE FROM facts WHERE id=?", (fact_id,))
-            self._conn.commit()
+        with self._lock, self._conn:
+            self._delete_fact(fact_id)
 
     def delete_facts_by_topic(self, topic: str) -> int:
         """删掉某个主题下的全部条目，返回删除条数。
@@ -968,15 +1014,11 @@ class KnowledgeBase:
         topic = (topic or "").strip()
         if not topic:
             return 0
-        with self._lock:
+        with self._lock, self._conn:
             rows = self._conn.execute("SELECT id FROM facts WHERE topic=?", (topic,)).fetchall()
             ids = [int(row["id"]) for row in rows]
             for fact_id in ids:
-                if self.fts_enabled:
-                    self._conn.execute("DELETE FROM facts_fts WHERE rowid=?", (fact_id,))
-                self._conn.execute("DELETE FROM facts WHERE id=?", (fact_id,))
-            if ids:
-                self._conn.commit()
+                self._delete_fact(fact_id)
         return len(ids)
 
     # ------------------------------------------------------------------
@@ -1054,10 +1096,10 @@ class KnowledgeBase:
         safe_tokens = list(tokens)[:_LIKE_MAX_TOKENS]
         if not safe_tokens:
             return []
-        clause = " OR ".join(["title LIKE ? OR answer LIKE ? OR tags LIKE ?"] * len(safe_tokens))
+        clause = " OR ".join([_FACT_LIKE] * len(safe_tokens))
         params: List[Any] = []
         for token in safe_tokens:
-            params.extend([f"%{token}%"] * 3)
+            params.extend([_like_pattern(token)] * 3)
         try:
             return self._conn.execute(
                 f"""SELECT *, 0.0 AS bm FROM usable_facts
@@ -1164,7 +1206,7 @@ class KnowledgeBase:
                 # 与相关度无关，重排后仍要有一个稳定的基础顺序。
                 # 分词上限见 _LIKE_MAX_TOKENS；查询自身失败时退化成空候选池。
                 safe_tokens = tokens[:_LIKE_MAX_TOKENS]
-                clause = " OR ".join(["c.text LIKE ?"] * len(safe_tokens))
+                clause = " OR ".join([r"c.text LIKE ? ESCAPE '\'"] * len(safe_tokens))
                 try:
                     rows = self._conn.execute(
                         f"""SELECT c.id, c.doc_id, c.text, c.ord, c.simhash, c.embedding,
@@ -1173,7 +1215,7 @@ class KnowledgeBase:
                             FROM chunks c JOIN usable_documents d ON d.id=c.doc_id
                             WHERE c.status='active' AND d.status='active' AND ({clause})
                             ORDER BY c.ord LIMIT ?""",
-                        (*[f"%{t}%" for t in safe_tokens], pool),
+                        (*[_like_pattern(t) for t in safe_tokens], pool),
                     ).fetchall()
                 except sqlite3.OperationalError:
                     rows = []
@@ -1213,9 +1255,8 @@ class KnowledgeBase:
         """可选的向量召回：对已存向量的片段做暴力余弦（知识库规模有限，够用）。
 
         未接线：当前**没有任何调用方**（rag.retrieve 只走 FTS/LIKE 关键词召回）。
-        这是刻意保留的已实现能力——config 的 `embedding` 段、`kb.use_embeddings`、
-        llm.EmbeddingClient 与 POST /api/config/test-embedding 都在位，只是检索路径
-        还没接上。要启用它，需要：让 ingest 在 `kb.use_embeddings` 为真时算向量并传给
+        保留配置和 llm.EmbeddingClient 供以后接入。测试接口返回 501，不会发起外部请求。
+        接入时需让 ingest 在 `kb.use_embeddings` 为真时算向量并传给
         `replace_chunks(..., embeddings=...)`，再在 `retrieve()` 里用 query 向量调用本方法
         与关键词结果融合。若要删除，先确认确实不打算启用向量召回。
         """
@@ -1245,12 +1286,11 @@ class KnowledgeBase:
     # ------------------------------------------------------------------
 
     def start_update_log(self, trigger: str, topic: str = "") -> int:
-        with self._lock:
+        with self._lock, self._conn:
             cursor = self._conn.execute(
                 "INSERT INTO update_logs(trigger, topic, status, started_at) VALUES (?,?, 'running', ?)",
                 (trigger, topic, _now()),
             )
-            self._conn.commit()
         return int(cursor.lastrowid)
 
     def finish_update_log(self, log_id: int, status: str, message: str = "", **counters: int) -> None:
@@ -1261,14 +1301,13 @@ class KnowledgeBase:
             "facts_updated": int(counters.get("facts_updated", 0)),
             "chunks_added": int(counters.get("chunks_added", 0)),
         }
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 """UPDATE update_logs SET status=?, finished_at=?, message=?,
                        pages_fetched=?, pages_failed=?, facts_added=?, facts_updated=?, chunks_added=?
                    WHERE id=?""",
                 (status, _now(), message[:2000], *fields.values(), log_id),
             )
-            self._conn.commit()
 
     def list_update_logs(self, limit: int = 30) -> List[Dict[str, Any]]:
         with self._lock:
@@ -1281,7 +1320,7 @@ class KnowledgeBase:
         topic = topic.strip()
         if not topic:
             return
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 """INSERT INTO topic_queue(topic, origin, priority, created_at)
                    VALUES (?,?,?,?)
@@ -1291,7 +1330,6 @@ class KnowledgeBase:
                        last_run=''""",
                 (topic, origin, int(priority), _now()),
             )
-            self._conn.commit()
 
     def dequeue_topics(
         self, limit: int = 5, *, include_chat: bool = True, retry_only: bool = False,
@@ -1350,13 +1388,12 @@ class KnowledgeBase:
             return next_retry_at
 
     def mark_topic_run(self, topic: str, *, queue_id: int | None = None) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 """UPDATE topic_queue SET last_run=?, hits=hits+1, retry_count=0, next_retry_at=0
                    WHERE topic=? AND (? IS NULL OR id=?)""",
                 (_now(), topic, queue_id, queue_id),
             )
-            self._conn.commit()
 
     def _paused_extractions(self) -> set[str]:
         return {row[0] for row in self._conn.execute(
@@ -1403,6 +1440,16 @@ class KnowledgeBase:
         with self._lock, self._conn:
             self._conn.execute("DELETE FROM topic_queue WHERE topic=?", (topic,))
             self._conn.execute("DELETE FROM meta WHERE key=?", (topic_retry_key(topic),))
+
+    def remove_queued_topic(self, queue_id: int) -> bool:
+        """按任务编号取消补查及其重试，不触碰同名手动主题。"""
+        with self._lock, self._conn:
+            row = self._conn.execute("SELECT topic FROM topic_queue WHERE id=?", (queue_id,)).fetchone()
+            if not row:
+                return False
+            self._conn.execute("DELETE FROM topic_queue WHERE id=?", (queue_id,))
+            self._conn.execute("DELETE FROM meta WHERE key=?", (topic_retry_key(row["topic"]),))
+            return True
 
     # ------------------------------------------------------------------
     # 统计

@@ -21,3 +21,5 @@ trafilatura>=2.4.0
 regex>=2026.11.24
 ddgs>=9.0
 pywebview>=5.3
+# 用户上传的壁纸只在本地解码校验，保存原始字节。
+pillow>=13.0

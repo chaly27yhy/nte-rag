@@ -83,10 +83,21 @@ function renderChange(item) {
     + (item.old_url && item.old_url !== item.url ? ' ' + sourceAnchor(item.old_url, '旧来源') : '') + '</details>';
 }
 
+function renderRestoreChanges(changes) {
+  if (!changes) return '';
+  const names = {topic_queue: '补查队列', update_logs: '更新日志', fact_links: '交叉依据'};
+  return '<div class="muted small">' + Object.entries(names).map(([key, name]) => {
+    const row = changes[key];
+    if (!row) return '';
+    return '<p>' + name + '　' + Number(row.before) + ' → ' + Number(row.after)
+      + '　新增 ' + Number(row.added) + ' · 变更 ' + Number(row.changed) + ' · 移出 ' + Number(row.removed) + '</p>';
+  }).join('') + '</div>';
+}
+
 function renderDifference(item) {
   const entries = item.items || [];
   const messages = item.errors || [];
-  return '<div class="change-strip">' + changeSummary(item) + '</div>'
+  return '<div class="change-strip">' + changeSummary(item) + '</div>' + renderRestoreChanges(item.restore_changes)
     + '<div class="muted small">' + (item.network ? '已发起联网检查' : '本机处理')
     + ' · ' + (item.model_pages ? '模型提炼 ' + esc(item.model_pages) + ' 页' : '没有调用模型') + '</div>'
     + (messages.length ? '<details class="check-errors" open><summary>检查提示 · ' + messages.length
@@ -107,7 +118,7 @@ function renderProposal(state) {
     + countLine(state.after, state.before) + renderDifference(state)
     + (state.token ? '<div class="action-strip"><button data-proposal="commit" class="primary">'
       + (record ? '确认恢复' : '确认合并') + '</button><button data-proposal="cancel">取消预览</button>'
-      + '<span class="muted small">写入前自动备份。' + (record ? '保留当前收藏，资料和主题回到快照时的状态。' : '')
+      + '<span class="muted small">写入前自动备份。' + (record ? '保留当前收藏和手动主题设置。资料、补查队列和更新日志将恢复到快照时的状态。' : '')
       + '</span></div>' : '') + '</article>';
 }
 
@@ -115,7 +126,7 @@ function renderHistory(items) {
   const lines = items.map((item, i) => '<details class="sheet history-entry"' + (i ? '' : ' open')
     + '><summary><b>' + esc(item.label) + '</b><span class="muted small">' + esc(localTimestamp(item.at))
     + '</span></summary>' + renderDifference(item)
-    + (item.backup ? '<button class="ghost" data-restore="' + esc(item.backup) + '">查看变更前快照</button>' : '')
+    + (item.backup && LIB_DATA?.snapshots?.some(s => s.id === item.backup) ? '<button class="ghost" data-restore="' + esc(item.backup) + '">查看变更前快照</button>' : '')
     + '</details>');
   return lines.length ? '<h3 class="block-label">最近的变更</h3>' + lines.join('') : '';
 }
@@ -124,8 +135,9 @@ function renderHealth(data) {
   const notes = s => {
     const metrics = s.checked_at ? '<div class="source-metrics"><span>最近检查　' + esc(localTimestamp(s.checked_at))
       + '</span><span>最后成功　' + esc(s.last_success ? localTimestamp(s.last_success) : '暂无')
-      + '</span></div><div class="muted small">' + [['links', '发现链接'], ['reused', '已有'], ['pages', '读取'],
-        ['failed', '失败'], ['filtered', '过滤'], ['model_pages', '模型提炼']]
+      + '</span></div><div class="muted small">' + [['links', '发现链接'], ['reused', '直接复用'], ['pages', '读取正文'],
+        ...(s.rechecked !== undefined ? [['rechecked', '其中复查'], ['dropped', '读取失败'], ['deferred', '待核对']]
+          : [['failed', '失败'], ['filtered', '过滤'], ['model_pages', '模型提炼']])]
         .map(([key, label]) => label + ' ' + esc(s[key] || 0)).join('　') + '</div>' : '';
     return '<article class="sheet source-observation"><div class="desk-heading"><h3>' + sourceAnchor(s.url, s.name) + '</h3>'
       + '<span class="period ' + (s.state === 'ok' ? 'active-period' : (s.state ? 'revision' : '')) + '">'
@@ -165,10 +177,15 @@ function renderReview(items) {
         + esc(r.answer) + '</p>' + sourceAnchor(r.url) + reviewButtons(r, false) + '</div>').join('') + '</article>').join('');
 }
 
-function renderBackups(items) {
-  return '<p class="muted">只保存在本机，包含资料库中的收藏、主题和更新日志。恢复前校验摘要并显示差异，不改动软件设置。</p>'
-    + (items.length ? items.map(s => '<article class="sheet backup-row"><div class="desk-heading"><h3>' + esc(s.reason)
-      + '</h3><button data-restore="' + esc(s.id) + '">预览恢复</button></div>'
+function renderBackups(items, retention) {
+  const limits = retention ? '自动快照最多保留最近 ' + Number(retention.count) + ' 份、合计 '
+    + Math.round(retention.bytes / 1048576) + ' MB。始终保留最新一份。手动快照需自行删除。' : '';
+  return '<p class="muted">快照保存在本机，含资料、收藏、补查队列和更新日志。恢复前可查看差异。'
+    + limits + '</p>'
+    + (items.length ? items.map(s => '<article class="sheet backup-row"><div class="desk-heading"><h3>'
+      + (s.automatic ? '自动 · ' : '手动 · ') + esc(s.reason)
+      + '</h3><div class="action-strip"><button data-restore="' + esc(s.id) + '">预览恢复</button>'
+      + '<button class="danger" data-delete-snapshot="' + esc(s.id) + '">删除</button></div></div>'
       + '<p>' + esc(localTimestamp(s.created)) + '　·　' + esc(s.edition || '早期版本') + '　·　'
       + esc(s.stats.facts) + ' 条有效事实　·　' + (s.bytes / 1048576).toFixed(2) + ' MB</p>'
       + '<details class="muted small"><summary>校验信息</summary><code>' + esc(s.id) + '</code>'
@@ -191,7 +208,7 @@ function displayLibrary(data) {
   $('library-history').innerHTML = renderHistory(data.changes);
   if (LIB_VIEW === 'health') $('library-health').innerHTML = renderHealth(data.health);
   if (LIB_VIEW === 'review') $('library-review').innerHTML = renderReview(queue);
-  if (LIB_VIEW === 'backups') $('library-backups').innerHTML = renderBackups(data.snapshots);
+  if (LIB_VIEW === 'backups') $('library-backups').innerHTML = renderBackups(data.snapshots, data.retention);
 }
 
 async function refreshLibrary() {
@@ -411,6 +428,12 @@ function bindLibrary() {
     if (d.view) openLibrary(d.view);
     if (d.go) { if (d.go === 'kb') LIB_VIEW = 'manage'; switchTab(d.go, true); }
     if (d.restore) previewLibrary('restore', {snapshot: d.restore});
+    if (d.deleteSnapshot && confirm('永久删除这份本机快照？当前资料库不受影响。')) {
+      libraryTask('正在删除快照…', async () => {
+        await api('/api/library/snapshots/' + encodeURIComponent(d.deleteSnapshot), {method: 'DELETE'});
+        return '已删除快照。';
+      });
+    }
     if (d.proposal) submitProposal(d.proposal);
     if (d.decision) submitReview(d);
     if (d.totals && LIB_DATA) {

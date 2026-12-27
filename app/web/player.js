@@ -172,24 +172,25 @@ function noticeMessage(info) {
 }
 
 function presentAnswer(text, event, citations, question) {
-  if (!event.degraded) return renderMarkdown(text);
+  const markdown = part => renderMarkdown(part, citations);
+  if (!event.degraded) return markdown(text);
   const offset = text.search(/^\*\*\[\d+\] /m);
   const direct = event.retrieval?.direct_answer;
   const label = '<div class="extract-flag">' + icon('i-file') + (direct ? '本地资料直查' : '本地资料摘录') + '</div>';
-  if (offset === -1) return (direct ? label : '') + renderMarkdown(text);
+  if (offset === -1) return (direct ? label : '') + markdown(text);
   const heading = text.slice(0, offset).trim();
   const rows = text.slice(offset).split(/\n+(?=\*\*\[\d+\] )/);
   const multi = /(?:对比|区别|分别|比较|同时|以及|和|与|[?？].+\S)/.test(question || '');
   const visible = multi ? rows.length : 1;
-  const render = raw => renderMarkdown(raw.replace(/\n来源：(\S+)\s*$/, (line, url) =>
+  const render = raw => markdown(raw.replace(/\n来源：(\S+)\s*$/, (line, url) =>
     citations.some(c => c.url === url || c.source_url === url) ? '' : line));
-  if (direct) return label + '<div class="direct-result">' + renderMarkdown(heading) + '</div>';
-  if (event.retrieval?.notice_list) return label + '<div class="schedule-result">' + renderMarkdown(heading) + '</div>';
+  if (direct) return label + '<div class="direct-result">' + markdown(heading) + '</div>';
+  if (event.retrieval?.notice_list) return label + '<div class="schedule-result">' + markdown(heading) + '</div>';
   const more = rows.slice(visible);
   const headingClass = event.retrieval?.notice_answer || event.retrieval?.notice_freshness?.stale
     ? 'answer-summary' : 'answer-alert';
   return label
-    + (heading && heading !== '本地资料检索结果' ? '<div class="' + headingClass + '">' + renderMarkdown(heading) + '</div>' : '')
+    + (heading && heading !== '本地资料检索结果' ? '<div class="' + headingClass + '">' + markdown(heading) + '</div>' : '')
     + (multi ? '' : answerPeriod(question || '', rows[0], citations))
     + rows.slice(0, visible).map(render).join('')
     + (more.length ? '<details class="references more-results"><summary>其余 ' + more.length + ' 条摘录</summary>'

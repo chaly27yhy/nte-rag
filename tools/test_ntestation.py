@@ -68,6 +68,14 @@ class NteStationCases(unittest.TestCase):
         self.assertIn("12%/14.5%/17%/19.5%/21%", arc_pairs["弧盘效果"])
         self.assertIn("结构化字段过少", ntestation.dropped_reason("仅一行", "空", []))
 
+    def test_related_in_effect_is_text_until_a_real_section_heading(self):
+        text = "攻击产生与战斗相关的强化效果。\n相关角色在场时暴击提高。"
+        for end in ("突破材料", "获取途径", "角色介绍", "相关", "相关角色", "| 相关弧盘 | 示例 |"):
+            body = f"弧盘效果\n{text}\n{end}\n下个章节"
+            self.assertEqual(dict(ntestation.parse_arc(body))["弧盘效果"], text.replace("\n", " "))
+        body = "| 弧盘效果 | 获得与异能相关的加成，持续十秒。 |"
+        self.assertEqual(dict(ntestation.parse_arc(body))["弧盘效果"], "获得与异能相关的加成，持续十秒。")
+
     def test_connector_and_cross_source_corroboration(self):
         url = "https://www.ntestation.com/%E5%A8%9C%E5%A8%9C%E8%8E%89"
         fetcher = Mock()
